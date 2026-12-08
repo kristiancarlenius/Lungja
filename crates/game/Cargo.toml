@@ -4,3 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+anyhow = "1.0.105"
+engine = { version = "0.1.0", path = "../engine" }
+env_logger = "0.11.12"
+log = "0.4.35"
+net = { version = "0.1.0", path = "../net" }
+ron = "0.12.3"
+serde = { version = "1.0.229", features = ["derive"] }
+sim = { version = "0.1.0", path = "../sim" }

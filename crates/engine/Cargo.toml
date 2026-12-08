@@ -5,12 +5,13 @@ edition.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
-bytemuck = "1.25.2"
+bytemuck = { version = "1.25.2", features = ["derive"] }
 egui = "0.38.0"
 egui-wgpu = "0.38.0"
 egui-winit = "0.38.0"
-glam = "0.34.3"
+glam = { version = "0.34.3", features = ["serde"] }
 log = "0.4.35"
 pollster = "1.0.3"
+serde = { version = "1.0.229", features = ["derive"] }
 wgpu = "30"
 winit = "0.30"

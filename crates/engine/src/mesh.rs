@@ -1,0 +1,103 @@
+use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct Vertex {
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub color: [f32; 3],
+}
+
+/// Flat shaded mesh data: every triangle gets its own vertices and face normal.
+#[derive(Default, Clone)]
+pub struct MeshData {
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+}
+
+impl MeshData {
+    pub fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, color: Vec3) {
+        let n = (b - a).cross(c - a).normalize_or_zero();
+        let base = self.vertices.len() as u32;
+        for p in [a, b, c] {
+            self.vertices.push(Vertex { pos: p.into(), normal: n.into(), color: color.into() });
+        }
+        self.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    }
+
+    pub fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: Vec3) {
+        self.tri(a, b, c, color);
+        self.tri(a, c, d, color);
+    }
+
+    pub fn append(&mut self, other: &MeshData) {
+        let base = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(&other.vertices);
+        self.indices.extend(other.indices.iter().map(|i| i + base));
+    }
+
+    pub fn translated(mut self, offset: Vec3) -> Self {
+        for v in &mut self.vertices {
+            v.pos = (Vec3::from(v.pos) + offset).into();
+        }
+        self
+    }
+
+    pub fn cuboid(half: Vec3, color: Vec3) -> Self {
+        let mut m = Self::default();
+        let p = |x: f32, y: f32, z: f32| Vec3::new(x * half.x, y * half.y, z * half.z);
+        m.quad(p(-1., -1., 1.), p(1., -1., 1.), p(1., 1., 1.), p(-1., 1., 1.), color);
+        m.quad(p(1., -1., -1.), p(-1., -1., -1.), p(-1., 1., -1.), p(1., 1., -1.), color);
+        m.quad(p(1., -1., 1.), p(1., -1., -1.), p(1., 1., -1.), p(1., 1., 1.), color);
+        m.quad(p(-1., -1., -1.), p(-1., -1., 1.), p(-1., 1., 1.), p(-1., 1., -1.), color);
+        m.quad(p(-1., 1., 1.), p(1., 1., 1.), p(1., 1., -1.), p(-1., 1., -1.), color);
+        m.quad(p(-1., -1., -1.), p(1., -1., -1.), p(1., -1., 1.), p(-1., -1., 1.), color);
+        m
+    }
+
+    /// Cone or truncated cone along +Y, base at y = 0.
+    pub fn frustum(segments: u32, r_bottom: f32, r_top: f32, height: f32, color: Vec3) -> Self {
+        let mut m = Self::default();
+        let ring = |i: u32, r: f32, y: f32| {
+            let a = i as f32 / segments as f32 * std::f32::consts::TAU;
+            Vec3::new(a.cos() * r, y, -a.sin() * r)
+        };
+        let top = Vec3::Y * height;
+        for i in 0..segments {
+            let (b0, b1) = (ring(i, r_bottom, 0.0), ring(i + 1, r_bottom, 0.0));
+            if r_top > 0.0 {
+                let (t0, t1) = (ring(i, r_top, height), ring(i + 1, r_top, height));
+                m.quad(b0, b1, t1, t0, color);
+                m.tri(top, t0, t1, color);
+            } else {
+                m.tri(b0, b1, top, color);
+            }
+            m.tri(Vec3::ZERO, b1, b0, color);
+        }
+        m
+    }
+
+    pub fn icosphere(radius: f32, color: Vec3) -> Self {
+        let t = (1.0 + 5f32.sqrt()) / 2.0;
+        let v: Vec<Vec3> = [
+            (-1., t, 0.), (1., t, 0.), (-1., -t, 0.), (1., -t, 0.),
+            (0., -1., t), (0., 1., t), (0., -1., -t), (0., 1., -t),
+            (t, 0., -1.), (t, 0., 1.), (-t, 0., -1.), (-t, 0., 1.),
+        ]
+        .iter()
+        .map(|&(x, y, z)| Vec3::new(x, y, z).normalize() * radius)
+        .collect();
+        const F: [[usize; 3]; 20] = [
+            [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+            [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+            [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+            [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+        ];
+        let mut m = Self::default();
+        for f in F {
+            m.tri(v[f[0]], v[f[1]], v[f[2]], color);
+        }
+        m
+    }
+}
