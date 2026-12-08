@@ -1,0 +1,279 @@
+use std::collections::HashMap;
+
+use engine::camera::Camera;
+use engine::glam::{DVec3, Quat, Vec3, Vec4};
+use engine::mesh::MeshData;
+use engine::render::{MeshId, Renderer};
+use net::{CreatureKind, FLAG_ATTACK, FLAG_DEAD, FLAG_DRAW, FLAG_GUARD, FLAG_HURT, FLAG_STAGGER, FLAG_WINDUP};
+use sim::items::Model;
+
+use crate::assets::rgb;
+use crate::client::RenderEntity;
+use crate::viewmodel;
+
+const BONE: u32 = 0xd8cfb4;
+const BONE_DARK: u32 = 0xa89f88;
+
+fn cube(m: &mut MeshData, center: Vec3, half: Vec3, color: u32) {
+    m.append(&MeshData::cuboid(half, rgb(color)).translated(center));
+}
+
+fn torso(kind: CreatureKind) -> MeshData {
+    let mut m = MeshData::default();
+    let (bone, dark) = if kind == CreatureKind::SkeletonLord { (0xb8ae98, 0x7a7262) } else { (BONE, BONE_DARK) };
+    cube(&mut m, Vec3::new(0.0, 0.95, 0.0), Vec3::new(0.16, 0.06, 0.09), bone);
+    cube(&mut m, Vec3::new(0.0, 1.2, -0.05), Vec3::new(0.035, 0.22, 0.035), dark);
+    for k in 0..4 {
+        let y = 1.2 + k as f32 * 0.065;
+        let w = 0.15 + k as f32 * 0.012;
+        cube(&mut m, Vec3::new(0.0, y, 0.0), Vec3::new(w, 0.016, 0.1), bone);
+    }
+    cube(&mut m, Vec3::new(0.0, 1.45, 0.0), Vec3::new(0.26, 0.03, 0.05), bone);
+    cube(&mut m, Vec3::new(0.0, 1.52, 0.0), Vec3::new(0.03, 0.05, 0.03), dark);
+    cube(&mut m, Vec3::new(0.0, 1.65, 0.01), Vec3::new(0.11, 0.12, 0.12), bone);
+    cube(&mut m, Vec3::new(0.0, 1.535, 0.05), Vec3::new(0.08, 0.03, 0.07), dark);
+    for x in [-0.045f32, 0.045] {
+        cube(&mut m, Vec3::new(x, 1.67, 0.125), Vec3::new(0.032, 0.028, 0.006), 0x141210);
+    }
+    match kind {
+        CreatureKind::SkeletonGuard => {
+            cube(&mut m, Vec3::new(0.0, 1.73, 0.0), Vec3::new(0.135, 0.07, 0.135), 0x5e5a54);
+            cube(&mut m, Vec3::new(0.0, 1.66, 0.0), Vec3::new(0.15, 0.015, 0.15), 0x4a4640);
+            cube(&mut m, Vec3::new(0.0, 1.62, 0.13), Vec3::new(0.015, 0.06, 0.01), 0x4a4640);
+            cube(&mut m, Vec3::new(0.0, 1.3, 0.03), Vec3::new(0.19, 0.16, 0.11), 0x6a5a48);
+        }
+        CreatureKind::SkeletonArcher => {
+            cube(&mut m, Vec3::new(0.0, 1.71, -0.02), Vec3::new(0.14, 0.09, 0.14), 0x3c4a32);
+            cube(&mut m, Vec3::new(0.0, 1.47, -0.03), Vec3::new(0.2, 0.05, 0.13), 0x3c4a32);
+            m.append_transformed(&MeshData::cuboid(Vec3::new(0.06, 0.3, 0.06), rgb(0x5a3a22)), Quat::from_rotation_z(0.4), 1.0, Vec3::new(0.08, 1.3, -0.14), Vec3::ONE);
+        }
+        CreatureKind::SkeletonLord => {
+            for k in 0..5 {
+                let a = k as f32 / 5.0 * std::f32::consts::TAU;
+                cube(&mut m, Vec3::new(a.sin() * 0.1, 1.8, a.cos() * 0.1), Vec3::new(0.025, 0.05, 0.025), 0xc8a040);
+            }
+            cube(&mut m, Vec3::new(0.0, 1.76, 0.0), Vec3::new(0.125, 0.02, 0.125), 0xc8a040);
+            cube(&mut m, Vec3::new(0.0, 1.3, 0.03), Vec3::new(0.2, 0.17, 0.12), 0x3a3634);
+            cube(&mut m, Vec3::new(0.0, 1.44, 0.0), Vec3::new(0.32, 0.06, 0.1), 0x3a3634);
+            cube(&mut m, Vec3::new(0.0, 0.95, -0.12), Vec3::new(0.3, 0.5, 0.02), 0x5a1818);
+        }
+        _ => {}
+    }
+    m
+}
+
+fn leg() -> MeshData {
+    let mut m = MeshData::default();
+    cube(&mut m, Vec3::new(0.0, -0.22, 0.0), Vec3::new(0.035, 0.22, 0.035), BONE);
+    cube(&mut m, Vec3::new(0.0, -0.45, 0.0), Vec3::splat(0.045), BONE_DARK);
+    cube(&mut m, Vec3::new(0.0, -0.68, 0.0), Vec3::new(0.03, 0.22, 0.03), BONE);
+    cube(&mut m, Vec3::new(0.0, -0.9, 0.05), Vec3::new(0.05, 0.025, 0.1), BONE_DARK);
+    m
+}
+
+fn arm() -> MeshData {
+    let mut m = MeshData::default();
+    cube(&mut m, Vec3::new(0.0, -0.15, 0.0), Vec3::new(0.03, 0.15, 0.03), BONE);
+    cube(&mut m, Vec3::new(0.0, -0.31, 0.0), Vec3::splat(0.04), BONE_DARK);
+    cube(&mut m, Vec3::new(0.0, -0.45, 0.0), Vec3::new(0.025, 0.13, 0.025), BONE);
+    cube(&mut m, Vec3::new(0.0, -0.6, 0.0), Vec3::new(0.045, 0.04, 0.04), BONE_DARK);
+    m
+}
+
+fn eyes() -> MeshData {
+    let mut m = MeshData::default();
+    for x in [-0.045f32, 0.045] {
+        cube(&mut m, Vec3::new(x, 0.0, 0.0), Vec3::new(0.018, 0.014, 0.004), 0xff5a20);
+    }
+    m.glowing()
+}
+
+fn chest_base() -> MeshData {
+    let mut m = MeshData::default();
+    cube(&mut m, Vec3::new(0.0, 0.3, 0.0), Vec3::new(0.6, 0.3, 0.4), 0x6e4a2c);
+    for x in [-0.45f32, 0.45] {
+        cube(&mut m, Vec3::new(x, 0.3, 0.0), Vec3::new(0.05, 0.31, 0.41), 0x3c3c40);
+    }
+    cube(&mut m, Vec3::new(0.0, 0.5, 0.41), Vec3::new(0.06, 0.07, 0.02), 0xc8a040);
+    m
+}
+
+/// Hinged at the back top edge, at the origin.
+fn chest_lid() -> MeshData {
+    let mut m = MeshData::default();
+    cube(&mut m, Vec3::new(0.0, 0.1, 0.4), Vec3::new(0.62, 0.1, 0.42), 0x7a5232);
+    for x in [-0.45f32, 0.45] {
+        cube(&mut m, Vec3::new(x, 0.1, 0.4), Vec3::new(0.05, 0.11, 0.43), 0x3c3c40);
+    }
+    m
+}
+
+#[derive(Default)]
+struct Anim {
+    last: Option<DVec3>,
+    phase: f32,
+    stride: f32,
+    right: f32,
+    left: f32,
+    tilt: f32,
+    eye: f32,
+    lid: f32,
+    seen: bool,
+}
+
+struct Rig {
+    torso: MeshId,
+}
+
+pub struct Creatures {
+    rigs: HashMap<CreatureKind, Rig>,
+    leg: MeshId,
+    arm: MeshId,
+    eyes: MeshId,
+    sword: MeshId,
+    greatsword: MeshId,
+    shield: MeshId,
+    bow: MeshId,
+    chest_base: MeshId,
+    chest_lid: MeshId,
+    anims: HashMap<u64, Anim>,
+    time: f32,
+}
+
+fn approach(v: &mut f32, target: f32, rate: f32, dt: f32) {
+    *v += (target - *v) * (rate * dt).min(1.0);
+}
+
+impl Creatures {
+    pub fn new(r: &mut Renderer) -> Self {
+        let mut rigs = HashMap::new();
+        for kind in [CreatureKind::Skeleton, CreatureKind::SkeletonGuard, CreatureKind::SkeletonArcher, CreatureKind::SkeletonLord] {
+            rigs.insert(kind, Rig { torso: r.upload_mesh(&torso(kind)) });
+        }
+        Self {
+            rigs,
+            leg: r.upload_mesh(&leg()),
+            arm: r.upload_mesh(&arm()),
+            eyes: r.upload_mesh(&eyes()),
+            sword: r.upload_mesh(&viewmodel::model(Model::Sword)),
+            greatsword: r.upload_mesh(&viewmodel::model(Model::Greatsword)),
+            shield: r.upload_mesh(&viewmodel::model(Model::Shield)),
+            bow: r.upload_mesh(&viewmodel::model(Model::Bow)),
+            chest_base: r.upload_mesh(&chest_base()),
+            chest_lid: r.upload_mesh(&chest_lid()),
+            anims: HashMap::new(),
+            time: 0.0,
+        }
+    }
+
+    pub fn begin(&mut self, dt: f32) {
+        self.time += dt;
+        for a in self.anims.values_mut() {
+            a.seen = false;
+        }
+    }
+
+    pub fn end(&mut self) {
+        self.anims.retain(|_, a| a.seen);
+    }
+
+    pub fn draw_chest(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, dt: f32) {
+        let a = self.anims.entry(e.id).or_default();
+        a.seen = true;
+        approach(&mut a.lid, if e.state & 1 != 0 { 1.0 } else { 0.0 }, 5.0, dt);
+        r.draw(camera, self.chest_base, e.pos, e.rot, Vec3::ONE, Vec4::ONE);
+        let hinge = e.pos + (e.rot * Vec3::new(0.0, 0.6, -0.4)).as_dvec3();
+        r.draw(camera, self.chest_lid, hinge, e.rot * Quat::from_rotation_x(-1.9 * a.lid), Vec3::ONE, Vec4::ONE);
+    }
+
+    /// Draws a skeleton, animating its limbs from the state flags the host sends.
+    pub fn draw(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32) -> bool {
+        let Some(rig) = self.rigs.get(&kind) else { return false };
+        let a = self.anims.entry(e.id).or_default();
+        a.seen = true;
+        let s = e.state;
+        let moved = a.last.map_or(0.0, |l| l.with_y(0.0).distance(e.pos.with_y(0.0)) as f32);
+        a.last = Some(e.pos);
+        let moving = moved / dt.max(1e-4) > 0.4;
+        a.phase += moved * 3.4;
+        approach(&mut a.stride, if moving { 1.0 } else { 0.0 }, 8.0, dt);
+
+        let (right, rate) = if s & FLAG_ATTACK != 0 {
+            (-1.25, 30.0)
+        } else if s & FLAG_WINDUP != 0 {
+            (2.7 + (self.time * 40.0).sin() * 0.05, 10.0)
+        } else if s & FLAG_STAGGER != 0 {
+            (1.4, 7.0)
+        } else if s & FLAG_DRAW != 0 {
+            (-1.45, 10.0)
+        } else {
+            (-0.45 + (self.time * 2.0 + e.id as f32).sin() * 0.05, 6.0)
+        };
+        approach(&mut a.right, right, rate, dt);
+        let left = if s & FLAG_GUARD != 0 || s & FLAG_DRAW != 0 { -1.45 } else if s & FLAG_STAGGER != 0 { 1.0 } else { -0.25 };
+        approach(&mut a.left, left, 10.0, dt);
+        approach(&mut a.tilt, if s & FLAG_STAGGER != 0 { -0.35 } else if s & FLAG_WINDUP != 0 { -0.08 } else { 0.0 }, 8.0, dt);
+        approach(&mut a.eye, if s & FLAG_WINDUP != 0 { 1.0 } else { 0.0 }, 12.0, dt);
+
+        let scale = if kind == CreatureKind::SkeletonLord { 1.3 } else { 1.0 };
+        let mut tint = if s & FLAG_HURT != 0 { Vec4::new(1.6, 0.5, 0.45, 1.0) } else { Vec4::ONE };
+        let mut base = e.rot;
+        let mut pos = e.pos;
+        if s & FLAG_DEAD != 0 {
+            base = e.rot * Quat::from_rotation_x(-1.5);
+            pos += DVec3::Y * 0.12;
+            tint = Vec4::new(0.8, 0.78, 0.75, 1.0);
+            a.stride = 0.0;
+        }
+        let put = |r: &mut Renderer, mesh: MeshId, local: Vec3, rot: Quat| {
+            let world = pos + (base * (local * scale)).as_dvec3();
+            r.draw(camera, mesh, world, base * rot, Vec3::splat(scale), tint);
+        };
+
+        let swing = a.phase.sin() * 0.55 * a.stride;
+        for (x, sign) in [(-0.11f32, 1.0f32), (0.11, -1.0)] {
+            put(r, self.leg, Vec3::new(x, 0.93, 0.0), Quat::from_rotation_x(swing * sign));
+        }
+        let hip = Vec3::new(0.0, 0.95, 0.0);
+        let upper = Quat::from_rotation_x(a.tilt);
+        let at = |p: Vec3| hip + upper * (p - hip);
+        put(r, rig.torso, at(Vec3::ZERO), upper);
+
+        let shoulder_r = at(Vec3::new(0.25, 1.43, 0.0));
+        let arm_r = upper * Quat::from_rotation_x(a.right) * Quat::from_rotation_z(0.12);
+        put(r, self.arm, shoulder_r, arm_r);
+        let hand_r = shoulder_r + arm_r * Vec3::new(0.0, -0.6, 0.0);
+        let shoulder_l = at(Vec3::new(-0.25, 1.43, 0.0));
+        let arm_l = upper * Quat::from_rotation_x(a.left) * Quat::from_rotation_z(-0.12);
+        put(r, self.arm, shoulder_l, arm_l);
+        let hand_l = shoulder_l + arm_l * Vec3::new(0.0, -0.6, 0.0);
+
+        match kind {
+            CreatureKind::SkeletonArcher => {
+                let bow_rot = arm_l * Quat::from_rotation_x(std::f32::consts::PI) * Quat::from_rotation_y(std::f32::consts::PI);
+                put(r, self.bow, hand_l, bow_rot * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
+            }
+            CreatureKind::SkeletonLord => {
+                put(r, self.greatsword, hand_r, arm_r * Quat::from_rotation_x(std::f32::consts::PI));
+            }
+            _ => {
+                put(r, self.sword, hand_r, arm_r * Quat::from_rotation_x(std::f32::consts::PI));
+            }
+        }
+        if kind == CreatureKind::SkeletonGuard {
+            let guard = s & FLAG_GUARD != 0;
+            let (p, rot) = if guard {
+                (at(Vec3::new(-0.08, 1.2, 0.42)), upper * Quat::from_rotation_y(std::f32::consts::PI))
+            } else {
+                (hand_l + Vec3::new(-0.05, 0.1, 0.05), upper * Quat::from_rotation_y(std::f32::consts::PI * 0.5))
+            };
+            put(r, self.shield, p, rot);
+        }
+        if s & FLAG_DEAD == 0 {
+            let glow = 1.0 + a.eye * 1.2;
+            let world = pos + (base * (at(Vec3::new(0.0, 1.67, 0.13)) * scale)).as_dvec3();
+            r.draw(camera, self.eyes, world, base * upper, Vec3::splat(scale * glow), Vec4::ONE);
+        }
+        true
+    }
+}

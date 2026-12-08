@@ -1,4 +1,4 @@
-use glam::{DVec3, Mat4, Vec3};
+use glam::{DVec3, Mat4, Quat, Vec3};
 
 /// Positions are f64 so the world can grow without precision loss.
 /// Rendering happens relative to the camera, in f32.
@@ -32,6 +32,11 @@ impl Camera {
     pub fn look(&mut self, dx: f32, dy: f32) {
         self.yaw = (self.yaw + dx).rem_euclid(std::f32::consts::TAU);
         self.pitch = (self.pitch - dy).clamp(-1.55, 1.55);
+    }
+
+    /// Orientation of the camera: local -Z is forward, +X right, +Y up.
+    pub fn rotation(&self) -> Quat {
+        Quat::from_rotation_y(-self.yaw) * Quat::from_rotation_x(self.pitch)
     }
 
     pub fn view_rotation(&self) -> Mat4 {

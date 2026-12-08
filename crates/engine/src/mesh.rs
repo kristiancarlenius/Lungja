@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use glam::Vec3;
+use glam::{Quat, Vec3};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -7,6 +7,9 @@ pub struct Vertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
     pub color: [f32; 3],
+    /// 1 for outdoor surfaces, 0 for interiors (less sky light, lit by indoor lamps), 2 for unlit glowing surfaces,
+    /// below zero for underground surfaces that get no sun.
+    pub light: f32,
 }
 
 /// Flat shaded mesh data: every triangle gets its own vertices and face normal.
@@ -21,7 +24,7 @@ impl MeshData {
         let n = (b - a).cross(c - a).normalize_or_zero();
         let base = self.vertices.len() as u32;
         for p in [a, b, c] {
-            self.vertices.push(Vertex { pos: p.into(), normal: n.into(), color: color.into() });
+            self.vertices.push(Vertex { pos: p.into(), normal: n.into(), color: color.into(), light: 1.0 });
         }
         self.indices.extend_from_slice(&[base, base + 1, base + 2]);
     }
@@ -37,6 +40,44 @@ impl MeshData {
         self.indices.extend(other.indices.iter().map(|i| i + base));
     }
 
+    /// Appends another mesh rotated, uniformly scaled and moved, with a color multiplier.
+    pub fn append_transformed(&mut self, other: &MeshData, rot: Quat, scale: f32, offset: Vec3, tint: Vec3) {
+        let base = self.vertices.len() as u32;
+        self.vertices.extend(other.vertices.iter().map(|v| Vertex {
+            pos: (rot * Vec3::from(v.pos) * scale + offset).into(),
+            normal: (rot * Vec3::from(v.normal)).into(),
+            color: (Vec3::from(v.color) * tint).into(),
+            light: v.light,
+        }));
+        self.indices.extend(other.indices.iter().map(|i| i + base));
+    }
+
+    /// Drops faces pointing straight down, such as the hidden bottoms of trunks and cones.
+    pub fn without_bottoms(self) -> Self {
+        let mut out = Self::default();
+        for tri in self.indices.chunks(3) {
+            let v = &self.vertices[tri[0] as usize];
+            if v.normal[1] > -0.99 {
+                let base = out.vertices.len() as u32;
+                out.vertices.extend(tri.iter().map(|&i| self.vertices[i as usize]));
+                out.indices.extend_from_slice(&[base, base + 1, base + 2]);
+            }
+        }
+        out
+    }
+
+    /// Marks every vertex as self lit, for flames and magic.
+    pub fn glowing(mut self) -> Self {
+        for v in &mut self.vertices {
+            v.light = 2.0;
+        }
+        self
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+
     pub fn translated(mut self, offset: Vec3) -> Self {
         for v in &mut self.vertices {
             v.pos = (Vec3::from(v.pos) + offset).into();
@@ -46,7 +87,11 @@ impl MeshData {
 
     /// Non-uniform scale; face normals are recomputed.
     pub fn scaled(mut self, s: Vec3) -> Self {
+        let mirrored = s.x * s.y * s.z < 0.0;
         for tri in self.vertices.chunks_mut(3) {
+            if mirrored {
+                tri.swap(1, 2);
+            }
             let p: Vec<Vec3> = tri.iter().map(|v| Vec3::from(v.pos) * s).collect();
             let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
             for (v, p) in tri.iter_mut().zip(p) {

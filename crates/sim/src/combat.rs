@@ -1,0 +1,734 @@
+use glam::{DVec3, Quat, Vec3};
+use hecs::Entity;
+use net::{ClientId, CreatureKind, EntityKind, GameEvent, Hitbox, PlayerStatus, ProjectileKind, ServerMsg};
+
+use crate::ai::Creature;
+use crate::items::{self, Hands, ItemDef, ItemId, ItemKind, LEFT, Loadouts, RIGHT, Spell, Worn};
+use crate::moves::{Melee, step_damage};
+use crate::world::{NetId, Sim, Transform};
+
+pub const MAX_HEALTH: f32 = 100.0;
+pub const MAX_STAMINA: f32 = 100.0;
+pub const MAX_MANA: f32 = 100.0;
+const SPRINT_COST: f32 = 12.0;
+const DODGE_COST: f32 = 18.0;
+const DODGE_IFRAMES: f32 = 0.3;
+const RESPAWN_SECS: f32 = 4.0;
+const ARROW_GRAVITY: f64 = 9.8;
+const SUBSTEPS: usize = 4;
+/// Blocking this soon before a melee hit lands turns it into a parry.
+pub const PARRY_WINDOW: f32 = 0.22;
+const MELEE_HEAD: f32 = 1.5;
+const ARROW_HEAD: f32 = 2.0;
+const STAGGER_BONUS: f32 = 1.5;
+const PLAYER_BOXES: [Hitbox; 4] = [
+    Hitbox { center: Vec3::new(0.0, 1.65, 0.0), radius: 0.17, head: true },
+    Hitbox { center: Vec3::new(0.0, 1.28, 0.0), radius: 0.3, head: false },
+    Hitbox { center: Vec3::new(0.0, 0.85, 0.0), radius: 0.3, head: false },
+    Hitbox { center: Vec3::new(0.0, 0.35, 0.0), radius: 0.28, head: false },
+];
+
+pub fn level_factor(attacker: u32, defender: u32) -> f32 {
+    (1.0 + 0.1 * (attacker as f32 - defender as f32)).clamp(0.55, 1.6)
+}
+
+pub fn armor_factor(armor: f32) -> f32 {
+    1.0 - armor / (armor + 80.0)
+}
+
+pub fn xp_next(level: u32) -> u32 {
+    let l = level.saturating_sub(1);
+    80 + 60 * l + 10 * l * l
+}
+
+pub fn kill_xp(base: u32, enemy: u32, player: u32) -> u32 {
+    let f = (1.0 + 0.2 * (enemy as f32 - player as f32)).clamp(0.25, 2.0);
+    (base as f32 * f).round() as u32
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct HandState {
+    pub held: bool,
+    pub pressed: bool,
+    pub released: bool,
+    pub cooldown: f32,
+    pub melee: Melee,
+    pub draw: f32,
+}
+
+pub(crate) struct Fighter {
+    pub client: ClientId,
+    pub health: f32,
+    pub stamina: f32,
+    pub mana: f32,
+    pub loadouts: Loadouts,
+    pub active: usize,
+    pub hands: [HandState; 2],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub sprint: bool,
+    pub rest: f32,
+    pub hurt: f32,
+    pub dead: Option<f32>,
+    pub level: u32,
+    pub xp: u32,
+    pub inventory: Vec<ItemId>,
+    pub worn: Worn,
+    /// Seconds the block has been held, for parry timing.
+    pub blocking_for: f32,
+    pub guard_broken: f32,
+    pub dodge: f32,
+    /// Ticks between the host's present and what this client sees, used to rewind targets.
+    pub view_lag: f64,
+    pub vel: DVec3,
+}
+
+pub fn aim(yaw: f32, pitch: f32) -> DVec3 {
+    let (sy, cy) = (yaw as f64).sin_cos();
+    let (sp, cp) = (pitch as f64).sin_cos();
+    DVec3::new(cp * sy, sp, -cp * cy)
+}
+
+pub(crate) struct HitResult {
+    pub dealt: f32,
+    pub blocked: bool,
+    pub parried: bool,
+    pub killed: bool,
+}
+
+impl Fighter {
+    pub fn new(client: ClientId) -> Self {
+        Self {
+            client,
+            health: MAX_HEALTH,
+            stamina: MAX_STAMINA,
+            mana: MAX_MANA,
+            loadouts: items::starting_loadouts(),
+            active: 0,
+            hands: Default::default(),
+            yaw: 0.0,
+            pitch: 0.0,
+            sprint: false,
+            rest: 0.0,
+            hurt: 0.0,
+            dead: None,
+            level: 1,
+            xp: 0,
+            inventory: items::starting_inventory(),
+            worn: items::starting_worn(),
+            blocking_for: 0.0,
+            guard_broken: 0.0,
+            dodge: 0.0,
+            view_lag: 2.0,
+            vel: DVec3::ZERO,
+        }
+    }
+
+    pub fn max_health(&self) -> f32 {
+        MAX_HEALTH + 12.0 * (self.level - 1) as f32
+    }
+
+    pub fn max_stamina(&self) -> f32 {
+        MAX_STAMINA + 6.0 * (self.level - 1) as f32
+    }
+
+    pub fn max_mana(&self) -> f32 {
+        MAX_MANA + 6.0 * (self.level - 1) as f32
+    }
+
+    /// Outgoing damage multiplier from character level.
+    pub fn power(&self) -> f32 {
+        1.0 + 0.05 * (self.level - 1) as f32
+    }
+
+    pub fn armor(&self) -> f32 {
+        items::armor_rating(&self.worn)
+    }
+
+    fn item(&self, hand: usize) -> Option<&'static ItemDef> {
+        self.loadouts[self.active][hand].and_then(items::get)
+    }
+
+    /// Damage multiplier kept when blocking, if blocking right now.
+    fn block(&self) -> Option<f32> {
+        if !self.hands[LEFT].held || self.dead.is_some() || self.guard_broken > 0.0 || self.hands[RIGHT].melee.busy() {
+            return None;
+        }
+        match (self.item(LEFT), self.item(RIGHT)) {
+            (Some(d), _) => match d.kind {
+                ItemKind::Shield { block } => Some(1.0 - (block * d.quality.multiplier()).min(0.95)),
+                _ => None,
+            },
+            (None, Some(r)) if matches!(r.kind, ItemKind::Melee { .. }) => Some(if r.hands == Hands::Two { 0.35 } else { 0.5 }),
+            _ => None,
+        }
+    }
+
+    pub fn status(&self) -> PlayerStatus {
+        PlayerStatus {
+            health: self.health,
+            max_health: self.max_health(),
+            stamina: self.stamina,
+            max_stamina: self.max_stamina(),
+            mana: self.mana,
+            max_mana: self.max_mana(),
+            active: self.active as u8,
+            loadouts: self.loadouts,
+            dead: self.dead.is_some(),
+            hurt: self.hurt,
+            level: self.level,
+            xp: self.xp,
+            xp_next: xp_next(self.level),
+            armor: self.armor(),
+            inventory: self.inventory.clone(),
+            worn: self.worn,
+        }
+    }
+
+    pub fn press(&mut self, hand: usize, down: bool) {
+        let h = &mut self.hands[hand.min(1)];
+        if down && !h.held {
+            h.pressed = true;
+        }
+        if !down && h.held {
+            h.released = true;
+        }
+        h.held = down;
+    }
+
+    pub fn select(&mut self, slot: usize) {
+        if slot < items::SLOTS && slot != self.active {
+            self.active = slot;
+            self.hands = Default::default();
+        }
+    }
+
+    pub fn owns(&self, id: ItemId) -> bool {
+        self.inventory.contains(&id)
+    }
+
+    pub fn dodge(&mut self) {
+        if self.dead.is_none() && self.stamina >= DODGE_COST {
+            self.stamina -= DODGE_COST;
+            self.dodge = DODGE_IFRAMES;
+            self.rest = 0.8;
+        }
+    }
+
+    /// Applies incoming damage from a direction. `raw` is before armor.
+    pub fn take_hit(&mut self, raw: f32, from: DVec3, at: DVec3, melee: bool) -> HitResult {
+        let mut out = HitResult { dealt: 0.0, blocked: false, parried: false, killed: false };
+        if self.dead.is_some() {
+            return out;
+        }
+        let mut amount = raw * armor_factor(self.armor());
+        if let Some(keep) = self.block() {
+            let facing = aim(self.yaw, 0.0);
+            let to = (from - at).with_y(0.0).normalize_or_zero();
+            if facing.dot(to) > 0.2 {
+                if melee && self.blocking_for < PARRY_WINDOW {
+                    out.parried = true;
+                    return out;
+                }
+                let blocked = amount * (1.0 - keep);
+                let cost = blocked * 0.6;
+                out.blocked = true;
+                if self.stamina >= cost {
+                    self.stamina -= cost;
+                    amount -= blocked;
+                } else {
+                    amount -= blocked * (self.stamina / cost);
+                    self.stamina = 0.0;
+                    self.guard_broken = 1.2;
+                }
+                self.rest = 1.0;
+            }
+        }
+        self.health -= amount;
+        self.hurt = if out.blocked { 0.15 } else { 0.4 };
+        out.dealt = amount;
+        if self.health <= 0.0 {
+            self.health = 0.0;
+            self.dead = Some(0.0);
+            out.killed = true;
+        }
+        out
+    }
+
+    /// Adds experience, returns the new level if it went up.
+    pub fn gain_xp(&mut self, amount: u32) -> Option<u32> {
+        self.xp += amount;
+        let mut up = None;
+        while self.xp >= xp_next(self.level) {
+            self.xp -= xp_next(self.level);
+            self.level += 1;
+            up = Some(self.level);
+        }
+        if up.is_some() {
+            self.health = self.max_health();
+            self.stamina = self.max_stamina();
+            self.mana = self.max_mana();
+        }
+        up
+    }
+}
+
+pub(crate) struct Projectile {
+    pub kind: ProjectileKind,
+    pub vel: DVec3,
+    pub damage: f32,
+    pub owner: Entity,
+    pub level: u32,
+    pub hostile: bool,
+    pub life: f32,
+    pub stuck: bool,
+}
+
+pub(crate) struct Shot {
+    pub kind: ProjectileKind,
+    pub from: DVec3,
+    pub vel: DVec3,
+    pub damage: f32,
+    pub owner: Entity,
+    pub level: u32,
+    pub hostile: bool,
+}
+
+struct Swing {
+    attacker: Entity,
+    eye: DVec3,
+    fwd: DVec3,
+    damage: f32,
+    reach: f64,
+    finisher: bool,
+    lag: f64,
+}
+
+fn facing(dir: DVec3) -> Quat {
+    Quat::from_rotation_y(dir.x.atan2(dir.z) as f32)
+}
+
+/// Distance along a ray to a sphere, if the ray passes within `r`.
+fn ray_sphere(origin: DVec3, dir: DVec3, center: DVec3, r: f64) -> Option<f64> {
+    let oc = center - origin;
+    let along = oc.dot(dir);
+    if along < 0.0 {
+        return None;
+    }
+    let d2 = oc.length_squared() - along * along;
+    (d2 <= r * r).then(|| along - (r * r - d2).sqrt())
+}
+
+pub(crate) fn world_boxes(boxes: &[Hitbox], pos: DVec3, rot: Quat) -> impl Iterator<Item = (DVec3, f64, bool)> + '_ {
+    boxes.iter().map(move |b| (pos + (rot * b.center).as_dvec3(), b.radius as f64, b.head))
+}
+
+pub(crate) struct HitInfo {
+    pub damage: f32,
+    pub head: bool,
+    pub finisher: bool,
+    pub slow: bool,
+    pub from: DVec3,
+}
+
+impl Sim {
+    pub(crate) fn step_combat(&mut self, dt: f32) {
+        self.step_fighters(dt);
+        self.step_creatures(dt);
+        self.step_projectiles(dt);
+        let mut due = Vec::new();
+        self.respawns.retain_mut(|r| {
+            r.0 -= dt;
+            if r.0 <= 0.0 {
+                due.push(r.1);
+            }
+            r.0 > 0.0
+        });
+        for spawn in due {
+            self.spawn_creature(spawn);
+        }
+        self.record_history();
+    }
+
+    fn record_history(&mut self) {
+        let frame: Vec<(Entity, DVec3, Quat)> = self.world.query_mut::<(Entity, &Transform, &Creature)>().into_iter().map(|(e, t, _)| (e, t.pos, t.rot)).collect();
+        self.history.push_back((self.tick, frame));
+        while self.history.len() > 24 {
+            self.history.pop_front();
+        }
+    }
+
+    /// Where a creature was `lag` ticks ago.
+    fn rewound(&self, e: Entity, lag: f64) -> Option<(DVec3, Quat)> {
+        let target = self.tick as f64 - lag.clamp(0.0, 20.0);
+        let find = |tick: u64| self.history.iter().find(|h| h.0 == tick).and_then(|h| h.1.iter().find(|x| x.0 == e)).map(|x| (x.1, x.2));
+        let (a, b) = (target.floor() as u64, target.ceil() as u64);
+        match (find(a), find(b)) {
+            (Some(pa), Some(pb)) => {
+                let t = target - target.floor();
+                Some((pa.0.lerp(pb.0, t), pa.1.slerp(pb.1, t as f32)))
+            }
+            (Some(p), None) | (None, Some(p)) => Some(p),
+            _ => None,
+        }
+    }
+
+    fn step_fighters(&mut self, dt: f32) {
+        let mut swings: Vec<Swing> = Vec::new();
+        let mut shots: Vec<Shot> = Vec::new();
+        let mut respawned: Vec<(ClientId, Entity)> = Vec::new();
+
+        for (e, t, f) in self.world.query_mut::<(Entity, &Transform, &mut Fighter)>() {
+            f.hurt = (f.hurt - dt).max(0.0);
+            f.dodge = (f.dodge - dt).max(0.0);
+            f.guard_broken = (f.guard_broken - dt).max(0.0);
+            if let Some(timer) = &mut f.dead {
+                *timer += dt;
+                if *timer > RESPAWN_SECS {
+                    respawned.push((f.client, e));
+                }
+                continue;
+            }
+            f.blocking_for = if f.hands[LEFT].held { f.blocking_for + dt } else { 0.0 };
+            f.rest = (f.rest - dt).max(0.0);
+            let (max_s, max_m, max_h) = (f.max_stamina(), f.max_mana(), f.max_health());
+            if f.sprint && f.stamina > 0.0 {
+                f.stamina = (f.stamina - SPRINT_COST * dt).max(0.0);
+                f.rest = 0.6;
+            } else if f.rest <= 0.0 {
+                f.stamina = (f.stamina + 22.0 * dt).min(max_s);
+            }
+            f.mana = (f.mana + 5.0 * dt).min(max_m);
+            f.health = (f.health + 0.5 * dt).min(max_h);
+
+            let eye = t.pos + DVec3::Y * 1.6;
+            let fwd = aim(f.yaw, f.pitch);
+            let power = f.power();
+            for hand in [LEFT, RIGHT] {
+                let item = f.item(hand);
+                let mut h = f.hands[hand];
+                h.cooldown = (h.cooldown - dt).max(0.0);
+                if let Some(def) = item {
+                    match def.kind {
+                        ItemKind::Melee { reach, swing, stamina, .. } => {
+                            if h.pressed && h.melee.press() && f.stamina >= stamina * 0.5 {
+                                h.melee.begin(swing);
+                                f.stamina = (f.stamina - stamina).max(0.0);
+                                f.rest = 1.0;
+                            }
+                            let tick = h.melee.update(dt);
+                            if let Some(step) = tick.hit {
+                                swings.push(Swing {
+                                    attacker: e,
+                                    eye,
+                                    fwd,
+                                    damage: def.damage() * step_damage(step) * power,
+                                    reach: reach as f64,
+                                    finisher: step == 2,
+                                    lag: f.view_lag,
+                                });
+                            }
+                            if tick.next {
+                                if f.stamina >= stamina * 0.5 {
+                                    h.melee.begin(swing);
+                                    f.stamina = (f.stamina - stamina).max(0.0);
+                                    f.rest = 1.0;
+                                } else {
+                                    h.melee.cancel();
+                                }
+                            }
+                        }
+                        ItemKind::Bow { speed, draw, .. } => {
+                            if h.held {
+                                h.draw = (h.draw + dt).min(draw);
+                            }
+                            if h.released {
+                                let power_draw = (h.draw / draw).clamp(0.0, 1.0);
+                                if power_draw > 0.25 {
+                                    let vel = fwd * (speed * (0.35 + 0.65 * power_draw)) as f64;
+                                    shots.push(Shot {
+                                        kind: ProjectileKind::Arrow,
+                                        from: eye + fwd * 0.5,
+                                        vel,
+                                        damage: def.damage() * power_draw * power,
+                                        owner: e,
+                                        level: f.level,
+                                        hostile: false,
+                                    });
+                                }
+                                h.draw = 0.0;
+                            }
+                        }
+                        ItemKind::Spell { spell, mana, cooldown, power: heal } => match spell {
+                            Spell::Heal => {
+                                if h.held && f.mana > 0.0 && f.health < max_h {
+                                    f.mana = (f.mana - mana * dt).max(0.0);
+                                    f.health = (f.health + heal * def.quality.multiplier() * dt).min(max_h);
+                                }
+                            }
+                            Spell::Firebolt | Spell::Frostbite => {
+                                if h.held && h.cooldown <= 0.0 && f.mana >= mana {
+                                    f.mana -= mana;
+                                    h.cooldown = cooldown;
+                                    let (kind, speed) = if spell == Spell::Firebolt { (ProjectileKind::Firebolt, 34.0) } else { (ProjectileKind::Frost, 42.0) };
+                                    shots.push(Shot { kind, from: eye + fwd * 0.6, vel: fwd * speed, damage: def.damage() * power, owner: e, level: f.level, hostile: false });
+                                }
+                            }
+                        },
+                        ItemKind::Shield { .. } | ItemKind::Armor { .. } => {}
+                    }
+                }
+                h.pressed = false;
+                h.released = false;
+                f.hands[hand] = h;
+            }
+        }
+
+        for s in swings {
+            self.resolve_swing(s);
+        }
+        for s in shots {
+            self.spawn_shot(s);
+        }
+
+        for (client, e) in respawned {
+            let spawn = self.spawn;
+            if let Ok((t, f)) = self.world.query_one_mut::<(&mut Transform, &mut Fighter)>(e) {
+                let keep = Fighter { loadouts: f.loadouts, active: f.active, level: f.level, xp: f.xp, inventory: std::mem::take(&mut f.inventory), worn: f.worn, ..Fighter::new(client) };
+                *f = keep;
+                f.health = f.max_health();
+                f.stamina = f.max_stamina();
+                f.mana = f.max_mana();
+                t.pos = spawn;
+            }
+            self.outbox.push((client, ServerMsg::Teleport(spawn)));
+        }
+    }
+
+    pub(crate) fn spawn_shot(&mut self, s: Shot) {
+        let e = self.spawn_entity(EntityKind::Projectile(s.kind), s.from, facing(s.vel));
+        let _ = self.world.insert_one(
+            e,
+            Projectile { kind: s.kind, vel: s.vel, damage: s.damage, owner: s.owner, level: s.level, hostile: s.hostile, life: 0.0, stuck: false },
+        );
+    }
+
+    /// Traces the blade as a fan of rays from the eye. Only the center ray can land a head hit,
+    /// so precise aim is rewarded while near misses still connect with the body.
+    fn resolve_swing(&mut self, s: Swing) {
+        let targets: Vec<(Entity, CreatureKind)> =
+            self.world.query_mut::<(Entity, &Creature)>().into_iter().filter(|(_, c)| c.dead.is_none()).map(|(e, c)| (e, c.kind)).collect();
+        let right = DVec3::new(-s.fwd.z, 0.0, s.fwd.x).normalize_or_zero();
+        let up = right.cross(s.fwd);
+        let mut rays = vec![(s.fwd, 0.06, true)];
+        for (a, b) in [(0.1, 0.0), (-0.1, 0.0), (0.2, 0.0), (-0.2, 0.0), (0.0, 0.1), (0.0, -0.12), (0.3, -0.05), (-0.3, -0.05)] {
+            rays.push(((s.fwd + right * a + up * b).normalize(), 0.1, false));
+        }
+        let mut best: Option<(f64, Entity, bool, DVec3)> = None;
+        for (dir, pad, precise) in rays {
+            for &(e, kind) in &targets {
+                let Some((pos, rot)) = self.rewound(e, s.lag).or_else(|| self.world.get::<&Transform>(e).ok().map(|t| (t.pos, t.rot))) else { continue };
+                if pos.distance(s.eye) > s.reach + 3.0 {
+                    continue;
+                }
+                for (center, r, head) in world_boxes(kind.hitboxes(), pos, rot) {
+                    if let Some(d) = ray_sphere(s.eye, dir, center, r + pad)
+                        && d <= s.reach
+                        && best.is_none_or(|b| d < b.0 - 0.05 || (precise && !b.2 && head && d < b.0 + 0.3))
+                    {
+                        best = Some((d, e, head && precise, s.eye + dir * d));
+                    }
+                }
+            }
+            if precise && best.is_some() {
+                break;
+            }
+        }
+        let Some((dist, target, head, point)) = best else { return };
+        if self.colliders.trace(&self.map, s.eye, point, 0.25).is_some_and(|t| t * dist < dist - 0.15) {
+            return;
+        }
+        let info = HitInfo { damage: s.damage, head, finisher: s.finisher, slow: false, from: s.eye };
+        self.hit_creature(target, info, s.attacker, MELEE_HEAD);
+    }
+
+    /// Applies a player's hit to a creature and reports it back to the attacker.
+    pub(crate) fn hit_creature(&mut self, target: Entity, hit: HitInfo, attacker: Entity, head_mult: f32) {
+        let Some((client, level)) = self.world.get::<&Fighter>(attacker).ok().map(|f| (f.client, f.level)) else { return };
+        let target_id = self.world.get::<&NetId>(target).map(|n| n.0).unwrap_or(0);
+        let Ok((t, c)) = self.world.query_one_mut::<(&mut Transform, &mut Creature)>(target) else { return };
+        if c.dead.is_some() {
+            return;
+        }
+        let stats = c.stats();
+        let mut dmg = hit.damage * level_factor(level, stats.level) * armor_factor(stats.armor);
+        if hit.head {
+            dmg *= head_mult;
+        }
+        let staggered = c.staggered();
+        if staggered {
+            dmg *= STAGGER_BONUS;
+        }
+        let to_attacker = (hit.from - t.pos).with_y(0.0).normalize_or_zero();
+        let blocked = c.guarding && !hit.head && c.facing().dot(to_attacker) > 0.3;
+        if blocked {
+            dmg *= 0.15;
+        }
+        let poise = dmg * if hit.head { 1.5 } else { 1.0 } * if hit.finisher { 2.0 } else { 1.0 } * if blocked { 0.5 } else { 1.0 };
+        let killed = c.damage(dmg, poise, hit.slow);
+        c.target = Some(attacker);
+        c.awake = true;
+        c.push = -to_attacker * if hit.finisher { 2.5 } else { 1.2 };
+        let stagger = !staggered && c.staggered();
+        let (xp, enemy_level) = (stats.xp, stats.level);
+        let at = t.pos;
+        self.alert(at, attacker);
+        self.outbox.push((client, ServerMsg::Event(GameEvent::Hit { target: target_id, damage: dmg, head: hit.head, kill: killed, blocked, stagger })));
+        if killed && xp > 0 {
+            self.reward(attacker, kill_xp(xp, enemy_level, level));
+        }
+    }
+
+    pub(crate) fn reward(&mut self, player: Entity, xp: u32) {
+        let Ok(mut f) = self.world.get::<&mut Fighter>(player) else { return };
+        let client = f.client;
+        let up = f.gain_xp(xp);
+        drop(f);
+        self.outbox.push((client, ServerMsg::Event(GameEvent::Xp { amount: xp })));
+        if let Some(level) = up {
+            self.outbox.push((client, ServerMsg::Event(GameEvent::LevelUp { level })));
+        }
+    }
+
+    /// A creature's attack lands on a player, unless blocked, parried or dodged.
+    pub(crate) fn hit_player(&mut self, target: Entity, raw: f32, attacker: Entity, from: DVec3, melee: bool, heavy: bool) {
+        let attacker_id = self.world.get::<&NetId>(attacker).map(|n| n.0).unwrap_or(0);
+        let Ok((t, f)) = self.world.query_one_mut::<(&Transform, &mut Fighter)>(target) else { return };
+        if melee && f.dodge > 0.0 {
+            return;
+        }
+        let at = t.pos;
+        let client = f.client;
+        let r = f.take_hit(raw, from, at, melee);
+        if r.parried {
+            self.outbox.push((client, ServerMsg::Event(GameEvent::Parry { attacker: attacker_id })));
+            if let Ok(c) = self.world.query_one_mut::<&mut Creature>(attacker) {
+                c.parried();
+            }
+            return;
+        }
+        self.outbox.push((client, ServerMsg::Event(GameEvent::Hurt { damage: r.dealt, blocked: r.blocked })));
+        if melee {
+            let dir = (at - from).with_y(0.0).normalize_or_zero().as_vec3();
+            let force = if heavy { 7.0 } else if r.blocked { 2.0 } else { 3.0 };
+            self.outbox.push((client, ServerMsg::Impulse(dir * force + Vec3::Y * if heavy { 3.0 } else { 0.0 })));
+        }
+    }
+
+    fn step_projectiles(&mut self, dt: f32) {
+        let creatures: Vec<(Entity, DVec3, Quat, CreatureKind)> = self
+            .world
+            .query_mut::<(Entity, &Transform, &Creature)>()
+            .into_iter()
+            .filter(|(_, _, c)| c.dead.is_none())
+            .map(|(e, t, c)| (e, t.pos, t.rot, c.kind))
+            .collect();
+        let players: Vec<(Entity, DVec3)> =
+            self.world.query_mut::<(Entity, &Transform, &Fighter)>().into_iter().filter(|(_, _, f)| f.dead.is_none()).map(|(e, t, _)| (e, t.pos)).collect();
+        let mut creature_hits: Vec<(Entity, HitInfo, Entity)> = Vec::new();
+        let mut player_hits: Vec<(Entity, f32, Entity, DVec3, u32)> = Vec::new();
+        let mut gone: Vec<Entity> = Vec::new();
+        let map = self.map.clone();
+        let colliders = self.colliders.clone();
+        let colliders = colliders.as_ref();
+        let h = dt as f64 / SUBSTEPS as f64;
+
+        for (e, t, p) in self.world.query_mut::<(Entity, &mut Transform, &mut Projectile)>() {
+            p.life += dt;
+            if p.stuck {
+                if p.life > 20.0 {
+                    gone.push(e);
+                }
+                continue;
+            }
+            if p.life > 6.0 {
+                gone.push(e);
+                continue;
+            }
+            let pad = if p.kind == ProjectileKind::Arrow { 0.04 } else { 0.15 };
+            'sub: for _ in 0..SUBSTEPS {
+                if p.kind == ProjectileKind::Arrow {
+                    p.vel.y -= ARROW_GRAVITY * h;
+                }
+                let from = t.pos;
+                let step = p.vel * h;
+                let len = step.length();
+                let dir = step / len.max(1e-9);
+                t.pos += step;
+                let mut best: Option<(f64, Option<Entity>, Entity, bool)> = None;
+                if p.hostile {
+                    for &(pe, pos) in &players {
+                        for (c, r, head) in world_boxes(&PLAYER_BOXES, pos, Quat::IDENTITY) {
+                            if let Some(d) = ray_sphere(from, dir, c, r + pad)
+                                && d <= len
+                                && best.is_none_or(|b| d < b.0)
+                            {
+                                best = Some((d, None, pe, head));
+                            }
+                        }
+                    }
+                } else {
+                    for &(ce, pos, rot, kind) in &creatures {
+                        if pos.distance(from) > len + 4.0 {
+                            continue;
+                        }
+                        for (c, r, head) in world_boxes(kind.hitboxes(), pos, rot) {
+                            if let Some(d) = ray_sphere(from, dir, c, r + pad)
+                                && d <= len
+                                && best.is_none_or(|b| d < b.0)
+                            {
+                                best = Some((d, Some(ce), ce, head));
+                            }
+                        }
+                    }
+                }
+                if let Some((d, creature, target, head)) = best {
+                    t.pos = from + dir * d;
+                    match creature {
+                        Some(ce) => creature_hits.push((
+                            ce,
+                            HitInfo { damage: p.damage, head, finisher: false, slow: p.kind == ProjectileKind::Frost, from: from - dir * 5.0 },
+                            p.owner,
+                        )),
+                        None => player_hits.push((target, p.damage * if head { 1.5 } else { 1.0 }, p.owner, from - dir * 5.0, p.level)),
+                    }
+                    gone.push(e);
+                    break 'sub;
+                }
+                let in_water = map.water_at(t.pos.x, t.pos.z).is_some_and(|w| t.pos.y < w as f64) && !colliders.underground(t.pos);
+                if t.pos.y < colliders.terrain(&map, t.pos) || colliders.blocks(t.pos) || in_water {
+                    if p.kind == ProjectileKind::Arrow && !in_water {
+                        p.stuck = true;
+                        p.life = 0.0;
+                    } else {
+                        gone.push(e);
+                    }
+                    break;
+                }
+            }
+            if !p.stuck {
+                t.rot = Quat::from_rotation_arc(Vec3::Z, p.vel.as_vec3().normalize_or(Vec3::Z));
+            }
+        }
+        for (target, hit, owner) in creature_hits {
+            self.hit_creature(target, hit, owner, ARROW_HEAD);
+        }
+        for (target, dmg, owner, from, level) in player_hits {
+            let player_level = self.world.get::<&Fighter>(target).map(|f| f.level).unwrap_or(1);
+            self.hit_player(target, dmg * level_factor(level, player_level), owner, from, false, false);
+        }
+        for e in gone {
+            let _ = self.world.despawn(e);
+        }
+    }
+}

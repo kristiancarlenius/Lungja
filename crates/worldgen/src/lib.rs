@@ -1,0 +1,71 @@
+pub mod biome;
+pub mod blueprint;
+pub mod dungeon;
+mod generate;
+pub mod map;
+mod names;
+pub mod noise;
+pub mod preview;
+pub mod rng;
+pub mod settlement;
+
+pub use biome::Biome;
+pub use glam;
+pub use generate::{ProgressFn, generate};
+pub use map::{NO_WATER, WorldConfig, WorldMap};
+
+impl WorldMap {
+    pub fn stats(&self) -> String {
+        let mut counts = [0usize; Biome::ALL.len()];
+        for b in &self.biome {
+            counts[*b as usize] += 1;
+        }
+        let total = self.biome.len() as f32;
+        let mut parts: Vec<String> = Biome::ALL
+            .iter()
+            .filter(|b| counts[**b as usize] > 0)
+            .map(|b| format!("{} {:.1}%", b.info().name, counts[*b as usize] as f32 / total * 100.0))
+            .collect();
+        let peak = self.height.iter().copied().fold(f32::MIN, f32::max);
+        let rivers = self.river.iter().filter(|r| **r > 0.0).count();
+        parts.push(format!("peak {peak:.0} m"));
+        parts.push(format!("river cells {rivers}"));
+        for s in &self.settlements {
+            parts.push(format!("town {} ({} buildings)", s.name, s.buildings.len()));
+        }
+        for d in &self.dungeons {
+            parts.push(format!("dungeon {} ({} foes)", d.name, d.foes.len()));
+        }
+        parts.join(", ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn small(seed: u64) -> WorldMap {
+        generate(WorldConfig { seed, size: 1024.0, ..Default::default() }, &|_, _| {})
+    }
+
+    #[test]
+    fn same_seed_same_world() {
+        let (a, b) = (small(7), small(7));
+        assert_eq!(a.height, b.height);
+        assert_eq!(a.biome, b.biome);
+        assert_eq!(a.spawn, b.spawn);
+    }
+
+    #[test]
+    fn different_seeds_differ() {
+        assert_ne!(small(1).height, small(2).height);
+    }
+
+    #[test]
+    fn spawn_is_on_land() {
+        let m = small(3);
+        let [x, y, z] = m.spawn;
+        assert!(y > 0.0);
+        assert!(!m.biome_at(x as f64, z as f64).is_water());
+    }
+}

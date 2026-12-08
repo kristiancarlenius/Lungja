@@ -4,6 +4,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use net::{ServerMsg, ServerTransport};
+use worldgen::WorldMap;
 
 use crate::world::{Sim, SimConfig};
 
@@ -29,15 +30,15 @@ impl Drop for HostHandle {
     }
 }
 
-pub fn spawn_host(cfg: SimConfig, mut transport: Box<dyn ServerTransport>) -> HostHandle {
+pub fn spawn_host(cfg: SimConfig, map: Arc<WorldMap>, mut transport: Box<dyn ServerTransport>) -> HostHandle {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let thread = std::thread::Builder::new()
         .name("host".into())
         .spawn(move || {
             let tick = Duration::from_secs_f64(1.0 / cfg.tick_rate as f64);
-            let mut sim = Sim::new(cfg);
-            log::info!("host started: world '{}' seed {}", sim.cfg.world_name, sim.cfg.seed);
+            let mut sim = Sim::new(cfg, map);
+            log::info!("host started: world '{}' seed {}", sim.cfg.world_name, sim.map.cfg.seed);
             let mut next = Instant::now();
             while !flag.load(Ordering::Relaxed) {
                 for ev in transport.poll() {
@@ -47,6 +48,9 @@ pub fn spawn_host(cfg: SimConfig, mut transport: Box<dyn ServerTransport>) -> Ho
                 let snap = sim.snapshot();
                 for c in transport.clients() {
                     transport.send(c, ServerMsg::Snapshot(snap.clone()));
+                }
+                for (c, msg) in sim.client_messages() {
+                    transport.send(c, msg);
                 }
 
                 next += tick;

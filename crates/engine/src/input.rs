@@ -10,6 +10,7 @@ pub struct Input {
     pressed: HashSet<KeyCode>,
     buttons_held: HashSet<MouseButton>,
     buttons_pressed: HashSet<MouseButton>,
+    buttons_released: HashSet<MouseButton>,
     pub mouse_delta: Vec2,
     pub scroll: f32,
 }
@@ -29,6 +30,10 @@ impl Input {
 
     pub fn button_pressed(&self, b: MouseButton) -> bool {
         self.buttons_pressed.contains(&b)
+    }
+
+    pub fn button_released(&self, b: MouseButton) -> bool {
+        self.buttons_released.contains(&b)
     }
 
     pub(crate) fn key(&mut self, key: KeyCode, state: ElementState, repeat: bool) {
@@ -52,19 +57,22 @@ impl Input {
                 self.buttons_held.insert(b);
             }
             ElementState::Released => {
-                self.buttons_held.remove(&b);
+                if self.buttons_held.remove(&b) {
+                    self.buttons_released.insert(b);
+                }
             }
         }
     }
 
     pub(crate) fn release_all(&mut self) {
         self.held.clear();
-        self.buttons_held.clear();
+        self.buttons_released.extend(self.buttons_held.drain());
     }
 
     pub(crate) fn end_frame(&mut self) {
         self.pressed.clear();
         self.buttons_pressed.clear();
+        self.buttons_released.clear();
         self.mouse_delta = Vec2::ZERO;
         self.scroll = 0.0;
     }

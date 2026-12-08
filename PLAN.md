@@ -179,6 +179,15 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
 
 ---
 
+## 6b. Progress
+
+- M0 done.
+- M1 done: island terrain, erosion, rivers, lakes, climate, biomes, LOD terrain, water, vegetation, world map.
+- Pulled forward on request: one generated town per world (plaza, streets, houses, tavern, smithy, shop, hall, temple) with furnished interiors, doors owned by the host, first person walking with collision, sun shadows, indoor and outdoor point lights.
+- First combat pass (pulled forward from M6 on request): five weapon sets switched with the wheel, independent left and right hands (dual wielding), swords, daggers, axes, maces, greatsword, shield blocking, bow with draw, firebolt, frostbite, healing, health/stamina/magicka, wolves with simple AI, training dummies, death and respawn. All host authoritative.
+- Buildings enlarged, two storey houses with jetties, timber framing, stone temple and hall, bell tower, roof collision.
+- Next: decide with the user between people in towns (M4) and more towns plus races (M3); combat polish (sound, hit feedback, enemy variety) as it comes up.
+
 ## 7. Risks
 
 - **Scope.** This is a very large project. The milestone order means we always have something playable, and the most uncertain parts (dialog, worldgen) come early.

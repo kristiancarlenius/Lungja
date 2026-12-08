@@ -36,5 +36,20 @@ pub fn lighting(time_of_day: f32, fog_density: f32) -> Lighting {
         ground: rgb(0x4a4236).lerp(rgb(0x0c0d10), 1.0 - day),
         ambient: 0.3 + 0.45 * day,
         fog_density,
+        outdoor_lights: 1.0 - smoothstep(-0.05, 0.15, elevation),
     }
+}
+
+/// Blends toward the closed in, torch lit look of a crypt. `amount` is 0 outside, 1 underground.
+pub fn underground(mut l: Lighting, amount: f32) -> Lighting {
+    if amount <= 0.0 {
+        return l;
+    }
+    let dark = rgb(0x2a241e);
+    l.zenith = l.zenith.lerp(dark, amount);
+    l.horizon = l.horizon.lerp(dark, amount);
+    l.ground = l.ground.lerp(dark * 0.7, amount);
+    l.ambient += (0.5 - l.ambient) * amount;
+    l.fog_density += (0.03 - l.fog_density) * amount;
+    l
 }

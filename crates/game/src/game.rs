@@ -1,137 +1,101 @@
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use engine::glam::{DVec3, Quat, Vec3, Vec4};
+use engine::glam::{DVec3, Vec3, Vec4};
+use engine::render::{MAX_LIGHTS, PointLight};
 use engine::{Engine, Game, KeyCode, MouseButton, egui};
-use net::ClientMsg;
-use sim::HostHandle;
+use net::{ClientMsg, CreatureKind, EntityKind, FLAG_ATTACK, FLAG_DEAD, FLAG_HURT, GameEvent, PlayerStatus, ProjectileKind};
+use sim::items::{LEFT, RIGHT, SLOTS};
+use sim::physics::{Colliders, Controller, MoveInput, Obb};
+use sim::{HostHandle, SimConfig};
+use worldgen::blueprint::{DOOR_HEIGHT, DOOR_WIDTH};
+use worldgen::{WorldConfig, WorldMap};
 
 use crate::assets::Meshes;
-use crate::client::{Client, Status};
+use crate::client::{Client, RenderEntity, Status};
 use crate::config::Config;
+use crate::creatures::Creatures;
+use crate::hud::{self, EnemyBar, InventoryAction, Marker, Toast};
 use crate::sky;
+use crate::terrain::Terrain;
+use crate::town::Towns;
+use crate::viewmodel::Viewmodel;
 
 const SEND_INTERVAL: f32 = 1.0 / 30.0;
+const MAP_PX: usize = 1024;
+const WALK_SPEED: f32 = 4.2;
+const RUN_SPEED: f32 = 7.5;
+const DODGE_SPEED: f32 = 10.5;
+const DODGE_TIME: f32 = 0.22;
+const DODGE_COST: f32 = 18.0;
+const REACH: f64 = 2.8;
+const ENEMY_BARS: usize = 4;
 
-pub struct GameApp {
-    client: Client,
-    host: Option<HostHandle>,
-    cfg: Config,
-    meshes: Meshes,
-    show_debug: bool,
-    fly_speed: f32,
-    send_timer: f32,
-    time_override: Option<f32>,
-    fog_density: f32,
-    started: Instant,
+type Progress = Arc<Mutex<(String, f32)>>;
+
+enum Phase {
+    Generating { progress: Progress, rx: Receiver<WorldMap>, started: Instant },
+    Playing(Box<Session>),
 }
 
-impl GameApp {
-    pub fn new(eng: &mut Engine, client: Client, host: HostHandle, cfg: Config) -> Self {
-        let meshes = Meshes::load(&mut eng.renderer);
-        eng.camera.pos = DVec3::new(0.0, 1.7, 12.0);
-        Self {
-            client,
-            host: Some(host),
-            cfg,
-            meshes,
-            show_debug: true,
-            fly_speed: 8.0,
-            send_timer: 0.0,
-            time_override: None,
-            fog_density: 0.0012,
-            started: Instant::now(),
-        }
-    }
+struct Target {
+    entity: u64,
+    label: &'static str,
+}
 
-    fn fly(&mut self, eng: &mut Engine, dt: f32) {
-        let input = &eng.input;
-        if eng.mouse_captured() {
-            let sens = eng.settings.mouse_sensitivity.to_radians();
-            eng.camera.look(input.mouse_delta.x * sens, input.mouse_delta.y * sens);
-            if input.scroll != 0.0 {
-                self.fly_speed = (self.fly_speed * 1.15f32.powf(input.scroll)).clamp(1.0, 500.0);
-            }
-        }
+struct Session {
+    map: Arc<WorldMap>,
+    client: Client,
+    host: Option<HostHandle>,
+    terrain: Terrain,
+    towns: Towns,
+    colliders: Colliders,
+    meshes: Meshes,
+    creatures: Creatures,
+    view: Viewmodel,
+    player: Controller,
+    send_timer: f32,
+    map_texture: Option<egui::TextureHandle>,
+    show_map: bool,
+    show_inventory: bool,
+    inventory_slot: usize,
+    joined_at: Instant,
+    target: Option<Target>,
+    entities: Vec<RenderEntity>,
+    placed: bool,
+    bob_phase: f32,
+    sprinting: bool,
+    dash: Option<(Vec3, f32)>,
+    dash_cooldown: f32,
+    shake: f32,
+    underground: f32,
+    enemies: Vec<EnemyBar>,
+    prev_hp: HashMap<u64, u8>,
+    marker: Marker,
+    toasts: Vec<Toast>,
+    banner: Option<(String, f32)>,
+    time: f32,
+}
 
-        let fwd = eng.camera.forward();
-        let flat = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
-        let right = eng.camera.right();
-        let mut dir = Vec3::ZERO;
-        if input.held(KeyCode::KeyW) {
-            dir += flat;
-        }
-        if input.held(KeyCode::KeyS) {
-            dir -= flat;
-        }
-        if input.held(KeyCode::KeyD) {
-            dir += right;
-        }
-        if input.held(KeyCode::KeyA) {
-            dir -= right;
-        }
-        if input.held(KeyCode::Space) {
-            dir += Vec3::Y;
-        }
-        if input.held(KeyCode::ControlLeft) || input.held(KeyCode::KeyC) {
-            dir -= Vec3::Y;
-        }
-        let boost = if input.held(KeyCode::ShiftLeft) { 5.0 } else { 1.0 };
-        let step = dir.normalize_or_zero() * self.fly_speed * boost * dt;
-        eng.camera.pos += step.as_dvec3();
-        eng.camera.pos.y = eng.camera.pos.y.max(0.3);
-    }
+pub struct GameApp {
+    cfg: Config,
+    phase: Phase,
+    show_debug: bool,
+    fly_speed: f32,
+    time_override: Option<f32>,
+    fog_density: f32,
+}
 
-    fn debug_window(&mut self, ctx: &egui::Context, eng: &mut Engine) {
-        let snap = self.client.latest();
-        let tick = snap.map_or(0, |s| s.tick);
-        let entities = snap.map_or(0, |s| s.entities.len());
-        let server_time = snap.map_or(0.0, |s| s.time_of_day);
-        let status = match &self.client.status {
-            Status::Connecting => "connecting".to_string(),
-            Status::InWorld { world, .. } => format!("in world '{}' (seed {})", world.name, world.seed),
-            Status::Failed(r) => format!("failed: {r}"),
-        };
+fn door_box(e: &RenderEntity) -> Obb {
+    let center = e.pos + (e.rot * Vec3::new(DOOR_WIDTH / 2.0, DOOR_HEIGHT / 2.0, 0.0)).as_dvec3();
+    Obb::from_rot(center, Vec3::new(DOOR_WIDTH / 2.0, DOOR_HEIGHT / 2.0, 0.05), e.rot)
+}
 
-        egui::Window::new("Debug")
-            .default_pos([12.0, 12.0])
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.label(format!("{:.0} fps  {:.2} ms", eng.stats.fps, eng.stats.frame_ms));
-                ui.label(format!("GPU: {}", eng.renderer.adapter_name));
-                ui.label(format!("triangles: {}", eng.renderer.triangles_last_frame));
-                ui.separator();
-                ui.label(format!("status: {status}"));
-                ui.label(format!("server tick: {tick}   entities: {entities}"));
-                let p = eng.camera.pos;
-                ui.label(format!("pos: {:.1} {:.1} {:.1}", p.x, p.y, p.z));
-                ui.label(format!("fly speed: {:.1} m/s", self.fly_speed));
-                ui.separator();
-
-                let mut overriding = self.time_override.is_some();
-                ui.horizontal(|ui| {
-                    ui.label(format!("time of day: {}", clock(self.time_override.unwrap_or(server_time))));
-                    if ui.checkbox(&mut overriding, "override").changed() {
-                        self.time_override = overriding.then_some(server_time);
-                    }
-                });
-                if let Some(t) = &mut self.time_override {
-                    ui.add(egui::Slider::new(t, 0.0..=1.0).show_value(false));
-                }
-                ui.add(egui::Slider::new(&mut self.fog_density, 0.0..=0.01).logarithmic(true).text("fog"));
-                if ui.add(egui::Slider::new(&mut eng.settings.fov_degrees, 50.0..=110.0).text("fov")).changed() {
-                    eng.camera.fov_y = eng.settings.fov_degrees.to_radians();
-                }
-                ui.add(egui::Slider::new(&mut eng.settings.mouse_sensitivity, 0.02..=0.5).text("mouse"));
-                if ui.checkbox(&mut eng.settings.vsync, "vsync").changed() {
-                    eng.renderer.set_vsync(eng.settings.vsync);
-                }
-                ui.separator();
-                ui.label("Click: capture mouse   Esc: release");
-                ui.label("WASD move   Space/Ctrl up/down   Shift fast");
-                ui.label("Scroll: fly speed   F1: debug   F11: fullscreen");
-            });
-    }
+fn chest_box(e: &RenderEntity) -> Obb {
+    Obb::from_rot(e.pos + DVec3::Y * 0.4, Vec3::new(0.62, 0.4, 0.42), e.rot)
 }
 
 fn clock(t: f32) -> String {
@@ -139,20 +103,647 @@ fn clock(t: f32) -> String {
     format!("{:02}:{:02}", minutes / 60 % 24, minutes % 60)
 }
 
-impl Game for GameApp {
-    fn update(&mut self, eng: &mut Engine, dt: f32) {
-        self.client.update();
-        if self.client.just_joined {
-            self.client.just_joined = false;
-            if let Status::InWorld { world, .. } = &self.client.status {
-                eng.camera.pos = world.spawn;
+fn yaw_toward(dir: DVec3) -> f32 {
+    dir.x.atan2(-dir.z) as f32
+}
+
+impl GameApp {
+    pub fn new(_eng: &mut Engine, cfg: Config) -> Self {
+        let progress: Progress = Arc::new(Mutex::new(("Starting".into(), 0.0)));
+        let (tx, rx) = channel();
+        let p = progress.clone();
+        let wcfg = WorldConfig { seed: cfg.seed, size: cfg.world_size, ..Default::default() };
+        std::thread::Builder::new()
+            .name("worldgen".into())
+            .spawn(move || {
+                let start = Instant::now();
+                let map = worldgen::generate(wcfg, &|stage, f| *p.lock().unwrap() = (stage.to_string(), f));
+                log::info!("world generated in {:.1}s: {}", start.elapsed().as_secs_f32(), map.stats());
+                let _ = tx.send(map);
+            })
+            .expect("spawn worldgen thread");
+
+        Self {
+            cfg,
+            phase: Phase::Generating { progress, rx, started: Instant::now() },
+            show_debug: false,
+            fly_speed: 30.0,
+            time_override: std::env::var("LUNGJA_TIME").ok().and_then(|t| t.parse().ok()),
+            fog_density: 0.0007,
+        }
+    }
+
+    fn start_session(&mut self, eng: &mut Engine, map: WorldMap) {
+        let map = Arc::new(map);
+        let (server_t, client_t) = net::local::pair();
+        let host = sim::spawn_host(SimConfig::default(), map.clone(), Box::new(server_t));
+        let client = Client::connect(Box::new(client_t), &self.cfg.player_name);
+        let terrain = Terrain::new(map.clone(), &mut eng.renderer);
+        let towns = Towns::new(&map, &mut eng.renderer);
+        let colliders = Colliders::for_world(&map);
+        let meshes = Meshes::load(&mut eng.renderer);
+        let creatures = Creatures::new(&mut eng.renderer);
+        let view = Viewmodel::new(&mut eng.renderer);
+        let [x, y, z] = map.spawn;
+        let mut player = Controller::new(DVec3::new(x as f64, y as f64, z as f64));
+        let mut placed = false;
+        if let Some(t) = map.settlements.first() {
+            let (dx, dz) = (t.center.x - x as f64, t.center.y - z as f64);
+            eng.camera.yaw = dx.atan2(-dz) as f32;
+            eng.camera.pitch = 0.0;
+        }
+        let start = std::env::var("LUNGJA_START_AT").unwrap_or_default();
+        if let Some(t) = map.settlements.first()
+            && let Some(b) = t.buildings.iter().find(|b| b.kind.name().eq_ignore_ascii_case(&start))
+        {
+            let front = b.to_world(Vec3::new(0.0, 0.0, b.depth / 2.0 + 2.5));
+            player.feet = DVec3::new(front.x, map.height_at(front.x, front.z) as f64, front.z);
+            eng.camera.yaw = yaw_toward(b.pos - front);
+            placed = true;
+        }
+        if let Some(d) = map.dungeons.first() {
+            match start.as_str() {
+                "dungeon" => {
+                    let (at, facing) = d.entrance();
+                    player.feet = at;
+                    eng.camera.yaw = yaw_toward(facing);
+                    placed = true;
+                }
+                "skeletons" => {
+                    let room = d.rooms[0];
+                    let p = d.to_world(worldgen::glam::Vec3::new((room.x0 as f32 + room.w as f32 / 2.0) * 4.0, 0.1, (room.z0 as f32 + 0.5) * 4.0));
+                    player.feet = p;
+                    eng.camera.yaw = yaw_toward(d.to_world(worldgen::glam::Vec3::new(p.x as f32, 0.0, 1000.0)) - d.to_world(worldgen::glam::Vec3::new(p.x as f32, 0.0, 0.0)));
+                    placed = true;
+                }
+                _ => {}
+            }
+        }
+        self.phase = Phase::Playing(Box::new(Session {
+            map,
+            client,
+            host: Some(host),
+            terrain,
+            towns,
+            colliders,
+            meshes,
+            creatures,
+            view,
+            player,
+            send_timer: 0.0,
+            map_texture: None,
+            show_map: false,
+            show_inventory: false,
+            inventory_slot: 0,
+            joined_at: Instant::now(),
+            target: None,
+            entities: Vec::new(),
+            placed,
+            bob_phase: 0.0,
+            sprinting: false,
+            dash: None,
+            dash_cooldown: 0.0,
+            shake: 0.0,
+            underground: 0.0,
+            enemies: Vec::new(),
+            prev_hp: HashMap::new(),
+            marker: Marker::default(),
+            toasts: Vec::new(),
+            banner: None,
+            time: 0.0,
+        }));
+    }
+
+    fn loading_ui(ctx: &egui::Context, seed: u64, progress: &Progress, started: Instant) {
+        let (stage, f) = progress.lock().unwrap().clone();
+        egui::Area::new(egui::Id::unique("loading")).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).inner_margin(24.0).show(ui, |ui| {
+                ui.set_width(420.0);
+                ui.heading(format!("Generating world (seed {seed})"));
+                ui.add_space(8.0);
+                ui.label(&stage);
+                ui.add(egui::ProgressBar::new(f).show_percentage());
+                ui.label(format!("{:.1}s", started.elapsed().as_secs_f32()));
+            });
+        });
+    }
+}
+
+impl Session {
+    fn status(&self) -> PlayerStatus {
+        self.client.player_status.clone().unwrap_or(PlayerStatus {
+            health: 100.0,
+            max_health: 100.0,
+            stamina: 100.0,
+            max_stamina: 100.0,
+            mana: 100.0,
+            max_mana: 100.0,
+            level: 1,
+            xp_next: 80,
+            ..Default::default()
+        })
+    }
+
+    fn dead(&self) -> bool {
+        self.client.player_status.as_ref().is_some_and(|s| s.dead)
+    }
+
+    fn toast(&mut self, text: String, color: egui::Color32) {
+        self.toasts.push(Toast { text, color, t: 3.0 });
+        if self.toasts.len() > 5 {
+            self.toasts.remove(0);
+        }
+    }
+
+    fn movement(&mut self, eng: &mut Engine, fly_speed: &mut f32, dt: f32) {
+        let input = &eng.input;
+        let dead = self.dead();
+        if eng.mouse_captured() {
+            let sens = eng.settings.mouse_sensitivity.to_radians();
+            eng.camera.look(input.mouse_delta.x * sens, input.mouse_delta.y * sens);
+            if self.player.flying && input.scroll != 0.0 {
+                *fly_speed = (*fly_speed * 1.2f32.powf(input.scroll)).clamp(2.0, 1000.0);
+            }
+        }
+        if input.pressed(KeyCode::KeyF) {
+            self.player.flying = !self.player.flying;
+        }
+
+        let fwd = eng.camera.forward();
+        let flat = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
+        let right = eng.camera.right();
+        let mut dir = Vec3::ZERO;
+        if !dead {
+            for (key, d) in [(KeyCode::KeyW, flat), (KeyCode::KeyS, -flat), (KeyCode::KeyD, right), (KeyCode::KeyA, -right)] {
+                if input.held(key) {
+                    dir += d;
+                }
+            }
+        }
+        let shift = input.held(KeyCode::ShiftLeft);
+        let status = self.status();
+        self.sprinting = shift && !self.player.flying && dir != Vec3::ZERO && status.stamina > 1.0 && input.held(KeyCode::KeyW);
+
+        self.dash_cooldown = (self.dash_cooldown - dt).max(0.0);
+        if !dead
+            && !self.player.flying
+            && input.pressed(KeyCode::ControlLeft)
+            && self.player.on_ground
+            && self.dash_cooldown <= 0.0
+            && status.stamina >= DODGE_COST
+            && eng.mouse_captured()
+        {
+            let d = if dir == Vec3::ZERO { -flat } else { dir.normalize() };
+            self.dash = Some((d, DODGE_TIME));
+            self.dash_cooldown = 0.45;
+            self.player.vel = d * DODGE_SPEED + Vec3::Y * 1.5;
+            self.player.on_ground = false;
+            self.client.send(ClientMsg::Dodge);
+        }
+
+        let wish = if self.player.flying {
+            for (key, d) in [(KeyCode::Space, Vec3::Y), (KeyCode::ControlLeft, -Vec3::Y), (KeyCode::KeyC, -Vec3::Y)] {
+                if input.held(key) {
+                    dir += d;
+                }
+            }
+            dir.normalize_or_zero() * *fly_speed * if shift { 5.0 } else { 1.0 }
+        } else if let Some((d, left)) = &mut self.dash {
+            *left -= dt;
+            let w = *d * DODGE_SPEED;
+            if *left <= 0.0 {
+                self.dash = None;
+            }
+            w
+        } else {
+            let back = input.held(KeyCode::KeyS) && !input.held(KeyCode::KeyW);
+            let speed = if self.sprinting { RUN_SPEED } else if back { WALK_SPEED * 0.7 } else { WALK_SPEED };
+            dir.normalize_or_zero() * speed
+        };
+        let jump = !dead && input.pressed(KeyCode::Space);
+
+        let push = std::mem::take(&mut self.client.impulse);
+        if push != Vec3::ZERO && !self.player.flying {
+            self.player.vel += push;
+            if push.y > 0.0 {
+                self.player.on_ground = false;
             }
         }
 
+        let solid: Vec<Obb> = self
+            .entities
+            .iter()
+            .filter(|e| e.pos.distance(self.player.feet) < 8.0)
+            .filter_map(|e| match e.kind {
+                EntityKind::Door => Some(door_box(e)),
+                EntityKind::Chest => Some(chest_box(e)),
+                _ => None,
+            })
+            .collect();
+        self.player.update(&self.map, &self.colliders, &solid, &MoveInput { wish, jump }, dt);
+
+        let speed = self.player.horizontal_speed();
+        if self.player.on_ground && !self.player.flying && speed > 0.5 {
+            self.bob_phase += dt * speed * 1.7;
+        }
+        let amount = (speed / WALK_SPEED).min(1.4) * if self.player.on_ground { 1.0 } else { 0.0 };
+        let bob = (self.bob_phase * 2.0).sin().abs() as f64 * 0.045 * amount as f64;
+        let height = if dead { 0.35 } else { sim::physics::EYE };
+        self.shake = (self.shake - dt).max(0.0);
+        let s = self.shake as f64;
+        let shake = DVec3::new((self.time * 61.0).sin() as f64, (self.time * 47.0).cos() as f64, (self.time * 53.0).sin() as f64) * s * 0.12;
+        eng.camera.pos = self.player.feet + DVec3::Y * (height - 0.02 + bob) + shake;
+    }
+
+    fn view_bob(&self) -> Vec3 {
+        let speed = (self.player.horizontal_speed() / WALK_SPEED).min(1.4);
+        Vec3::new(self.bob_phase.sin() * 0.012 * speed, -(self.bob_phase * 2.0).sin().abs() * 0.01 * speed, 0.0)
+    }
+
+    fn find_targets(&mut self, eng: &Engine) {
+        let eye = eng.camera.pos;
+        let fwd = eng.camera.forward().as_dvec3();
+        self.target = None;
+        let mut best = f64::MAX;
+        for e in &self.entities {
+            let (center, label, radius) = match e.kind {
+                EntityKind::Door => (door_box(e).center, if e.state == 1 { "Close door" } else { "Open door" }, 0.75),
+                EntityKind::Chest if e.state == 0 => (e.pos + DVec3::Y * 0.5, "Open chest", 0.8),
+                _ => continue,
+            };
+            let to = center - eye;
+            let along = to.dot(fwd);
+            if along > 0.0 && along <= REACH && (to - fwd * along).length() < radius && along < best {
+                best = along;
+                self.target = Some(Target { entity: e.id, label });
+            }
+        }
+    }
+
+    fn combat_input(&mut self, eng: &mut Engine, was_captured: bool) {
+        let status = self.status();
+        if !was_captured || self.dead() || self.show_inventory || self.show_map {
+            return;
+        }
+        let input = &eng.input;
+        let mut slot = None;
+        if !self.player.flying && input.scroll != 0.0 {
+            let step = if input.scroll > 0.0 { SLOTS - 1 } else { 1 };
+            slot = Some((status.active as usize + step) % SLOTS);
+        }
+        for (k, key) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5].iter().enumerate() {
+            if input.pressed(*key) {
+                slot = Some(k);
+            }
+        }
+        if let Some(s) = slot
+            && s != status.active as usize
+        {
+            self.client.send(ClientMsg::SelectSlot(s as u8));
+            self.view.update(0.0, status.loadouts[s], status.stamina, status.mana);
+        }
+        for (hand, button) in [(LEFT, MouseButton::Left), (RIGHT, MouseButton::Right)] {
+            if input.button_pressed(button) {
+                self.client.send(ClientMsg::Hand { hand: hand as u8, down: true });
+                self.view.press(hand, status.stamina, status.mana);
+            }
+            if input.button_released(button) {
+                self.client.send(ClientMsg::Hand { hand: hand as u8, down: false });
+                self.view.release(hand);
+            }
+        }
+    }
+
+    fn handle_events(&mut self) {
+        let level = self.status().level;
+        for ev in std::mem::take(&mut self.client.events) {
+            match ev {
+                GameEvent::Hit { target, head, kill, blocked, .. } => {
+                    self.marker.hit(head, kill, blocked);
+                    self.view.impact(if kill { 0.09 } else if blocked { 0.035 } else { 0.06 }, if blocked { 1.4 } else { 1.0 });
+                    let found = self.entities.iter().find(|e| e.id == target);
+                    let before = self.prev_hp.get(&target).copied();
+                    let existing = self.enemies.iter().position(|e| e.id == target).map(|i| self.enemies.remove(i));
+                    let bar = match (existing, found) {
+                        (Some(mut b), _) => {
+                            b.since_hit = 0.0;
+                            b
+                        }
+                        (None, Some(e)) => {
+                            let EntityKind::Creature(kind) = e.kind else { continue };
+                            let hp = e.hp as f32 / 255.0;
+                            EnemyBar {
+                                id: target,
+                                name: kind.name(),
+                                level: e.level,
+                                hp,
+                                chip: before.map_or(1.0, |b| b as f32 / 255.0).max(hp),
+                                since_hit: 0.0,
+                                dead_for: None,
+                            }
+                        }
+                        (None, None) => continue,
+                    };
+                    self.enemies.insert(0, bar);
+                    self.enemies.truncate(ENEMY_BARS);
+                }
+                GameEvent::Parry { .. } => {
+                    self.marker.parry = 0.5;
+                    self.view.impact(0.12, 1.6);
+                }
+                GameEvent::Hurt { blocked, .. } => {
+                    self.shake = self.shake.max(if blocked { 0.12 } else { 0.28 });
+                    if blocked {
+                        self.view.impact(0.05, 1.2);
+                    }
+                }
+                GameEvent::Xp { amount } => self.toast(format!("+{amount} xp"), egui::Color32::from_rgb(230, 200, 110)),
+                GameEvent::LevelUp { level } => self.banner = Some((format!("Level {level}"), 3.5)),
+                GameEvent::Loot { items } => {
+                    for id in items {
+                        if let Some(d) = sim::items::get(id) {
+                            self.toast(format!("Found {}", d.name), hud::quality_color(d.quality));
+                        }
+                    }
+                }
+            }
+        }
+        let _ = level;
+    }
+
+    fn update_enemy_bars(&mut self, dt: f32) {
+        for b in &mut self.enemies {
+            b.since_hit += dt;
+            match self.entities.iter().find(|e| e.id == b.id) {
+                Some(e) => {
+                    b.hp = e.hp as f32 / 255.0;
+                    if e.state & FLAG_DEAD != 0 {
+                        b.hp = 0.0;
+                        *b.dead_for.get_or_insert(0.0) += dt;
+                    }
+                }
+                None => *b.dead_for.get_or_insert(0.0) += dt * 2.0,
+            }
+            if b.since_hit > 0.45 || b.dead_for.is_some() {
+                b.chip = (b.chip - dt * 0.9).max(b.hp);
+            }
+            b.chip = b.chip.max(b.hp);
+        }
+        self.enemies.retain(|b| b.dead_for.is_none_or(|t| t < 2.5) && b.since_hit < 25.0);
+    }
+
+    fn update(&mut self, eng: &mut Engine, fly_speed: &mut f32, was_captured: bool, dt: f32) {
+        self.time += dt;
+        self.client.update();
+        if self.client.just_joined {
+            self.client.just_joined = false;
+            if let Status::InWorld { world, .. } = &self.client.status
+                && !self.placed
+            {
+                self.player.feet = world.spawn;
+            }
+        }
+        if let Some(p) = self.client.teleport.take() {
+            self.player.feet = p;
+            self.player.vel = Vec3::ZERO;
+        }
+        self.prev_hp = self.entities.iter().map(|e| (e.id, e.hp)).collect();
+        self.entities = self.client.interpolated();
+        if !self.placed
+            && std::env::var("LUNGJA_START_AT").is_ok_and(|v| v == "wolves")
+            && let Some(w) = self
+                .entities
+                .iter()
+                .filter(|e| e.kind == EntityKind::Creature(CreatureKind::Wolf))
+                .min_by(|a, b| a.pos.distance(self.player.feet).total_cmp(&b.pos.distance(self.player.feet)))
+        {
+            let back = DVec3::new(30.0, 0.0, 0.0);
+            let p = w.pos + back;
+            self.player.feet = DVec3::new(p.x, self.map.height_at(p.x, p.z) as f64, p.z);
+            eng.camera.yaw = yaw_toward(-back);
+            self.placed = true;
+        }
+        self.handle_events();
+        self.update_enemy_bars(dt);
+        self.marker.update(dt);
+        for t in &mut self.toasts {
+            t.t -= dt;
+        }
+        self.toasts.retain(|t| t.t > 0.0);
+        if let Some((_, t)) = &mut self.banner {
+            *t -= dt;
+            if *t <= 0.0 {
+                self.banner = None;
+            }
+        }
+
+        self.movement(eng, fly_speed, dt);
+        let under = if self.colliders.underground(eng.camera.pos) { 1.0 } else { 0.0 };
+        self.underground += (under - self.underground) * (dt * 2.5).min(1.0);
+        self.find_targets(eng);
+        if eng.input.pressed(KeyCode::KeyE)
+            && let Some(t) = &self.target
+        {
+            self.client.send(ClientMsg::Interact { entity: t.entity });
+        }
+        if eng.input.pressed(KeyCode::Tab) {
+            self.show_inventory = !self.show_inventory;
+            self.inventory_slot = self.status().active as usize;
+            eng.set_mouse_captured(!self.show_inventory);
+        }
+        self.combat_input(eng, was_captured);
+        let status = self.status();
+        self.view.update(dt, status.loadouts[status.active as usize], status.stamina, status.mana);
+
+        self.send_timer += dt;
+        if self.send_timer >= SEND_INTERVAL {
+            self.send_timer = 0.0;
+            let cam = &eng.camera;
+            let view_tick = self.client.render_tick();
+            self.client.send(ClientMsg::PlayerState { pos: self.player.feet, yaw: cam.yaw, pitch: cam.pitch, sprint: self.sprinting, view_tick });
+        }
+
+        let camera = eng.camera.clone();
+        self.terrain.update(&mut eng.renderer, &camera);
+        self.towns.draw(&mut eng.renderer, &camera);
+        let mut dynamic: Vec<PointLight> = Vec::new();
+        let me = self.client.player_id();
+        self.creatures.begin(dt);
+        for e in &self.entities {
+            if Some(e.id) == me {
+                continue;
+            }
+            match e.kind {
+                EntityKind::Chest => {
+                    self.creatures.draw_chest(&mut eng.renderer, &camera, e, dt);
+                    continue;
+                }
+                EntityKind::Creature(kind) if kind.is_skeleton() => {
+                    if e.pos.distance(camera.pos) < 120.0 {
+                        self.creatures.draw(&mut eng.renderer, &camera, e, kind, dt);
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            let Some(mesh) = self.meshes.get(e.kind) else { continue };
+            let mut pos = e.pos;
+            let mut tint = Vec4::ONE;
+            if let EntityKind::Creature(_) = e.kind {
+                if e.state & FLAG_HURT != 0 {
+                    tint = Vec4::new(1.4, 0.55, 0.5, 1.0);
+                } else if e.state & FLAG_DEAD != 0 {
+                    tint = Vec4::new(0.75, 0.7, 0.7, 1.0);
+                }
+                if e.state & FLAG_ATTACK != 0 {
+                    pos += (e.rot * Vec3::Z).as_dvec3() * 0.35;
+                }
+            }
+            if let EntityKind::Projectile(kind) = e.kind {
+                let color = match kind {
+                    ProjectileKind::Firebolt => Some((Vec3::new(1.0, 0.5, 0.15) * 2.0, 7.0)),
+                    ProjectileKind::Frost => Some((Vec3::new(0.5, 0.85, 1.0) * 1.5, 5.0)),
+                    ProjectileKind::Arrow => None,
+                };
+                if let Some((color, radius)) = color {
+                    dynamic.push(PointLight { pos, color, radius, indoor: false, flicker: true, everywhere: true });
+                }
+            }
+            eng.renderer.draw(&camera, mesh, pos, e.rot, Vec3::ONE, tint);
+        }
+        self.creatures.end();
+        if !self.dead() && !self.player.flying {
+            dynamic.extend(self.view.draw(&mut eng.renderer, &camera, self.view_bob()));
+        }
+        dynamic.sort_by(|a, b| a.pos.distance_squared(camera.pos).total_cmp(&b.pos.distance_squared(camera.pos)));
+        dynamic.truncate(4);
+        let mut lights = self.towns.nearest_lights(camera.pos, MAX_LIGHTS - dynamic.len());
+        lights.extend(dynamic);
+        eng.renderer.lights = lights;
+    }
+
+    fn hud(&mut self, ctx: &egui::Context, eng: &Engine) {
+        let status = self.status();
+        hud::crosshair(ctx, self.view.bow_draw(), &self.marker);
+        hud::hurt(ctx, status.hurt);
+        if !self.player.flying {
+            hud::status_bars(ctx, &status);
+            hud::hotbar(ctx, &status);
+        }
+        hud::enemies(ctx, &self.enemies, status.level);
+        hud::toasts(ctx, &self.toasts);
+        if let Some((text, t)) = &self.banner {
+            hud::banner(ctx, text, *t);
+        }
+        if status.dead {
+            hud::death(ctx);
+        }
+
+        if let Some(t) = &self.target {
+            egui::Area::new(egui::Id::unique("prompt")).anchor(egui::Align2::CENTER_CENTER, [0.0, 60.0]).show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(egui::RichText::new(format!("[E]  {}", t.label)).size(18.0));
+                });
+            });
+        }
+
+        let p = self.player.feet;
+        let place = self.map.town_at(p.x, p.z, 20.0).map(|t| t.name.clone()).or_else(|| {
+            self.map.dungeons.iter().find(|d| d.plinth_distance(p.x, p.z) < 25.0 || d.tile_at(p).is_some()).map(|d| d.name.clone())
+        });
+        if let Some(name) = place {
+            egui::Area::new(egui::Id::unique("place")).anchor(egui::Align2::CENTER_TOP, [0.0, 16.0]).show(ctx, |ui| {
+                ui.label(egui::RichText::new(name).size(22.0).color(egui::Color32::from_rgb(240, 230, 200)));
+            });
+        }
+
+        if self.show_inventory {
+            let mut open = true;
+            match hud::inventory(ctx, &status, &mut self.inventory_slot, &mut open) {
+                Some(InventoryAction::Equip { slot, hand, item }) => self.client.send(ClientMsg::Equip { slot, hand, item }),
+                Some(InventoryAction::Wear { slot, item }) => self.client.send(ClientMsg::Wear { slot, item }),
+                None => {}
+            }
+            if !open {
+                self.show_inventory = false;
+            }
+        }
+
+        if !eng.mouse_captured() && self.joined_at.elapsed().as_secs_f32() < 15.0 && !self.show_inventory {
+            egui::Area::new(egui::Id::unique("hint")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -130.0]).show(ctx, |ui| {
+                ui.heading("Click to play   Mouse: left/right hand   Wheel or 1-5: weapon set   Ctrl: dodge   Tab: inventory");
+            });
+        }
+    }
+
+    fn map_window(&mut self, ctx: &egui::Context, eng: &mut Engine) {
+        let tex = self.map_texture.get_or_insert_with(|| {
+            let pixels = worldgen::preview::render(&self.map, worldgen::preview::Layer::Relief, MAP_PX);
+            let img = egui::ColorImage::from_rgba_unmultiplied([MAP_PX, MAP_PX], &pixels);
+            ctx.load_texture("world-map", img, egui::TextureOptions::LINEAR)
+        });
+        let side = (ctx.content_rect().height() - 120.0).clamp(300.0, 900.0);
+        let size = self.map.size() as f64;
+        let mut open = self.show_map;
+        egui::Window::new("Map").open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+            let img = egui::Image::new(egui::load::SizedTexture::new(tex.id(), egui::vec2(side, side))).sense(egui::Sense::click());
+            let resp = ui.add(img);
+            let rect = resp.rect;
+            let to_screen = |x: f64, z: f64| rect.min + egui::vec2((x / size) as f32 * side, (z / size) as f32 * side);
+            let p = eng.camera.pos;
+            let me = to_screen(p.x, p.z);
+            let f = eng.camera.forward();
+            let painter = ui.painter_at(rect);
+            for t in &self.map.settlements {
+                let at = to_screen(t.center.x, t.center.y);
+                painter.text(at + egui::vec2(0.0, -14.0), egui::Align2::CENTER_BOTTOM, &t.name, egui::FontId::proportional(14.0), egui::Color32::WHITE);
+            }
+            for d in &self.map.dungeons {
+                let c = d.crypt_origin();
+                let at = to_screen(c.x, c.z);
+                painter.rect_filled(egui::Rect::from_center_size(at, egui::vec2(7.0, 7.0)), 1.0, egui::Color32::from_rgb(60, 20, 20));
+                painter.text(at + egui::vec2(0.0, -8.0), egui::Align2::CENTER_BOTTOM, &d.name, egui::FontId::proportional(13.0), egui::Color32::from_rgb(255, 210, 190));
+            }
+            for e in &self.entities {
+                if e.kind == EntityKind::Creature(CreatureKind::Wolf) && e.state & FLAG_DEAD == 0 {
+                    painter.circle_filled(to_screen(e.pos.x, e.pos.z), 2.0, egui::Color32::from_rgb(90, 90, 90));
+                }
+            }
+            painter.line_segment([me, me + egui::vec2(f.x, f.z).normalized() * 14.0], egui::Stroke::new(2.0, egui::Color32::WHITE));
+            painter.circle_filled(me, 5.0, egui::Color32::from_rgb(220, 40, 40));
+
+            if let Some(pos) = resp.hover_pos() {
+                let x = ((pos.x - rect.min.x) / side) as f64 * size;
+                let z = ((pos.y - rect.min.y) / side) as f64 * size;
+                let biome = self.map.biome_at(x, z).info().name;
+                let h = self.map.height_at(x, z);
+                resp.clone().on_hover_text(format!("{biome}, {h:.0} m\nclick to teleport"));
+                if resp.clicked() {
+                    let ground = self.map.height_at(x, z).max(0.0) as f64;
+                    self.player.feet = DVec3::new(x, ground + 1.0, z);
+                    self.player.vel = Vec3::ZERO;
+                }
+            }
+            ui.label("Red: you   Grey dots: wolves   Dark squares: crypts");
+        });
+        self.show_map = open;
+    }
+}
+
+impl Game for GameApp {
+    fn update(&mut self, eng: &mut Engine, dt: f32) {
+        if let Phase::Generating { rx, .. } = &self.phase
+            && let Ok(map) = rx.try_recv()
+        {
+            self.start_session(eng, map);
+        }
+
+        let was_captured = eng.mouse_captured();
         if eng.input.pressed(KeyCode::Escape) {
             eng.set_mouse_captured(false);
         }
-        if eng.input.button_pressed(MouseButton::Left) && !eng.mouse_captured() && !eng.egui_wants_pointer {
+        let ui_open = matches!(&self.phase, Phase::Playing(s) if s.show_inventory);
+        if eng.input.button_pressed(MouseButton::Left) && !eng.mouse_captured() && !eng.egui_wants_pointer && !ui_open {
             eng.set_mouse_captured(true);
         }
         if eng.input.pressed(KeyCode::F1) {
@@ -162,48 +753,114 @@ impl Game for GameApp {
             eng.toggle_fullscreen();
         }
 
-        self.fly(eng, dt);
-
-        self.send_timer += dt;
-        if self.send_timer >= SEND_INTERVAL {
-            self.send_timer = 0.0;
-            let cam = &eng.camera;
-            self.client.send(ClientMsg::PlayerState { pos: cam.pos - DVec3::Y * 1.7, yaw: cam.yaw, pitch: cam.pitch });
-        }
-
-        let server_time = self.client.latest().map_or(0.35, |s| s.time_of_day);
-        eng.renderer.lighting = sky::lighting(self.time_override.unwrap_or(server_time), self.fog_density);
-
-        let camera = eng.camera.clone();
-        eng.renderer.draw(&camera, self.meshes.ground, DVec3::ZERO, Quat::IDENTITY, Vec3::ONE, Vec4::ONE);
-        let me = self.client.player_id();
-        for e in self.client.interpolated() {
-            if Some(e.id) == me {
-                continue;
+        let mut server_time = 0.35;
+        let mut under = 0.0;
+        if let Phase::Playing(session) = &mut self.phase {
+            if eng.input.pressed(KeyCode::KeyM) {
+                session.show_map = !session.show_map;
+                if session.show_map {
+                    eng.set_mouse_captured(false);
+                }
             }
-            if let Some(mesh) = self.meshes.get(e.kind) {
-                eng.renderer.draw(&camera, mesh, e.pos, e.rot, Vec3::ONE, Vec4::ONE);
-            }
+            session.update(eng, &mut self.fly_speed, was_captured, dt);
+            server_time = session.client.latest().map_or(0.35, |s| s.time_of_day);
+            under = session.underground;
         }
+        eng.renderer.lighting = sky::underground(sky::lighting(self.time_override.unwrap_or(server_time), self.fog_density), under);
     }
 
     fn ui(&mut self, ctx: &egui::Context, eng: &mut Engine) {
+        match &mut self.phase {
+            Phase::Generating { progress, started, .. } => Self::loading_ui(ctx, self.cfg.seed, progress, *started),
+            Phase::Playing(session) => {
+                session.hud(ctx, eng);
+                if session.show_map {
+                    session.map_window(ctx, eng);
+                }
+            }
+        }
         if self.show_debug {
             self.debug_window(ctx, eng);
-        }
-        if !eng.mouse_captured() && self.started.elapsed().as_secs_f32() < 8.0 {
-            egui::Area::new(egui::Id::unique("hint"))
-                .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -40.0])
-                .show(ctx, |ui| ui.heading("Click to look around"));
         }
     }
 
     fn exiting(&mut self, eng: &mut Engine) {
-        self.client.send(ClientMsg::Goodbye);
-        if let Some(mut host) = self.host.take() {
-            host.stop();
+        if let Phase::Playing(session) = &mut self.phase {
+            session.client.send(ClientMsg::Goodbye);
+            if let Some(mut host) = session.host.take() {
+                host.stop();
+            }
         }
         self.cfg.graphics = eng.settings.clone();
         self.cfg.save(Path::new("settings.ron"));
+    }
+}
+
+impl GameApp {
+    fn debug_window(&mut self, ctx: &egui::Context, eng: &mut Engine) {
+        let session = match &self.phase {
+            Phase::Playing(s) => Some(s),
+            _ => None,
+        };
+        let snap = session.and_then(|s| s.client.latest());
+        let server_time = snap.map_or(0.35, |s| s.time_of_day);
+
+        egui::Window::new("Debug").default_pos([12.0, 200.0]).resizable(false).show(ctx, |ui| {
+            ui.label(format!("{:.0} fps  {:.2} ms", eng.stats.fps, eng.stats.frame_ms));
+            ui.label(format!("GPU: {}", eng.renderer.adapter_name));
+            ui.label(format!("triangles: {}   meshes: {}", eng.renderer.triangles_last_frame, eng.renderer.mesh_count()));
+            if let Some(s) = session {
+                let t = s.terrain.stats;
+                ui.label(format!("terrain nodes: {} drawn, {} cached, {} building", t.drawn, t.cached, t.pending));
+                ui.separator();
+                let status = match &s.client.status {
+                    Status::Connecting => "connecting".to_string(),
+                    Status::InWorld { world, .. } => format!("in world '{}' (seed {})", world.name, world.seed),
+                    Status::Failed(r) => format!("failed: {r}"),
+                };
+                ui.label(format!("status: {status}"));
+                ui.label(format!("server tick: {}   entities: {}", snap.map_or(0, |s| s.tick), snap.map_or(0, |s| s.entities.len())));
+                let p = s.player.feet;
+                let mode = if s.player.flying {
+                    "flying"
+                } else if s.player.swimming {
+                    "swimming"
+                } else if s.underground > 0.5 {
+                    "underground"
+                } else {
+                    "walking"
+                };
+                ui.label(format!("pos: {:.0} {:.1} {:.0}   {mode}", p.x, p.y, p.z));
+                if s.map.in_bounds(p.x, p.z) {
+                    let ground = s.map.height_at(p.x, p.z);
+                    ui.label(format!("ground: {ground:.1} m   biome: {}", s.map.biome_at(p.x, p.z).info().name));
+                }
+            }
+            ui.label(format!("fly speed: {:.0} m/s", self.fly_speed));
+            ui.separator();
+
+            let mut overriding = self.time_override.is_some();
+            ui.horizontal(|ui| {
+                ui.label(format!("time of day: {}", clock(self.time_override.unwrap_or(server_time))));
+                if ui.checkbox(&mut overriding, "override").changed() {
+                    self.time_override = overriding.then_some(server_time);
+                }
+            });
+            if let Some(t) = &mut self.time_override {
+                ui.add(egui::Slider::new(t, 0.0..=1.0).show_value(false));
+            }
+            ui.add(egui::Slider::new(&mut self.fog_density, 0.0..=0.01).logarithmic(true).text("fog"));
+            if ui.add(egui::Slider::new(&mut eng.settings.fov_degrees, 50.0..=110.0).text("fov")).changed() {
+                eng.camera.fov_y = eng.settings.fov_degrees.to_radians();
+            }
+            ui.add(egui::Slider::new(&mut eng.settings.mouse_sensitivity, 0.02..=0.5).text("mouse"));
+            if ui.checkbox(&mut eng.settings.vsync, "vsync").changed() {
+                eng.renderer.set_vsync(eng.settings.vsync);
+            }
+            ui.separator();
+            ui.label("WASD move   Shift sprint   Space jump   Ctrl dodge   E use");
+            ui.label("Left/right mouse: left/right hand   Wheel or 1-5: weapon set");
+            ui.label("Tab inventory   F fly   M map   F1 debug   F11 fullscreen");
+        });
     }
 }

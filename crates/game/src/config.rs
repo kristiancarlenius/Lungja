@@ -8,12 +8,13 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     pub player_name: String,
     pub seed: u64,
+    pub world_size: f32,
     pub graphics: Settings,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { player_name: "Wanderer".into(), seed: 1, graphics: Settings::default() }
+        Self { player_name: "Wanderer".into(), seed: 1, world_size: 8192.0, graphics: Settings::default() }
     }
 }
 

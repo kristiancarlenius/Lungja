@@ -1,8 +1,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
-use engine::glam::{DVec3, Quat};
-use net::{ClientMsg, ClientTransport, EntityKind, PROTOCOL_VERSION, ServerMsg, Snapshot, WorldInfo};
+use engine::glam::{DVec3, Quat, Vec3};
+use net::{ClientMsg, ClientTransport, EntityKind, GameEvent, PROTOCOL_VERSION, PlayerStatus, ServerMsg, Snapshot, WorldInfo};
 
 const INTERP_DELAY_TICKS: f64 = 2.0;
 
@@ -11,6 +11,9 @@ pub struct RenderEntity {
     pub kind: EntityKind,
     pub pos: DVec3,
     pub rot: Quat,
+    pub state: u16,
+    pub hp: u8,
+    pub level: u8,
 }
 
 pub enum Status {
@@ -27,6 +30,10 @@ pub struct Client {
     snapshots: VecDeque<Snapshot>,
     last_recv: Instant,
     pub just_joined: bool,
+    pub player_status: Option<PlayerStatus>,
+    pub teleport: Option<DVec3>,
+    pub impulse: Vec3,
+    pub events: Vec<GameEvent>,
 }
 
 impl Client {
@@ -39,6 +46,10 @@ impl Client {
             snapshots: VecDeque::new(),
             last_recv: Instant::now(),
             just_joined: false,
+            player_status: None,
+            teleport: None,
+            impulse: Vec3::ZERO,
+            events: Vec::new(),
         }
     }
 
@@ -52,6 +63,10 @@ impl Client {
                     self.just_joined = true;
                 }
                 ServerMsg::Rejected { reason } => self.status = Status::Failed(reason),
+                ServerMsg::Status(s) => self.player_status = Some(s),
+                ServerMsg::Teleport(p) => self.teleport = Some(p),
+                ServerMsg::Impulse(v) => self.impulse += v,
+                ServerMsg::Event(e) => self.events.push(e),
                 ServerMsg::Snapshot(s) => {
                     if self.snapshots.back().is_none_or(|b| s.tick > b.tick) {
                         self.snapshots.push_back(s);
@@ -83,6 +98,11 @@ impl Client {
         }
     }
 
+    /// The server tick currently shown, between two snapshots.
+    pub fn render_tick(&self) -> f64 {
+        self.snapshots.back().map_or(0.0, |s| s.tick as f64 + self.last_recv.elapsed().as_secs_f64() * self.tick_rate - INTERP_DELAY_TICKS)
+    }
+
     pub fn interpolated(&self) -> Vec<RenderEntity> {
         let Some(latest) = self.snapshots.back() else { return Vec::new() };
         let render_tick = latest.tick as f64 + self.last_recv.elapsed().as_secs_f64() * self.tick_rate - INTERP_DELAY_TICKS;
@@ -108,8 +128,11 @@ impl Client {
                     kind: e.kind,
                     pos: p.pos.lerp(e.pos, alpha),
                     rot: p.rot.slerp(e.rot, alpha as f32),
+                    state: e.state,
+                    hp: e.hp,
+                    level: e.level,
                 },
-                None => RenderEntity { id: e.id, kind: e.kind, pos: e.pos, rot: e.rot },
+                None => RenderEntity { id: e.id, kind: e.kind, pos: e.pos, rot: e.rot, state: e.state, hp: e.hp, level: e.level },
             })
             .collect()
     }

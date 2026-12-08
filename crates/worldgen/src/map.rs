@@ -1,0 +1,132 @@
+use crate::biome::Biome;
+use crate::dungeon::Dungeon;
+use crate::settlement::Settlement;
+use crate::noise::{Perlin, smoothstep};
+
+pub const NO_WATER: f32 = -10_000.0;
+
+#[derive(Debug, Clone)]
+pub struct WorldConfig {
+    pub seed: u64,
+    /// Side length of the square world in meters.
+    pub size: f32,
+    /// Grid spacing in meters for the generated maps.
+    pub cell: f32,
+    pub max_height: f32,
+}
+
+impl Default for WorldConfig {
+    fn default() -> Self {
+        Self { seed: 1, size: 8192.0, cell: 8.0, max_height: 900.0 }
+    }
+}
+
+impl WorldConfig {
+    pub fn grid(&self) -> usize {
+        (self.size / self.cell) as usize
+    }
+}
+
+/// The generated world. All grids are n * n, row major, cell (i, j) sits at x = i * cell, z = j * cell.
+/// North is -z.
+pub struct WorldMap {
+    pub cfg: WorldConfig,
+    pub n: usize,
+    pub height: Vec<f32>,
+    pub water: Vec<f32>,
+    pub river: Vec<f32>,
+    pub temperature: Vec<f32>,
+    pub moisture: Vec<f32>,
+    pub biome: Vec<Biome>,
+    pub spawn: [f32; 3],
+    pub settlements: Vec<Settlement>,
+    pub dungeons: Vec<Dungeon>,
+    pub(crate) detail: Perlin,
+}
+
+impl WorldMap {
+    pub fn size(&self) -> f32 {
+        self.cfg.size
+    }
+
+    pub fn idx(&self, i: usize, j: usize) -> usize {
+        j * self.n + i
+    }
+
+    fn cell_coords(&self, x: f64, z: f64) -> (usize, usize, f32, f32) {
+        let max = (self.n - 1) as f64;
+        let gx = (x / self.cfg.cell as f64).clamp(0.0, max - 0.0001);
+        let gz = (z / self.cfg.cell as f64).clamp(0.0, max - 0.0001);
+        let (i, j) = (gx.floor() as usize, gz.floor() as usize);
+        (i, j, (gx - i as f64) as f32, (gz - j as f64) as f32)
+    }
+
+    fn bilinear(&self, grid: &[f32], x: f64, z: f64) -> f32 {
+        let (i, j, fx, fz) = self.cell_coords(x, z);
+        let a = grid[self.idx(i, j)];
+        let b = grid[self.idx(i + 1, j)];
+        let c = grid[self.idx(i, j + 1)];
+        let d = grid[self.idx(i + 1, j + 1)];
+        let top = a + (b - a) * fx;
+        let bot = c + (d - c) * fx;
+        top + (bot - top) * fz
+    }
+
+    pub fn in_bounds(&self, x: f64, z: f64) -> bool {
+        x >= 0.0 && z >= 0.0 && x < self.cfg.size as f64 && z < self.cfg.size as f64
+    }
+
+    pub fn base_height_at(&self, x: f64, z: f64) -> f32 {
+        self.bilinear(&self.height, x, z)
+    }
+
+    /// Final ground height including small scale detail.
+    pub fn height_at(&self, x: f64, z: f64) -> f32 {
+        let base = self.base_height_at(x, z);
+        let rough = self.biome_at(x, z).info().roughness;
+        let water = self.water_at(x, z).unwrap_or(NO_WATER);
+        let shore = smoothstep(0.5, 4.0, base - water);
+        let (fx, fz) = (x as f32, z as f32);
+        let d = self.detail.fbm(fx / 37.0, fz / 37.0, 3);
+        base + d * rough * shore * (1.0 - self.flat_influence(x, z))
+    }
+
+    pub fn biome_at(&self, x: f64, z: f64) -> Biome {
+        let (i, j, fx, fz) = self.cell_coords(x, z);
+        let i = if fx > 0.5 { i + 1 } else { i };
+        let j = if fz > 0.5 { j + 1 } else { j };
+        self.biome[self.idx(i, j)]
+    }
+
+    /// Water surface level near a point: the highest water among the four surrounding cells.
+    pub fn water_at(&self, x: f64, z: f64) -> Option<f32> {
+        let (i, j, _, _) = self.cell_coords(x, z);
+        let w = [
+            self.water[self.idx(i, j)],
+            self.water[self.idx(i + 1, j)],
+            self.water[self.idx(i, j + 1)],
+            self.water[self.idx(i + 1, j + 1)],
+        ];
+        let m = w.iter().copied().fold(NO_WATER, f32::max);
+        (m > NO_WATER).then_some(m)
+    }
+
+    /// 1 where the ground was leveled for a town or a dungeon entrance, so small scale detail is left out.
+    pub fn flat_influence(&self, x: f64, z: f64) -> f32 {
+        let towns = self.settlements.iter().map(|s| s.influence(x, z)).fold(0.0, f32::max);
+        self.dungeons.iter().map(|d| d.flat_influence(x, z)).fold(towns, f32::max)
+    }
+
+    /// True where a dungeon entrance replaces the terrain surface.
+    pub fn terrain_hole(&self, x: f64, z: f64) -> bool {
+        self.dungeons.iter().any(|d| d.in_plinth(x, z))
+    }
+
+    pub fn town_at(&self, x: f64, z: f64, margin: f64) -> Option<&Settlement> {
+        self.settlements.iter().find(|s| s.center.distance(glam::DVec2::new(x, z)) < s.radius + margin)
+    }
+
+    pub fn is_ocean_at(&self, x: f64, z: f64) -> bool {
+        !self.in_bounds(x, z) || self.biome_at(x, z) == Biome::Ocean
+    }
+}

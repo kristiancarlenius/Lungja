@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use engine::glam::Vec3;
 use engine::mesh::MeshData;
 use engine::render::{MeshId, Renderer};
-use net::{EntityKind, PropKind};
+use net::{CreatureKind, EntityKind, ProjectileKind, PropKind};
 
 /// sRGB hex to linear color.
 pub fn rgb(hex: u32) -> Vec3 {
@@ -12,7 +12,6 @@ pub fn rgb(hex: u32) -> Vec3 {
 }
 
 pub struct Meshes {
-    pub ground: MeshId,
     by_kind: HashMap<EntityKind, MeshId>,
 }
 
@@ -23,43 +22,24 @@ impl Meshes {
             by_kind.insert(k, r.upload_mesh(&m));
         };
         add(EntityKind::Player, player());
+        add(EntityKind::Door, door());
+        add(EntityKind::Creature(CreatureKind::Wolf), wolf());
+        add(EntityKind::Creature(CreatureKind::Dummy), dummy());
+        add(EntityKind::Projectile(ProjectileKind::Arrow), arrow());
+        add(EntityKind::Projectile(ProjectileKind::Firebolt), MeshData::icosphere(0.2, rgb(0xff8a2a)).glowing());
+        add(EntityKind::Projectile(ProjectileKind::Frost), MeshData::icosphere(0.15, rgb(0x9ae6ff)).scaled(Vec3::new(1.0, 1.0, 2.2)).glowing());
         add(EntityKind::Prop(PropKind::Crate), crate_box());
         add(EntityKind::Prop(PropKind::Pillar), pillar());
         add(EntityKind::Prop(PropKind::Pine), pine());
         add(EntityKind::Prop(PropKind::Oak), oak());
         add(EntityKind::Prop(PropKind::Rock), rock());
         add(EntityKind::Prop(PropKind::Orb), MeshData::icosphere(0.8, rgb(0x7fe3ff)));
-        let ground = r.upload_mesh(&ground(1200.0, 24.0));
-        Self { ground, by_kind }
+        Self { by_kind }
     }
 
     pub fn get(&self, kind: EntityKind) -> Option<MeshId> {
         self.by_kind.get(&kind).copied()
     }
-}
-
-fn hash2(x: i32, z: i32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (z as u32).wrapping_mul(0xd816_3841);
-    h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
-    (h ^ (h >> 15)) as f32 / u32::MAX as f32
-}
-
-fn ground(size: f32, cell: f32) -> MeshData {
-    let mut m = MeshData::default();
-    let n = (size / cell) as i32;
-    let half = n / 2;
-    let a = rgb(0x6c9a3f);
-    let b = rgb(0x5a8a35);
-    for z in -half..half {
-        for x in -half..half {
-            let p = |dx: i32, dz: i32| Vec3::new((x + dx) as f32 * cell, 0.0, (z + dz) as f32 * cell);
-            let c1 = a.lerp(b, hash2(x, z));
-            let c2 = a.lerp(b, hash2(x + 7919, z - 104_729));
-            m.tri(p(0, 1), p(1, 1), p(1, 0), c1);
-            m.tri(p(0, 1), p(1, 0), p(0, 0), c2);
-        }
-    }
-    m
 }
 
 fn crate_box() -> MeshData {
@@ -77,7 +57,7 @@ fn pillar() -> MeshData {
     m
 }
 
-fn pine() -> MeshData {
+pub fn pine() -> MeshData {
     let mut m = MeshData::frustum(5, 0.3, 0.2, 2.0, rgb(0x5b3a22));
     let green = rgb(0x2f5d3a);
     m.append(&MeshData::frustum(7, 2.4, 0.0, 3.6, green).translated(Vec3::Y * 1.6));
@@ -86,7 +66,7 @@ fn pine() -> MeshData {
     m
 }
 
-fn oak() -> MeshData {
+pub fn oak() -> MeshData {
     let mut m = MeshData::frustum(6, 0.4, 0.3, 3.2, rgb(0x6b4528));
     let leaf = rgb(0x4f7f2e);
     m.append(&MeshData::icosphere(2.6, leaf).scaled(Vec3::new(1.0, 0.8, 1.0)).translated(Vec3::Y * 4.6));
@@ -94,12 +74,102 @@ fn oak() -> MeshData {
     m
 }
 
-fn rock() -> MeshData {
+pub fn rock() -> MeshData {
     MeshData::icosphere(1.0, rgb(0x8a8680)).scaled(Vec3::new(1.6, 0.9, 1.2)).translated(Vec3::Y * 0.3)
 }
 
 fn player() -> MeshData {
     let mut m = MeshData::frustum(8, 0.35, 0.3, 1.45, rgb(0x3c5a9a));
     m.append(&MeshData::icosphere(0.22, rgb(0xe0b48c)).translated(Vec3::Y * 1.65));
+    m
+}
+
+pub fn pine_low() -> MeshData {
+    MeshData::frustum(4, 2.2, 0.0, 7.5, rgb(0x2f5d3a) * 1.1).translated(Vec3::Y * 0.8).without_bottoms()
+}
+
+pub fn oak_low() -> MeshData {
+    let leaf = rgb(0x4f7f2e);
+    let mut m = MeshData::frustum(4, 2.6, 0.0, 2.2, leaf).translated(Vec3::Y * 4.4);
+    m.append(&MeshData::frustum(4, 2.6, 0.0, 2.2, leaf).scaled(Vec3::new(1.0, -1.0, 1.0)).translated(Vec3::Y * 4.4));
+    m.append(&MeshData::frustum(3, 0.35, 0.3, 3.0, rgb(0x6b4528)));
+    m.without_bottoms()
+}
+
+pub fn bush() -> MeshData {
+    MeshData::icosphere(0.8, rgb(0x55803a)).scaled(Vec3::new(1.2, 0.7, 1.0)).translated(Vec3::Y * 0.3)
+}
+
+/// Hinge at the origin, the board extends along +x.
+fn door() -> MeshData {
+    let (w, h) = (worldgen::blueprint::DOOR_WIDTH, worldgen::blueprint::DOOR_HEIGHT);
+    let wood = rgb(0x6e4a2c);
+    let mut m = MeshData::default();
+    let planks = 4;
+    for k in 0..planks {
+        let pw = w / planks as f32;
+        let shade = [1.0, 0.92, 1.05, 0.96][k];
+        m.append(&MeshData::cuboid(Vec3::new(pw / 2.0 - 0.005, h / 2.0, 0.04), wood * shade).translated(Vec3::new(pw * (k as f32 + 0.5), h / 2.0, 0.0)));
+    }
+    for y in [0.4, h - 0.4] {
+        m.append(&MeshData::cuboid(Vec3::new(w / 2.0 - 0.05, 0.08, 0.06), rgb(0x4a3020)).translated(Vec3::new(w / 2.0, y, 0.0)));
+    }
+    for z in [0.07f32, -0.07] {
+        m.append(&MeshData::cuboid(Vec3::new(0.03, 0.08, 0.03), rgb(0x3c3c40)).translated(Vec3::new(w - 0.15, 1.05, z)));
+    }
+    m
+}
+
+fn cube_at(m: &mut MeshData, center: Vec3, half: Vec3, color: Vec3) {
+    m.append(&MeshData::cuboid(half, color).translated(center));
+}
+
+/// Faces +z.
+fn wolf() -> MeshData {
+    let fur = rgb(0x6e6860);
+    let dark = rgb(0x4a4540);
+    let light = rgb(0x9a948a);
+    let mut m = MeshData::default();
+    cube_at(&mut m, Vec3::new(0.0, 0.68, 0.0), Vec3::new(0.24, 0.22, 0.62), fur);
+    cube_at(&mut m, Vec3::new(0.0, 0.86, -0.05), Vec3::new(0.2, 0.06, 0.55), dark);
+    cube_at(&mut m, Vec3::new(0.0, 0.62, 0.45), Vec3::new(0.27, 0.27, 0.22), fur);
+    cube_at(&mut m, Vec3::new(0.0, 0.86, 0.78), Vec3::new(0.16, 0.15, 0.17), fur);
+    cube_at(&mut m, Vec3::new(0.0, 0.8, 1.02), Vec3::new(0.08, 0.07, 0.12), light);
+    cube_at(&mut m, Vec3::new(0.0, 0.84, 1.14), Vec3::new(0.035, 0.03, 0.02), rgb(0x1a1a1a));
+    for x in [-0.1f32, 0.1] {
+        cube_at(&mut m, Vec3::new(x, 1.06, 0.72), Vec3::new(0.04, 0.07, 0.03), dark);
+        cube_at(&mut m, Vec3::new(x, 0.92, 0.94), Vec3::new(0.025, 0.02, 0.01), rgb(0xd8c040));
+    }
+    for (x, z) in [(-0.15f32, 0.42f32), (0.15, 0.42), (-0.15, -0.45), (0.15, -0.45)] {
+        cube_at(&mut m, Vec3::new(x, 0.25, z), Vec3::new(0.06, 0.25, 0.07), dark);
+    }
+    m.append_transformed(&MeshData::cuboid(Vec3::new(0.06, 0.06, 0.3), fur), engine::glam::Quat::from_rotation_x(0.6), 1.0, Vec3::new(0.0, 0.66, -0.78), Vec3::ONE);
+    m
+}
+
+fn dummy() -> MeshData {
+    let wood = rgb(0x6e4a2c);
+    let straw = rgb(0xc8a85a);
+    let mut m = MeshData::default();
+    cube_at(&mut m, Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.06, 1.0, 0.06), wood);
+    cube_at(&mut m, Vec3::new(0.0, 0.04, 0.0), Vec3::new(0.4, 0.04, 0.08), wood);
+    cube_at(&mut m, Vec3::new(0.0, 0.04, 0.0), Vec3::new(0.08, 0.04, 0.4), wood);
+    cube_at(&mut m, Vec3::new(0.0, 1.15, 0.0), Vec3::new(0.28, 0.38, 0.16), straw);
+    cube_at(&mut m, Vec3::new(0.0, 1.45, 0.0), Vec3::new(0.7, 0.05, 0.05), wood);
+    cube_at(&mut m, Vec3::new(0.0, 1.75, 0.0), Vec3::new(0.16, 0.18, 0.15), rgb(0xd8c8a0));
+    for y in [0.95f32, 1.3] {
+        cube_at(&mut m, Vec3::new(0.0, y, 0.0), Vec3::new(0.3, 0.025, 0.18), rgb(0x6a5030));
+    }
+    m
+}
+
+/// Points along +z.
+fn arrow() -> MeshData {
+    let mut m = MeshData::default();
+    cube_at(&mut m, Vec3::new(0.0, 0.0, -0.05), Vec3::new(0.012, 0.012, 0.38), rgb(0x8a6a40));
+    cube_at(&mut m, Vec3::new(0.0, 0.0, 0.36), Vec3::new(0.03, 0.012, 0.05), rgb(0x9aa0a8));
+    for rot in [0.0f32, std::f32::consts::FRAC_PI_2] {
+        m.append_transformed(&MeshData::cuboid(Vec3::new(0.035, 0.002, 0.06), rgb(0xe8e0d0)), engine::glam::Quat::from_rotation_z(rot), 1.0, Vec3::new(0.0, 0.0, -0.38), Vec3::ONE);
+    }
     m
 }

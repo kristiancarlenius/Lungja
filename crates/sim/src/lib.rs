@@ -1,6 +1,11 @@
+mod ai;
+mod combat;
 mod host;
-pub mod rng;
+pub mod items;
+pub mod moves;
+pub mod physics;
 mod world;
 
+pub use combat::{MAX_HEALTH, MAX_MANA, MAX_STAMINA, PARRY_WINDOW, aim, armor_factor, level_factor, xp_next};
 pub use host::{HostHandle, spawn_host};
 pub use world::{Sim, SimConfig};

@@ -1,13 +1,18 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use glam::{DVec3, Quat};
-use net::{ClientId, ClientMsg, EntityKind, EntityState, PROTOCOL_VERSION, PropKind, ServerEvent, ServerMsg, ServerTransport, Snapshot, WorldInfo};
+use net::{ClientId, ClientMsg, EntityKind, EntityState, GameEvent, PROTOCOL_VERSION, PropKind, ServerEvent, ServerMsg, ServerTransport, Snapshot, WorldInfo};
+use worldgen::WorldMap;
+use worldgen::rng::Rng;
 
-use crate::rng::Rng;
+use crate::ai::{Creature, Spawn};
+use crate::combat::Fighter;
+use crate::items::{self, ItemId};
+use crate::physics::Colliders;
 
 #[derive(Debug, Clone)]
 pub struct SimConfig {
-    pub seed: u64,
     pub world_name: String,
     pub tick_rate: u32,
     pub day_length_secs: f32,
@@ -15,96 +20,148 @@ pub struct SimConfig {
 
 impl Default for SimConfig {
     fn default() -> Self {
-        Self { seed: 1, world_name: "Testland".into(), tick_rate: 30, day_length_secs: 48.0 * 60.0 }
+        Self { world_name: "Testland".into(), tick_rate: 30, day_length_secs: 48.0 * 60.0 }
     }
 }
 
-struct NetId(u64);
-struct Transform {
-    pos: DVec3,
-    rot: Quat,
+pub(crate) struct NetId(pub u64);
+pub(crate) struct Transform {
+    pub pos: DVec3,
+    pub rot: Quat,
 }
-struct Kind(EntityKind);
+pub(crate) struct Kind(pub EntityKind);
 struct Spin(f32);
 struct Bob {
     base: f64,
     amp: f64,
     phase: f64,
 }
-struct Player {
-    _client: ClientId,
+struct Door {
+    closed_yaw: f32,
+    open: bool,
+    angle: f32,
 }
+struct Chest {
+    open: bool,
+    loot: Vec<ItemId>,
+}
+
+const DOOR_SPEED: f32 = 3.0;
+const INTERACT_RANGE: f64 = 4.0;
 
 pub struct Sim {
     pub cfg: SimConfig,
-    world: hecs::World,
+    pub map: Arc<WorldMap>,
+    pub(crate) world: hecs::World,
+    pub(crate) colliders: Arc<Colliders>,
+    pub(crate) rng: Rng,
+    pub(crate) respawns: Vec<(f32, Spawn)>,
+    pub(crate) history: VecDeque<(u64, Vec<(hecs::Entity, DVec3, Quat)>)>,
+    pub(crate) outbox: Vec<(ClientId, ServerMsg)>,
     pub tick: u64,
     pub time_of_day: f32,
     players: HashMap<ClientId, hecs::Entity>,
     next_id: u64,
-    spawn: DVec3,
+    pub(crate) spawn: DVec3,
+    pub(crate) spawn_dir: DVec3,
 }
 
 impl Sim {
-    pub fn new(cfg: SimConfig) -> Self {
+    pub fn new(cfg: SimConfig, map: Arc<WorldMap>) -> Self {
+        let [sx, sy, sz] = map.spawn;
+        let spawn = DVec3::new(sx as f64, sy as f64, sz as f64);
+        let spawn_dir = map
+            .settlements
+            .first()
+            .map(|t| DVec3::new(t.center.x - spawn.x, 0.0, t.center.y - spawn.z).normalize_or(DVec3::Z))
+            .unwrap_or(DVec3::Z);
         let mut sim = Self {
             cfg,
+            colliders: Arc::new(Colliders::for_world(&map)),
+            rng: Rng::new(map.cfg.seed ^ 0x5EED),
+            map,
             world: hecs::World::new(),
+            respawns: Vec::new(),
+            history: VecDeque::new(),
+            outbox: Vec::new(),
             tick: 0,
-            time_of_day: 0.35,
+            time_of_day: 0.42,
             players: HashMap::new(),
             next_id: 1,
-            spawn: DVec3::new(0.0, 1.7, 12.0),
+            spawn,
+            spawn_dir,
         };
-        sim.build_test_scene();
+        if sim.map.settlements.is_empty() {
+            sim.build_test_scene();
+        }
+        sim.spawn_doors();
+        sim.spawn_chests();
+        sim.spawn_creatures();
         sim
     }
 
-    fn spawn_entity(&mut self, kind: EntityKind, pos: DVec3, rot: Quat) -> hecs::Entity {
+    pub(crate) fn spawn_entity(&mut self, kind: EntityKind, pos: DVec3, rot: Quat) -> hecs::Entity {
         let id = self.next_id;
         self.next_id += 1;
         self.world.spawn((NetId(id), Kind(kind), Transform { pos, rot }))
     }
 
-    fn build_test_scene(&mut self) {
-        let mut rng = Rng::new(self.cfg.seed);
-        for i in 0..12 {
-            let a = i as f64 / 12.0 * std::f64::consts::TAU;
-            let pos = DVec3::new(a.cos() * 20.0, 0.0, a.sin() * 20.0);
-            self.spawn_entity(EntityKind::Prop(PropKind::Pillar), pos, Quat::IDENTITY);
-        }
-        let orb = self.spawn_entity(EntityKind::Prop(PropKind::Orb), DVec3::new(0.0, 3.0, 0.0), Quat::IDENTITY);
-        let _ = self.world.insert(orb, (Spin(0.8), Bob { base: 3.0, amp: 0.6, phase: 0.0 }));
+    pub(crate) fn ground(&self, x: f64, z: f64) -> DVec3 {
+        DVec3::new(x, self.map.height_at(x, z) as f64, z)
+    }
 
-        for _ in 0..12 {
-            let pos = DVec3::new(rng.range(-12.0, 12.0) as f64, 0.0, rng.range(25.0, 45.0) as f64);
-            let rot = Quat::from_rotation_y(rng.range(0.0, std::f32::consts::TAU));
-            let e = self.spawn_entity(EntityKind::Prop(PropKind::Crate), pos, rot);
-            if rng.chance(0.3) {
-                let _ = self.world.insert_one(e, Spin(rng.range(-1.0, 1.0)));
+    fn spawn_doors(&mut self) {
+        let map = self.map.clone();
+        for town in &map.settlements {
+            for b in &town.buildings {
+                for d in worldgen::blueprint::building(b).doors {
+                    let yaw = b.yaw + d.yaw;
+                    let e = self.spawn_entity(EntityKind::Door, b.to_world(d.hinge), Quat::from_rotation_y(yaw));
+                    let _ = self.world.insert_one(e, Door { closed_yaw: yaw, open: false, angle: 0.0 });
+                }
             }
         }
-
-        let mut placed = 0;
-        while placed < 1500 {
-            let x = rng.range(-500.0, 500.0) as f64;
-            let z = rng.range(-500.0, 500.0) as f64;
-            if x * x + z * z < 30.0 * 30.0 {
-                continue;
+        for dg in &map.dungeons {
+            let (origin, base) = (dg.crypt_origin(), dg.crypt_yaw());
+            for d in dg.crypt().doors {
+                let yaw = base + d.yaw;
+                let hinge = origin + (Quat::from_rotation_y(base) * d.hinge).as_dvec3();
+                let e = self.spawn_entity(EntityKind::Door, hinge, Quat::from_rotation_y(yaw));
+                let _ = self.world.insert_one(e, Door { closed_yaw: yaw, open: false, angle: 0.0 });
             }
-            let kind = match rng.f32() {
-                r if r < 0.55 => PropKind::Pine,
-                r if r < 0.85 => PropKind::Oak,
-                _ => PropKind::Rock,
-            };
-            let rot = Quat::from_rotation_y(rng.range(0.0, std::f32::consts::TAU));
-            self.spawn_entity(EntityKind::Prop(kind), DVec3::new(x, 0.0, z), rot);
-            placed += 1;
         }
     }
 
+    fn spawn_chests(&mut self) {
+        let map = self.map.clone();
+        let loot: Vec<ItemId> = ["barrow_blade", "barrow_greatsword", "bronze_shield", "iron_helm", "iron_cuirass"].iter().filter_map(|k| items::find(k)).collect();
+        for d in &map.dungeons {
+            let (pos, yaw) = d.chest;
+            let e = self.spawn_entity(EntityKind::Chest, d.to_world(pos), Quat::from_rotation_y(yaw + d.yaw));
+            let _ = self.world.insert_one(e, Chest { open: false, loot: loot.clone() });
+        }
+    }
+
+    /// A small shrine near the spawn point, used when the world has no towns.
+    fn build_test_scene(&mut self) {
+        let center = self.spawn + DVec3::new(0.0, 0.0, -25.0);
+        for i in 0..8 {
+            let a = i as f64 / 8.0 * std::f64::consts::TAU;
+            let p = self.ground(center.x + a.cos() * 10.0, center.z + a.sin() * 10.0);
+            self.spawn_entity(EntityKind::Prop(PropKind::Pillar), p - DVec3::Y * 0.3, Quat::IDENTITY);
+        }
+        let base = self.map.height_at(center.x, center.z) as f64;
+        let orb = self.spawn_entity(EntityKind::Prop(PropKind::Orb), DVec3::new(center.x, base + 3.0, center.z), Quat::IDENTITY);
+        let _ = self.world.insert(orb, (Spin(0.8), Bob { base: base + 3.0, amp: 0.6, phase: 0.0 }));
+    }
+
     pub fn world_info(&self) -> WorldInfo {
-        WorldInfo { seed: self.cfg.seed, name: self.cfg.world_name.clone(), spawn: self.spawn }
+        WorldInfo { seed: self.map.cfg.seed, name: self.cfg.world_name.clone(), spawn: self.spawn }
+    }
+
+    fn fighter(&mut self, client: ClientId) -> Option<hecs::RefMut<'_, Fighter>> {
+        let e = *self.players.get(&client)?;
+        self.world.get::<&mut Fighter>(e).ok()
     }
 
     pub fn handle(&mut self, event: ServerEvent, out: &mut dyn ServerTransport) {
@@ -123,22 +180,101 @@ impl Sim {
                         return;
                     }
                     let e = self.spawn_entity(EntityKind::Player, self.spawn, Quat::IDENTITY);
-                    let _ = self.world.insert_one(e, Player { _client: c });
+                    let _ = self.world.insert_one(e, Fighter::new(c));
                     self.players.insert(c, e);
                     let id = self.world.get::<&NetId>(e).unwrap().0;
                     log::info!("{name} joined as entity {id}");
                     out.send(c, ServerMsg::Welcome { player: id, tick_rate: self.cfg.tick_rate, world: self.world_info() });
                 }
-                ClientMsg::PlayerState { pos, yaw, pitch: _ } => {
+                ClientMsg::PlayerState { pos, yaw, pitch, sprint, view_tick } => {
+                    let tick = self.tick as f64;
                     if let Some(&e) = self.players.get(&c)
-                        && let Ok(mut t) = self.world.get::<&mut Transform>(e)
+                        && let Ok((t, f)) = self.world.query_one_mut::<(&mut Transform, &mut Fighter)>(e)
+                        && f.dead.is_none()
                     {
+                        let vel = (pos - t.pos) * self.cfg.tick_rate as f64;
+                        f.vel = if vel.length() < 30.0 { f.vel.lerp(vel, 0.5) } else { DVec3::ZERO };
+                        f.view_lag = (tick - view_tick).clamp(0.0, 20.0);
                         t.pos = pos;
                         t.rot = Quat::from_rotation_y(-yaw);
+                        f.yaw = yaw;
+                        f.pitch = pitch;
+                        f.sprint = sprint;
+                    }
+                }
+                ClientMsg::Interact { entity } => self.interact(c, entity),
+                ClientMsg::Hand { hand, down } => {
+                    if let Some(mut f) = self.fighter(c) {
+                        f.press(hand as usize, down);
+                    }
+                }
+                ClientMsg::SelectSlot(slot) => {
+                    if let Some(mut f) = self.fighter(c) {
+                        f.select(slot as usize);
+                    }
+                }
+                ClientMsg::Equip { slot, hand, item } => {
+                    if let Some(mut f) = self.fighter(c)
+                        && (slot as usize) < items::SLOTS
+                        && hand < 2
+                        && item.is_none_or(|i| f.owns(i))
+                    {
+                        items::equip(&mut f.loadouts[slot as usize], hand as usize, item);
+                        f.hands = Default::default();
+                    }
+                }
+                ClientMsg::Wear { slot, item } => {
+                    if let Some(mut f) = self.fighter(c)
+                        && (slot as usize) < 4
+                    {
+                        match item {
+                            None => f.worn[slot as usize] = None,
+                            Some(i) => {
+                                if let Some((s, _)) = items::get(i).and_then(|d| d.armor())
+                                    && s as usize == slot as usize
+                                    && f.owns(i)
+                                {
+                                    f.worn[slot as usize] = Some(i);
+                                }
+                            }
+                        }
+                    }
+                }
+                ClientMsg::Dodge => {
+                    if let Some(mut f) = self.fighter(c) {
+                        f.dodge();
                     }
                 }
                 ClientMsg::Goodbye => self.handle(ServerEvent::Disconnected(c), out),
             },
+        }
+    }
+
+    fn interact(&mut self, client: ClientId, target: u64) {
+        let Some(&player) = self.players.get(&client) else { return };
+        let Ok(from) = self.world.get::<&Transform>(player).map(|t| t.pos) else { return };
+        for (id, t, door) in self.world.query_mut::<(&NetId, &Transform, &mut Door)>() {
+            if id.0 == target && t.pos.distance(from) <= INTERACT_RANGE {
+                door.open = !door.open;
+            }
+        }
+        let mut found = Vec::new();
+        for (id, t, chest) in self.world.query_mut::<(&NetId, &Transform, &mut Chest)>() {
+            if id.0 == target && t.pos.distance(from) <= INTERACT_RANGE && !chest.open {
+                chest.open = true;
+                found = std::mem::take(&mut chest.loot);
+            }
+        }
+        if !found.is_empty()
+            && let Ok(mut f) = self.world.get::<&mut Fighter>(player)
+        {
+            for &i in &found {
+                if !f.inventory.contains(&i) {
+                    f.inventory.push(i);
+                }
+            }
+            drop(f);
+            self.outbox.push((client, ServerMsg::Event(GameEvent::Loot { items: found })));
         }
     }
 
@@ -151,22 +287,142 @@ impl Sim {
         for (tr, spin) in self.world.query_mut::<(&mut Transform, &Spin)>() {
             tr.rot = Quat::from_rotation_y(spin.0 * dt) * tr.rot;
         }
+        for (tr, door) in self.world.query_mut::<(&mut Transform, &mut Door)>() {
+            let target = if door.open { worldgen::blueprint::DOOR_OPEN_ANGLE } else { 0.0 };
+            let delta = (target - door.angle).clamp(-DOOR_SPEED * dt, DOOR_SPEED * dt);
+            if delta != 0.0 {
+                door.angle += delta;
+                tr.rot = Quat::from_rotation_y(door.closed_yaw + door.angle);
+            }
+        }
         for (tr, bob) in self.world.query_mut::<(&mut Transform, &Bob)>() {
             tr.pos.y = bob.base + (t * 1.3 + bob.phase).sin() * bob.amp;
         }
+        self.step_combat(dt);
     }
 
     pub fn snapshot(&self) -> Snapshot {
         let entities = self
             .world
-            .query::<(&NetId, &Kind, &Transform)>()
+            .query::<(&NetId, &Kind, &Transform, Option<&Door>, Option<&Creature>, Option<&Chest>, Option<&Fighter>)>()
             .iter()
-            .map(|(id, kind, t)| EntityState { id: id.0, kind: kind.0, pos: t.pos, rot: t.rot })
+            .map(|(id, kind, t, door, creature, chest, fighter)| {
+                let (state, hp, level) = match (door, creature, chest, fighter) {
+                    (Some(d), ..) => (d.open as u16, 255, 0),
+                    (_, Some(c), ..) => (c.flags(), c.hp(), c.stats().level as u8),
+                    (_, _, Some(c), _) => (c.open as u16, 255, 0),
+                    (.., Some(f)) => (0, (f.health / f.max_health() * 255.0) as u8, f.level as u8),
+                    _ => (0, 255, 0),
+                };
+                EntityState { id: id.0, kind: kind.0, pos: t.pos, rot: t.rot, state, hp, level }
+            })
             .collect();
         Snapshot { tick: self.tick, time_of_day: self.time_of_day, entities }
     }
 
+    /// Messages for individual clients: their status every tick, plus queued events.
+    pub fn client_messages(&mut self) -> Vec<(ClientId, ServerMsg)> {
+        let mut out = std::mem::take(&mut self.outbox);
+        for (_, f) in self.world.query_mut::<(&Transform, &Fighter)>() {
+            out.push((f.client, ServerMsg::Status(f.status())));
+        }
+        out
+    }
+
     pub fn player_count(&self) -> usize {
         self.players.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use net::{ClientTransport, PROTOCOL_VERSION};
+    use worldgen::WorldConfig;
+
+    fn pump(sim: &mut Sim, server: &mut net::local::LocalServer) {
+        for ev in server.poll() {
+            sim.handle(ev, server);
+        }
+    }
+
+    #[test]
+    fn sword_damages_dummy() {
+        let map = Arc::new(worldgen::generate(WorldConfig { seed: 3, size: 2048.0, ..Default::default() }, &|_, _| {}));
+        let mut sim = Sim::new(SimConfig::default(), map);
+        let (mut server, mut client) = net::local::pair();
+        client.send(ClientMsg::Hello { version: PROTOCOL_VERSION, name: "test".into() });
+        pump(&mut sim, &mut server);
+
+        let dummy = sim.snapshot().entities.into_iter().find(|e| e.kind == EntityKind::Creature(net::CreatureKind::Dummy)).expect("dummy");
+        let from = dummy.pos + DVec3::new(0.0, 0.0, 1.5);
+        client.send(ClientMsg::PlayerState { pos: from, yaw: 0.0, pitch: -0.3, sprint: false, view_tick: 0.0 });
+        client.send(ClientMsg::SelectSlot(0));
+        client.send(ClientMsg::Hand { hand: 1, down: true });
+        pump(&mut sim, &mut server);
+        for _ in 0..30 {
+            sim.step();
+        }
+        let after = sim.snapshot().entities.into_iter().find(|e| e.id == dummy.id).unwrap();
+        assert!(after.hp < 255, "dummy was not damaged");
+        let status = sim.client_messages().into_iter().find_map(|(_, m)| if let ServerMsg::Status(s) = m { Some(s) } else { None }).unwrap();
+        assert!(status.stamina < crate::combat::MAX_STAMINA);
+    }
+
+    fn dungeon_fight() -> (Sim, net::local::LocalServer, net::local::LocalClient, EntityState) {
+        let map = Arc::new(worldgen::generate(WorldConfig { seed: 3, size: 4096.0, ..Default::default() }, &|_, _| {}));
+        assert!(!map.dungeons.is_empty(), "no dungeon was placed");
+        let mut sim = Sim::new(SimConfig::default(), map);
+        let (mut server, mut client) = net::local::pair();
+        client.send(ClientMsg::Hello { version: PROTOCOL_VERSION, name: "test".into() });
+        pump(&mut sim, &mut server);
+        let skel = sim.snapshot().entities.into_iter().find(|e| e.kind == EntityKind::Creature(net::CreatureKind::Skeleton)).expect("skeleton");
+        let ahead = skel.rot * glam::Vec3::Z;
+        let me = skel.pos + ahead.as_dvec3() * 1.6;
+        let yaw = (-ahead.x).atan2(ahead.z);
+        client.send(ClientMsg::PlayerState { pos: me, yaw, pitch: 0.0, sprint: false, view_tick: 0.0 });
+        pump(&mut sim, &mut server);
+        (sim, server, client, skel)
+    }
+
+    fn health(sim: &mut Sim) -> f32 {
+        sim.client_messages().into_iter().find_map(|(_, m)| if let ServerMsg::Status(s) = m { Some(s.health) } else { None }).unwrap()
+    }
+
+    #[test]
+    fn skeleton_wakes_and_strikes() {
+        let (mut sim, _server, _client, skel) = dungeon_fight();
+        let start = health(&mut sim);
+        for _ in 0..90 {
+            sim.step();
+        }
+        assert!(health(&mut sim) < start, "skeleton never hit the player");
+        let now = sim.snapshot().entities.into_iter().find(|e| e.id == skel.id).unwrap();
+        assert!((now.pos.y - skel.pos.y).abs() < 0.6, "skeleton left its floor: {} -> {}", skel.pos.y, now.pos.y);
+    }
+
+    #[test]
+    fn timed_block_parries() {
+        let (mut sim, mut server, mut client, skel) = dungeon_fight();
+        let start = health(&mut sim);
+        let mut windup_ticks = 0;
+        let mut parried = false;
+        for _ in 0..120 {
+            sim.step();
+            let me = sim.snapshot().entities.into_iter().find(|e| e.id == skel.id).unwrap();
+            if me.state & net::FLAG_WINDUP != 0 {
+                windup_ticks += 1;
+                if windup_ticks == 13 {
+                    client.send(ClientMsg::Hand { hand: 0, down: true });
+                    pump(&mut sim, &mut server);
+                }
+            }
+            if me.state & net::FLAG_STAGGER != 0 {
+                parried = true;
+                break;
+            }
+        }
+        assert!(parried, "the skeleton was not staggered");
+        assert!(health(&mut sim) >= start - 1.0);
     }
 }

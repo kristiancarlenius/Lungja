@@ -27,3 +27,13 @@ impl Rng {
         self.f32() < p
     }
 }
+
+/// Stateless hash for placing things on a grid deterministically.
+pub fn hash3(seed: u64, x: i64, z: i64) -> u64 {
+    let mut r = Rng::new(seed ^ (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (z as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F));
+    r.next_u64()
+}
+
+pub fn unit(h: u64) -> f32 {
+    (h >> 40) as f32 / (1u64 << 24) as f32
+}
