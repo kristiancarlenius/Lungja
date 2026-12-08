@@ -1,0 +1,198 @@
+# Lungja: Development Plan
+
+Working title. A first person 3D open world fantasy RPG (melee, archery, magic) built on our own engine, stylized low poly, targeting Steam. Every world is fully generated before play: geography, races, kingdoms, factions, history, and a population of NPCs with personalities. Conversations are free text, and a small local LLM answers in character.
+
+Workflow: I build in small increments, you test and give feedback, we adjust.
+
+---
+
+## 1. Key decisions
+
+### 1.1 Language and stack
+
+Rust, as a Cargo workspace. We write the engine ourselves, but we build on proven low level libraries instead of reinventing them:
+
+| Area | Library | Why |
+|---|---|---|
+| Window, input | winit, gilrs | Cross platform, gamepad support |
+| Rendering | wgpu | Vulkan/DX12/Metal behind one API |
+| Math | glam | Fast, SIMD |
+| ECS | hecs (wrapped by us) | Small, easy to replace later |
+| Physics | rapier3d | Character controller, ray casts, colliders |
+| Models, animation | gltf | Standard asset format |
+| Audio | kira | Spatial audio, mixing |
+| Debug UI and early game UI | egui | Fast to build tools and the dialog box |
+| Networking | quinn (QUIC) | Reliable streams and unreliable datagrams on one UDP socket |
+| LLM | llama.cpp via llama-cpp-2 | Runs GGUF models on GPU (CUDA or Vulkan) or CPU |
+| World database | SQLite (rusqlite) | Queryable NPC, fact and history data, also the save format |
+| Data files | RON | Races, items, spells, quest templates. Moddable |
+
+The engine is ours: frame loop, renderer, terrain and streaming, asset pipeline, scene/ECS layer, networking protocol, simulation. Using Godot or Bevy would be faster to a first playable, but a custom engine gives us full control over world streaming and the simulation, which is where this game is unusual.
+
+### 1.2 Multiplayer: host authoritative "listen server" instead of pure P2P
+
+Pure peer to peer (every peer owns part of the world) is feasible for small games, but it is a bad fit here:
+
+- NPCs, factions and quests are shared state. Two peers disagreeing about whether a king is dead is very hard to reconcile.
+- The world needs one owner for its save file.
+- Desync bugs in a mesh are extremely hard to debug.
+
+Recommendation: one player hosts their own world, others connect directly to that player. No servers run by us, which keeps the property you want. Technically the host runs the simulation and the others are clients.
+
+- Single player is exactly the same thing with one player: the game always runs a simulation ("server") and a client in the same process, connected by an in-memory channel. Multiplayer replaces that channel with a network transport. This means multiplayer is built in from day one, not bolted on later.
+- Because the simulation is a separate crate, the same code can run as a headless dedicated host if someone wants an always-on world.
+- Connectivity, in order: LAN and direct IP first, then Steam Networking Sockets (we ship on Steam, which gives NAT traversal and free relays). The transport is behind a trait so other options stay open.
+- Target 2 to 8 players.
+- Joining: the host sends the seed plus the world database. Terrain is regenerated locally from the seed and verified per chunk by hash, with download as fallback.
+- Limitation: the world is only online when the host is. Later we can add world export so another player can host.
+
+### 1.3 LLM dialog
+
+- One model instance per machine, loaded once, used for one conversation at a time. Model: a 3 to 4B instruct model, Q4 quantized (around 2.5 GB VRAM). The model is just a file, so we can swap and compare.
+- In multiplayer, the player who talks runs the model on their own machine. The host receives the transcript summary and proposed state changes, validates them, and applies them. If a client cannot run the model, the host can run it for them (queued).
+- An NPC can only be in one conversation at a time.
+- The LLM never changes game state directly. It can only propose actions from a fixed list, and the simulation checks them against rules. This handles both hallucination and players trying to talk an NPC into giving them everything.
+
+### 1.4 Decided
+
+- Rust, stylized low poly, first person only, release on Steam, 2 to 8 players, 8 x 8 km world to start (must be easy to grow).
+
+### 1.5 Art direction
+
+Asset production is the biggest non code risk. Recommendation: stylized low poly. It suits procedural generation (buildings and vegetation can be generated), and good CC0 packs exist for placeholders (Quaternius, KayKit, Kenney). Realistic can still be a later decision since the renderer does not lock us in.
+
+---
+
+## 2. Architecture
+
+```
+lungja/
+  crates/
+    engine/     window, renderer, terrain rendering, assets, audio, input, frame loop
+    worldgen/   deterministic world generation, no graphics dependency
+    sim/        authoritative game simulation: ECS, rules, AI, combat, quests, world ticking
+    net/        protocol, in-memory transport, QUIC transport, replication
+    dialog/     LLM runtime, prompt building, memory, action parsing
+    game/       the client binary: renders sim state, UI, input
+    tools/      CLI: generate worlds headless, dump maps as PNG, inspect world DB
+  data/
+    races/      one file per race
+    cultures/ factions/ items/ spells/ quests/ names/
+  assets/
+```
+
+`worldgen` and `sim` never depend on `engine`. That lets us generate and test worlds from the command line, run a headless host, and write tests for simulation logic.
+
+### Extensibility of races
+
+A race is a data file, for example `data/races/dwarf.ron`:
+
+- body: height range, lifespan, model set
+- habitat: biome preferences and weights, altitude and climate tolerances, underground affinity
+- society: typical government types, settlement types, architecture style, population density
+- temperament: personality trait distributions (baseline per race, varied per culture and individual)
+- language: phoneme set and naming rules
+- relations: default attitude toward each other race
+- abilities: stat modifiers, magic affinity
+
+Adding a race means adding a file and models. No code changes for the common case. Starting set: humans, elves, dwarves, orcs, goblins.
+
+---
+
+## 3. World generation pipeline
+
+Runs before the first play session, with a progress screen that shows the map forming. Every stage is seeded and deterministic. Target: under 5 minutes on a normal machine.
+
+1. **Landmass and terrain.** Plate style macro shapes, noise layered heightmap, hydraulic and thermal erosion, coastlines. Starting world size 8 x 8 km. Size is a single config value and nothing assumes a fixed size: terrain is chunked and streamed, coordinates are stored relative to chunks (no float precision problems far from the origin), and settlement and NPC counts scale with land area.
+2. **Climate and biomes.** Temperature from latitude and altitude, moisture from wind and rain shadow, biome classification.
+3. **Hydrology.** Rivers following flow accumulation, lakes in basins.
+4. **Resources.** Ore, timber, farmland quality, fish, magical sites.
+5. **Race placement.** Each race seeds homelands where its habitat score is highest. Dwarves get mountains, elves forests, orcs steppes and badlands, goblins swamps and caves, humans plains and coasts. Rules come from race data, not code.
+6. **Settlements.** Site scoring (water, flat land, resources, defensibility). Cities, towns, villages, forts, mines, camps. Roads via A* over a terrain cost map.
+7. **Kingdoms and factions.** Territory grown from capitals. Factions: kingdoms, noble houses, guilds, religious orders, mage circles, bandit clans, cults. Each faction has goals, resources, leaders and relationships to other factions.
+8. **History simulation.** A few hundred simulated years at coarse resolution: dynasties, wars, alliances, migrations, disasters, ruined settlements, legendary figures, artifacts. This is what gives the world grudges, ruins and lore.
+9. **Population.** Named NPCs with families, jobs, homes, personalities, loyalties, secrets and knowledge (section 4). A few thousand fully modeled NPCs, plus lightweight generic ones.
+10. **Story seeding.** The world state at the end of history produces the active storylines (section 5).
+11. **Lore text.** Structured data is generated procedurally. The LLM writes prose (backstories, book texts, descriptions) for important NPCs during generation, and for everyone else lazily on first meeting. Prose is saved, so it never changes once written.
+
+---
+
+## 4. NPCs and dialog
+
+### 4.1 NPC record
+
+- identity: name, race, culture, age, gender, appearance, home, job
+- personality: Big Five traits, values (honor, wealth, faith, family, power, knowledge), quirks, speech style (formal, crude, terse, rambling, dialect markers)
+- social: family, friends, rivals, faction memberships and ranks, loyalty score per faction
+- goals and fears: what they want now and long term
+- secrets: each with a reveal condition (trust threshold, bribe, threat, specific knowledge)
+- knowledge: which facts they know, scoped by location, faction, job and social circle. Some facts are rumors and may be false.
+- state: mood, health, schedule, what they are doing now
+- memory: summaries of past conversations per player, attitude toward each player
+- talkable flag: all named NPCs are talkable. Creatures and some enemies are not.
+
+### 4.2 Conversation pipeline
+
+1. Player opens a conversation and types freely.
+2. Prompt builder assembles: role play rules, the character card in compact form, relevant facts retrieved from the world DB (filtered by what this NPC knows), the player's reputation and memory of past meetings, and the conversation so far.
+3. The model generates with a grammar constraint (llama.cpp GBNF): spoken text first (streamed to screen as it is produced), then an action block.
+4. Actions are validated by the simulation. Initial set: `end_conversation`, `attitude(+/-n)`, `offer_trade`, `give_item`, `offer_quest`, `accept_quest_report`, `reveal_secret`, `share_fact`, `follow_player`, `attack`, `call_guards`, `flee`.
+5. When the conversation ends, a short summary is written to the NPC's memory, and any facts the player told the NPC are stored (marked as "heard from player", so they can be wrong).
+
+The NPC answers "I don't know" naturally because facts it does not know are never in its prompt.
+
+---
+
+## 5. Story hierarchy
+
+All levels live in the same graph of entities, facts and events in the world DB, so a change at one level is visible to the others.
+
+| Level | Scope | Example |
+|---|---|---|
+| 0. History | Generated past | The dwarf hold Karak fell to goblins 80 years ago |
+| 1. World arcs | 2 to 4 active world scale tensions | Succession crisis in the human kingdom, orc warbands uniting |
+| 2. Faction plans | Multi step goals of factions | A noble house wants the throne: gather allies, discredit the rival heir, seize the capital |
+| 3. Quests | Concrete tasks derived from plan steps and NPC needs | Deliver a letter, find proof of treason, clear a mine |
+| 4. Personal | Individual NPC goals, relationships, gossip | A smith wants revenge on the man who ruined his brother |
+
+A story director ticks the world at coarse resolution (daily in game time). Factions advance their plans whether or not the player helps, and outcomes are resolved off screen. Players change outcomes by acting, and dialog can resolve quests too (persuasion, lies, information).
+
+---
+
+## 6. Milestones
+
+Each milestone is several small builds you can run and test. Dialog is pulled forward because it is the most unusual and the riskiest feature.
+
+| # | Milestone | What you test |
+|---|---|---|
+| M0 | Foundation: workspace, window, wgpu renderer, fly camera, debug overlay, fixed tick loop, in-process sim/client split | It runs, FPS is fine, you can fly around a test scene |
+| M1 | Terrain: headless worldgen CLI producing PNG maps, chunked terrain with LOD in game, basic texturing, sky, fog | Try seeds, judge landscapes, give feedback on scale and shape |
+| M2 | Player: first person character controller, collision, water, day/night cycle | Walking around feels right |
+| M3 | Civilizations: races, settlements, roads, kingdoms, factions, history; map screen with political overlay; placeholder buildings; lore browser | Do worlds feel plausible and varied |
+| M4 | People: NPC generation, spawning, schedules, navigation, NPC inspector | Towns feel alive, NPC sheets make sense |
+| M5 | Dialog: LLM integration, text input, streaming replies, memory, validated actions | Talk to NPCs, judge how in character they are, compare models |
+| M6 | Combat: swords, bows, magic, health/stamina/mana, enemy AI, death and loot | Fights feel good |
+| M7 | Multiplayer: direct IP and LAN, join flow and world transfer, replication, then NAT traversal | Play with a friend |
+| M8 | Story: world arcs, faction plans, quest generation, journal, reputation | Quests emerge and connect to the world |
+| M9 | RPG systems: inventory, equipment, trading, skills and leveling, crafting, save/load | Progression loop |
+| M10+ | Content and polish: art pipeline, animation, audio, UI, more races | Ongoing |
+
+---
+
+## 7. Risks
+
+- **Scope.** This is a very large project. The milestone order means we always have something playable, and the most uncertain parts (dialog, worldgen) come early.
+- **Small model quality.** 3 to 4B models can break character or ignore rules. Mitigations: compact prompts, grammar constrained output, few shot examples, strict knowledge scoping, validation of every action, and the option to fine tune a model on our own format later.
+- **VRAM sharing.** Game and LLM share the GPU. Budget: around 2.5 GB for the model, the rest for the game. CPU fallback for weaker machines, slower.
+- **Determinism across machines.** Floating point can differ between CPUs. Handled by hash verification per chunk with download fallback.
+- **Art.** Handled by the low poly direction and CC0 placeholders.
+
+---
+
+## 8. Environment setup needed
+
+This machine has gcc and an RTX 5070 (12 GB), but no Rust and no CMake yet. Needed:
+
+- rustup (stable toolchain)
+- cmake and clang (to build llama.cpp)
+- Vulkan SDK or CUDA 12.8+ (for GPU LLM inference; the 5070 needs CUDA 12.8 or newer)
