@@ -44,6 +44,19 @@ impl MeshData {
         self
     }
 
+    /// Non-uniform scale; face normals are recomputed.
+    pub fn scaled(mut self, s: Vec3) -> Self {
+        for tri in self.vertices.chunks_mut(3) {
+            let p: Vec<Vec3> = tri.iter().map(|v| Vec3::from(v.pos) * s).collect();
+            let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+            for (v, p) in tri.iter_mut().zip(p) {
+                v.pos = p.into();
+                v.normal = n.into();
+            }
+        }
+        self
+    }
+
     pub fn cuboid(half: Vec3, color: Vec3) -> Self {
         let mut m = Self::default();
         let p = |x: f32, y: f32, z: f32| Vec3::new(x * half.x, y * half.y, z * half.z);

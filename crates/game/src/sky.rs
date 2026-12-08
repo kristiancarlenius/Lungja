@@ -1,0 +1,40 @@
+use engine::glam::Vec3;
+use engine::render::Lighting;
+
+use crate::assets::rgb;
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// time_of_day: 0 is midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset.
+pub fn lighting(time_of_day: f32, fog_density: f32) -> Lighting {
+    let angle = (time_of_day - 0.25) * std::f32::consts::TAU;
+    let sun = Vec3::new(angle.cos(), angle.sin(), 0.35).normalize();
+    let elevation = sun.y;
+    let day = smoothstep(-0.12, 0.25, elevation);
+    let golden = (1.0 - smoothstep(0.0, 0.35, elevation.abs())) * smoothstep(-0.15, 0.0, elevation);
+
+    let night_zenith = rgb(0x070b1a);
+    let night_horizon = rgb(0x121a2e);
+    let zenith = night_zenith.lerp(rgb(0x4d86c9), day);
+    let horizon = night_horizon.lerp(rgb(0xc3d6e8), day).lerp(rgb(0xe89a68), golden * 0.7);
+
+    let (light_dir, light_color) = if elevation > -0.05 {
+        let warm = rgb(0xffb070).lerp(rgb(0xfff1dc), smoothstep(0.0, 0.4, elevation));
+        (sun, warm * day * 1.1)
+    } else {
+        (-sun, rgb(0x5a6a90) * 0.35)
+    };
+
+    Lighting {
+        sun_dir: light_dir,
+        sun_color: light_color,
+        zenith,
+        horizon,
+        ground: rgb(0x4a4236).lerp(rgb(0x0c0d10), 1.0 - day),
+        ambient: 0.3 + 0.45 * day,
+        fog_density,
+    }
+}

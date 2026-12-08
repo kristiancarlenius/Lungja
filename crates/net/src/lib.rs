@@ -1,14 +1,25 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
+pub mod local;
+pub mod protocol;
+
+pub use protocol::*;
+
+pub type ClientId = u32;
+
+pub enum ServerEvent {
+    Connected(ClientId),
+    Message(ClientId, ClientMsg),
+    Disconnected(ClientId),
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Host side of a connection layer. Local channels now, network sockets later.
+pub trait ServerTransport: Send {
+    fn poll(&mut self) -> Vec<ServerEvent>;
+    fn send(&mut self, to: ClientId, msg: ServerMsg);
+    fn clients(&self) -> Vec<ClientId>;
+}
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
+pub trait ClientTransport {
+    fn poll(&mut self) -> Vec<ServerMsg>;
+    fn send(&mut self, msg: ClientMsg);
+    fn connected(&self) -> bool;
 }

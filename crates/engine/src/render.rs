@@ -75,6 +75,7 @@ pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    scene_format: wgpu::TextureFormat,
     msaa: u32,
     msaa_view: Option<wgpu::TextureView>,
     depth_view: wgpu::TextureView,
@@ -100,6 +101,7 @@ impl Renderer {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         }))?;
         let adapter_name = adapter.get_info().name;
         log::info!("GPU: {adapter_name} ({:?})", adapter.get_info().backend);
@@ -112,7 +114,8 @@ impl Renderer {
 
         let size = window.inner_size();
         let caps = surface.get_capabilities(&adapter);
-        let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
+        let format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(caps.formats[0]).remove_srgb_suffix();
+        let scene_format = format.add_srgb_suffix();
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -121,7 +124,8 @@ impl Renderer {
             present_mode: if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync },
             desired_maximum_frame_latency: 2,
             alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
+            view_formats: if scene_format != format { vec![scene_format] } else { vec![] },
+            color_space: Default::default(),
         };
         surface.configure(&device, &config);
 
@@ -165,7 +169,7 @@ impl Renderer {
         let instance_attrs = wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4];
         let multisample = wgpu::MultisampleState { count: msaa, ..Default::default() };
         let color_target = [Some(wgpu::ColorTargetState {
-            format,
+            format: scene_format,
             blend: None,
             write_mask: wgpu::ColorWrites::ALL,
         })];
@@ -178,16 +182,16 @@ impl Renderer {
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
                 buffers: &[
-                    wgpu::VertexBufferLayout {
+                    Some(wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<Vertex>() as u64,
                         step_mode: wgpu::VertexStepMode::Vertex,
                         attributes: &vertex_attrs,
-                    },
-                    wgpu::VertexBufferLayout {
+                    }),
+                    Some(wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<Instance>() as u64,
                         step_mode: wgpu::VertexStepMode::Instance,
                         attributes: &instance_attrs,
-                    },
+                    }),
                 ],
             },
             primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
@@ -240,13 +244,14 @@ impl Renderer {
         let egui = egui_wgpu::Renderer::new(&device, format, egui_wgpu::RendererOptions::default());
         let instance_cap = 1024;
         let instance_buf = Self::make_instance_buf(&device, instance_cap);
-        let (msaa_view, depth_view) = Self::make_targets(&device, &config, msaa);
+        let (msaa_view, depth_view) = Self::make_targets(&device, &config, scene_format, msaa);
 
         Ok(Self {
             surface,
             device,
             queue,
             config,
+            scene_format,
             msaa,
             msaa_view,
             depth_view,
@@ -274,7 +279,7 @@ impl Renderer {
         })
     }
 
-    fn make_targets(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration, msaa: u32) -> (Option<wgpu::TextureView>, wgpu::TextureView) {
+    fn make_targets(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration, color: wgpu::TextureFormat, msaa: u32) -> (Option<wgpu::TextureView>, wgpu::TextureView) {
         let size = wgpu::Extent3d { width: config.width, height: config.height, depth_or_array_layers: 1 };
         let tex = |label, format, samples| {
             device
@@ -290,7 +295,7 @@ impl Renderer {
                 })
                 .create_view(&Default::default())
         };
-        let msaa_view = (msaa > 1).then(|| tex("msaa", config.format, msaa));
+        let msaa_view = (msaa > 1).then(|| tex("msaa", color, msaa));
         (msaa_view, tex("depth", DEPTH_FORMAT, msaa))
     }
 
@@ -301,7 +306,7 @@ impl Renderer {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
-        (self.msaa_view, self.depth_view) = Self::make_targets(&self.device, &self.config, self.msaa);
+        (self.msaa_view, self.depth_view) = Self::make_targets(&self.device, &self.config, self.scene_format, self.msaa);
     }
 
     pub fn set_vsync(&mut self, vsync: bool) {
@@ -339,21 +344,43 @@ impl Renderer {
         self.draws.push((mesh, Instance { model: model.to_cols_array_2d(), tint: tint.into() }));
     }
 
-    pub fn render(&mut self, camera: &Camera, egui_frame: Option<EguiFrame>) {
+    pub fn render(&mut self, camera: &Camera, mut egui_frame: Option<EguiFrame>) {
+        if let Some(e) = &egui_frame {
+            for (id, deltas) in &e.textures.set {
+                for delta in deltas {
+                    self.egui.update_texture(&self.device, &self.queue, *id, delta);
+                }
+            }
+        }
         let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
-                self.draws.clear();
-                return;
+                None
             }
             other => {
                 log::debug!("skipping frame: {other:?}");
-                self.draws.clear();
-                return;
+                None
             }
         };
+        if let Some(frame) = frame {
+            self.render_frame(camera, frame, egui_frame.as_ref());
+        }
+        if let Some(e) = &mut egui_frame {
+            for id in &e.textures.free {
+                self.egui.free_texture(id);
+            }
+            e.textures.clear();
+        }
+        self.draws.clear();
+    }
+
+    fn render_frame(&mut self, camera: &Camera, frame: wgpu::SurfaceTexture, egui_frame: Option<&EguiFrame>) {
         let view = frame.texture.create_view(&Default::default());
+        let scene_view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(self.scene_format),
+            ..Default::default()
+        });
 
         let l = &self.lighting;
         let view_proj = camera.projection(self.aspect()) * camera.view_rotation();
@@ -379,22 +406,19 @@ impl Renderer {
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let mut egui_cmds = Vec::new();
-        let screen = egui_frame.as_ref().map(|e| egui_wgpu::ScreenDescriptor {
+        let screen = egui_frame.map(|e| egui_wgpu::ScreenDescriptor {
             size_in_pixels: [self.config.width, self.config.height],
             pixels_per_point: e.pixels_per_point,
         });
-        if let (Some(e), Some(screen)) = (&egui_frame, &screen) {
-            for (id, delta) in &e.textures.set {
-                self.egui.update_texture(&self.device, &self.queue, *id, delta);
-            }
+        if let (Some(e), Some(screen)) = (egui_frame, &screen) {
             egui_cmds = self.egui.update_buffers(&self.device, &self.queue, &mut encoder, &e.primitives, screen);
         }
 
         let mut triangles = 0u64;
         {
             let (target, resolve) = match &self.msaa_view {
-                Some(m) => (m, Some(&view)),
-                None => (&view, None),
+                Some(m) => (m, Some(&scene_view)),
+                None => (&scene_view, None),
             };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"),
@@ -432,7 +456,7 @@ impl Renderer {
             }
         }
 
-        if let (Some(e), Some(screen)) = (&egui_frame, &screen) {
+        if let (Some(e), Some(screen)) = (egui_frame, &screen) {
             let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("egui"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -450,14 +474,7 @@ impl Renderer {
         }
 
         self.queue.submit(egui_cmds.into_iter().chain(std::iter::once(encoder.finish())));
-        frame.present();
-
-        if let Some(e) = egui_frame {
-            for id in &e.textures.free {
-                self.egui.free_texture(id);
-            }
-        }
+        self.queue.present(frame);
         self.triangles_last_frame = triangles;
-        self.draws.clear();
     }
 }

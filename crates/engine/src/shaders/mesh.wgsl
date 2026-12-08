@@ -55,7 +55,7 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(i.normal);
     let l = g.sun_dir.xyz;
     let diffuse = max(dot(n, l), 0.0);
-    let hemi = mix(g.ground.rgb, g.zenith.rgb, n.y * 0.5 + 0.5);
+    let hemi = mix(mix(g.ground.rgb, g.horizon.rgb, smoothstep(-1.0, 0.0, n.y)), g.zenith.rgb, smoothstep(0.0, 1.0, n.y));
     var c = i.color * (g.sun_color.rgb * diffuse + hemi * g.fog.y);
 
     let dist = length(i.rel);

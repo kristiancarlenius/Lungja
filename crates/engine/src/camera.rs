@@ -35,12 +35,12 @@ impl Camera {
     }
 
     pub fn view_rotation(&self) -> Mat4 {
-        Mat4::look_to_rh(Vec3::ZERO, self.forward(), Vec3::Y)
+        glam::camera::rh::view::look_to_mat4(Vec3::ZERO, self.forward(), Vec3::Y)
     }
 
     /// Reverse Z with an infinite far plane.
     pub fn projection(&self, aspect: f32) -> Mat4 {
-        Mat4::perspective_infinite_reverse_rh(self.fov_y, aspect, self.near)
+        glam::camera::rh::proj::directx::perspective_infinite_reverse(self.fov_y, aspect, self.near)
     }
 
     pub fn relative(&self, world: DVec3) -> Vec3 {
