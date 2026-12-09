@@ -77,6 +77,8 @@ struct Globals {
     ground: [f32; 4],
     fog: [f32; 4],
     params: [f32; 4],
+    /// Camera position in world space, for patterns that must stay put as you move.
+    camera: [f32; 4],
     light_pos: [[f32; 4]; MAX_LIGHTS],
     light_col: [[f32; 4]; MAX_LIGHTS],
 }
@@ -277,7 +279,7 @@ impl Renderer {
             immediate_size: 0,
         });
 
-        let vertex_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32];
+        let vertex_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 9 => Float32];
         let instance_attrs = wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4];
         let buffers = vertex_layouts(&vertex_attrs, &instance_attrs);
         let multisample = wgpu::MultisampleState { count: msaa, ..Default::default() };
@@ -582,6 +584,7 @@ impl Renderer {
             ground: l.ground.extend(0.0).into(),
             fog: [l.fog_density, l.ambient, 0.0, 0.0],
             params: [self.started.elapsed().as_secs_f32(), count as f32, l.outdoor_lights, 0.0],
+            camera: [camera.pos.x as f32, camera.pos.y as f32, camera.pos.z as f32, 0.0],
             light_pos,
             light_col,
         }

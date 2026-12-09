@@ -10,6 +10,36 @@ pub struct Vertex {
     /// 1 for outdoor surfaces, 0 for interiors (less sky light, lit by indoor lamps), 2 for unlit glowing surfaces,
     /// below zero for underground surfaces that get no sun.
     pub light: f32,
+    /// Surface material for procedural detail in the shader, see `material`.
+    pub material: f32,
+}
+
+/// Surface materials. The shader paints detail (bricks, grain, strata, ...) from these, so meshes stay simple.
+/// Add `MOSS` or `SNOW` to any of them to grow moss or lay snow on the upward facing parts.
+pub mod material {
+    pub const PLAIN: f32 = 0.0;
+    pub const GRASS: f32 = 1.0;
+    pub const DIRT: f32 = 2.0;
+    pub const SAND: f32 = 3.0;
+    pub const SNOW_GROUND: f32 = 4.0;
+    pub const SWAMP: f32 = 5.0;
+    pub const ROCK: f32 = 6.0;
+    pub const BRICKS: f32 = 7.0;
+    pub const STONE_WALL: f32 = 8.0;
+    pub const WOOD: f32 = 9.0;
+    pub const THATCH: f32 = 10.0;
+    pub const SLATE: f32 = 11.0;
+    pub const CLOTH: f32 = 12.0;
+    pub const METAL: f32 = 13.0;
+    pub const GLASS: f32 = 14.0;
+    pub const BARK: f32 = 15.0;
+    pub const LEAVES: f32 = 16.0;
+    pub const MOSS_GROUND: f32 = 17.0;
+    pub const PLASTER: f32 = 18.0;
+    /// Overlay: moss on top of the base material.
+    pub const MOSS: f32 = 32.0;
+    /// Overlay: snow on top of the base material.
+    pub const SNOW: f32 = 64.0;
 }
 
 /// Flat shaded mesh data: every triangle gets its own vertices and face normal.
@@ -24,7 +54,7 @@ impl MeshData {
         let n = (b - a).cross(c - a).normalize_or_zero();
         let base = self.vertices.len() as u32;
         for p in [a, b, c] {
-            self.vertices.push(Vertex { pos: p.into(), normal: n.into(), color: color.into(), light: 1.0 });
+            self.vertices.push(Vertex { pos: p.into(), normal: n.into(), color: color.into(), light: 1.0, material: 0.0 });
         }
         self.indices.extend_from_slice(&[base, base + 1, base + 2]);
     }
@@ -48,6 +78,7 @@ impl MeshData {
             normal: (rot * Vec3::from(v.normal)).into(),
             color: (Vec3::from(v.color) * tint).into(),
             light: v.light,
+            material: v.material,
         }));
         self.indices.extend(other.indices.iter().map(|i| i + base));
     }
@@ -64,6 +95,29 @@ impl MeshData {
             }
         }
         out
+    }
+
+    /// Sets the surface material of every vertex.
+    pub fn with_material(mut self, material: f32) -> Self {
+        for v in &mut self.vertices {
+            v.material = material;
+        }
+        self
+    }
+
+    /// Sets the material of the vertices added since `from` (a vertex count taken before adding them).
+    pub fn set_material_from(&mut self, from: usize, material: f32) {
+        for v in &mut self.vertices[from..] {
+            v.material = material;
+        }
+    }
+
+    /// Adds an overlay (`material::MOSS` or `material::SNOW`) to every vertex.
+    pub fn with_overlay(mut self, overlay: f32) -> Self {
+        for v in &mut self.vertices {
+            v.material += overlay;
+        }
+        self
     }
 
     /// Marks every vertex as self lit, for flames and magic.
