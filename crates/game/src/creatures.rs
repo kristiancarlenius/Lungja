@@ -8,6 +8,7 @@ use net::{CreatureKind, FLAG_ATTACK, FLAG_DEAD, FLAG_DRAW, FLAG_GUARD, FLAG_HURT
 use sim::items::Model;
 
 use crate::assets::rgb;
+use crate::character::{Animator, Library};
 use crate::client::RenderEntity;
 use crate::viewmodel;
 
@@ -108,6 +109,24 @@ fn chest_lid() -> MeshData {
     m
 }
 
+/// A rigged character's animation state, for skeletons and other players.
+struct Actor {
+    anim: Animator,
+    last: Option<DVec3>,
+    flags: u16,
+    seen: bool,
+}
+
+/// Which model, held items and size a skeleton kind is drawn with.
+fn skeleton_look(kind: CreatureKind) -> (&'static str, &'static [&'static str], f32) {
+    match kind {
+        CreatureKind::SkeletonGuard => ("Skeleton_Warrior", &["1H_Sword", "Round_Shield"], 1.85),
+        CreatureKind::SkeletonArcher => ("Skeleton_Rogue", &["2H_Crossbow"], 1.85),
+        CreatureKind::SkeletonLord => ("Skeleton_Mage", &["2H_Sword"], 1.85 * 1.3),
+        _ => ("Skeleton_Minion", &["1H_Sword"], 1.85),
+    }
+}
+
 #[derive(Default)]
 struct Anim {
     last: Option<DVec3>,
@@ -138,6 +157,11 @@ pub struct Creatures {
     chest_lid: MeshId,
     anims: HashMap<u64, Anim>,
     time: f32,
+    /// Rigged models; skeletons and players use them when they loaded.
+    pub library: Library,
+    actors: HashMap<u64, Actor>,
+    /// Animators for the art gallery's row of characters.
+    showcase: Vec<Animator>,
 }
 
 fn approach(v: &mut f32, target: f32, rate: f32, dt: f32) {
@@ -163,6 +187,9 @@ impl Creatures {
             chest_lid: r.upload_mesh(&chest_lid()),
             anims: HashMap::new(),
             time: 0.0,
+            library: Library::load(r),
+            actors: HashMap::new(),
+            showcase: Vec::new(),
         }
     }
 
@@ -171,10 +198,98 @@ impl Creatures {
         for a in self.anims.values_mut() {
             a.seen = false;
         }
+        for a in self.actors.values_mut() {
+            a.seen = false;
+        }
     }
 
     pub fn end(&mut self) {
         self.anims.retain(|_, a| a.seen);
+        self.actors.retain(|_, a| a.seen);
+    }
+
+    /// Picks and advances the clip for a rigged character from the host's state flags and how fast it moves.
+    fn animate(&mut self, e: &RenderEntity, model: &str, archer: bool, two_handed: bool, dt: f32) -> &Animator {
+        let idle = if model.starts_with("Skeleton") { "Idle_Combat" } else { "Idle" };
+        let a = self.actors.entry(e.id).or_insert_with(|| Actor { anim: Animator::new(idle), last: None, flags: 0, seen: true });
+        a.seen = true;
+        let s = e.state;
+        let rose = |flag: u16| s & flag != 0 && a.flags & flag == 0;
+        let speed = a.last.map_or(0.0, |l| l.with_y(0.0).distance(e.pos.with_y(0.0)) as f32 / dt.max(1e-4));
+        a.last = Some(e.pos);
+        let attack = if archer {
+            "2H_Ranged_Shoot"
+        } else if two_handed {
+            "2H_Melee_Attack_Slice"
+        } else {
+            "1H_Melee_Attack_Slice_Diagonal"
+        };
+        let busy = !a.anim.looped && !a.anim.finished(&self.library, model);
+        if s & FLAG_DEAD != 0 {
+            let death = if model.starts_with("Skeleton") { "Death_C_Skeletons" } else { "Death_A" };
+            a.anim.play(death, false, 1.0, false);
+        } else if s & FLAG_ATTACK != 0 {
+            a.anim.play(attack, false, 1.3, rose(FLAG_ATTACK) && a.flags & FLAG_WINDUP == 0);
+        } else if s & FLAG_WINDUP != 0 {
+            if archer {
+                a.anim.play("2H_Ranged_Aiming", true, 1.0, false);
+            } else {
+                a.anim.play(attack, false, 0.22, rose(FLAG_WINDUP));
+            }
+        } else if s & FLAG_DRAW != 0 {
+            a.anim.play("2H_Ranged_Aiming", true, 1.0, false);
+        } else if s & FLAG_GUARD != 0 {
+            a.anim.play("Blocking", true, 1.0, false);
+        } else if rose(FLAG_STAGGER) {
+            a.anim.play("Hit_B", false, 1.0, true);
+        } else if rose(FLAG_HURT) {
+            a.anim.play("Hit_A", false, 1.3, true);
+        } else if !busy {
+            if speed > 3.2 {
+                a.anim.play("Running_A", true, (speed / 4.5).clamp(0.7, 1.5), false);
+            } else if speed > 0.4 {
+                let walk = if model.starts_with("Skeleton") { "Walking_D_Skeletons" } else { "Walking_A" };
+                a.anim.play(walk, true, (speed / 1.6).clamp(0.6, 1.6), false);
+            } else {
+                a.anim.play(idle, true, 1.0, false);
+            }
+        }
+        a.flags = s;
+        a.anim.advance(dt);
+        &a.anim
+    }
+
+    /// Draws a skeleton with its rigged model. False if the model is missing (the caller then uses the old one).
+    fn draw_rigged_skeleton(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32, light: Option<f32>) -> bool {
+        let (model, items, height) = skeleton_look(kind);
+        if !self.library.models.contains_key(model) {
+            return false;
+        }
+        let anim = self.animate(e, model, kind == CreatureKind::SkeletonArcher, kind == CreatureKind::SkeletonLord, dt).clone();
+        let tint = if e.state & FLAG_HURT != 0 { Vec4::new(1.6, 0.5, 0.45, 1.0) } else { Vec4::ONE };
+        self.library.draw(r, camera, model, &anim, e.pos, e.rot, height, tint, items, light)
+    }
+
+    /// Draws another player as an adventurer.
+    pub fn draw_player(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, dt: f32, light: Option<f32>) -> bool {
+        let model = "Knight";
+        if !self.library.models.contains_key(model) {
+            return false;
+        }
+        let anim = self.animate(e, model, false, false, dt).clone();
+        self.library.draw(r, camera, model, &anim, e.pos, e.rot, 1.8, Vec4::ONE, &["1H_Sword", "Round_Shield"], light)
+    }
+
+    /// Draws the gallery's row of characters, each playing its own clip.
+    pub fn draw_showcase(&mut self, r: &mut Renderer, camera: &Camera, actors: &[crate::gallery::Showcase], dt: f32) {
+        if self.showcase.len() != actors.len() {
+            self.showcase = actors.iter().map(|a| Animator::new(a.clip)).collect();
+        }
+        for (a, anim) in actors.iter().zip(&mut self.showcase) {
+            anim.advance(dt);
+            let items: Vec<&str> = a.items.to_vec();
+            self.library.draw(r, camera, a.model, anim, a.pos, a.rot, a.height, Vec4::ONE, &items, None);
+        }
     }
 
     pub fn draw_chest(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, dt: f32) {
@@ -187,7 +302,10 @@ impl Creatures {
     }
 
     /// Draws a skeleton, animating its limbs from the state flags the host sends.
-    pub fn draw(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32) -> bool {
+    pub fn draw(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32, light: Option<f32>) -> bool {
+        if self.draw_rigged_skeleton(r, camera, e, kind, dt, light) {
+            return true;
+        }
         let Some(rig) = self.rigs.get(&kind) else { return false };
         let a = self.anims.entry(e.id).or_default();
         a.seen = true;

@@ -49,6 +49,27 @@ pub mod material {
     pub const SNOW: f32 = 64.0;
 }
 
+/// A vertex of a skinned mesh: a `Vertex` moved by up to four joints.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct SkinVertex {
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub color: [f32; 3],
+    pub light: f32,
+    pub material: f32,
+    /// Indices into the joint palette passed with each draw.
+    pub joints: [f32; 4],
+    pub weights: [f32; 4],
+}
+
+/// A flat shaded mesh bound to a skeleton (see `Renderer::draw_skinned`).
+#[derive(Default, Clone)]
+pub struct SkinnedMeshData {
+    pub vertices: Vec<SkinVertex>,
+    pub indices: Vec<u32>,
+}
+
 /// Flat shaded mesh data: every triangle gets its own vertices and face normal.
 #[derive(Default, Clone)]
 pub struct MeshData {

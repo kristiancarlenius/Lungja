@@ -6,7 +6,7 @@ use wgpu::util::DeviceExt;
 use winit::window::Window;
 
 use crate::camera::Camera;
-use crate::mesh::{MeshData, Vertex};
+use crate::mesh::{MeshData, SkinVertex, SkinnedMeshData, Vertex};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_SIZE: u32 = 4096;
@@ -20,6 +20,8 @@ pub struct MeshId(u32);
 enum Pass {
     Caster,
     Opaque,
+    /// Skinned meshes: cast shadows, drawn with their joint palette.
+    Skinned,
     Water,
     Overlay,
 }
@@ -99,6 +101,9 @@ struct GpuMesh {
     radius: f32,
 }
 
+/// Room for this many joint matrices to start with; the buffer grows as needed.
+const JOINTS_START: usize = 4096;
+
 /// What the last frame drew, for the debug panel and performance checks.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RenderStats {
@@ -156,6 +161,15 @@ pub struct Renderer {
     sky_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
+    skin_pipeline: wgpu::RenderPipeline,
+    skin_shadow_pipeline: wgpu::RenderPipeline,
+    joints_layout: wgpu::BindGroupLayout,
+    joints_buf: wgpu::Buffer,
+    joints_bg: wgpu::BindGroup,
+    joints_cap: usize,
+    /// Joint matrices of this frame's skinned draws, one palette after another.
+    joints: Vec<[[f32; 4]; 4]>,
+    empty_bg: wgpu::BindGroup,
     instance_buf: wgpu::Buffer,
     instance_cap: usize,
     meshes: Vec<Option<GpuMesh>>,
@@ -171,6 +185,8 @@ pub struct Renderer {
     pub stats: RenderStats,
     /// Skip what is off screen, too small, or outside the shadow box. Off only for comparing performance.
     pub culling: bool,
+    /// Lighting for first person overlays (held weapons), like `Vertex::light`; set from where the player stands.
+    pub overlay_light: Option<f32>,
     /// Where to save the next frame as a PNG.
     capture: Option<std::path::PathBuf>,
     can_capture: bool,
@@ -318,6 +334,27 @@ impl Renderer {
             bind_group_layouts: &[Some(&globals_layout)],
             immediate_size: 0,
         });
+        let joints_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("joints"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            }],
+        });
+        let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("empty"), entries: &[] });
+        let skin_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("skin"),
+            bind_group_layouts: &[Some(&globals_layout), Some(&shadow_layout), Some(&joints_layout)],
+            immediate_size: 0,
+        });
+        let skin_shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("skin shadow"),
+            bind_group_layouts: &[Some(&globals_layout), Some(&empty_layout), Some(&joints_layout)],
+            immediate_size: 0,
+        });
+        let (joints_buf, joints_bg) = Self::make_joints(&device, &joints_layout, JOINTS_START);
 
         let vertex_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 9 => Float32];
         let instance_attrs = wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4];
@@ -352,6 +389,41 @@ impl Renderer {
         let mesh_pipeline = pipeline("mesh", "vs_main", "fs_main", &buffers, Some(wgpu::Face::Back), depth(true, wgpu::CompareFunction::Greater), &opaque_target);
         let sky_pipeline = pipeline("sky", "vs_sky", "fs_sky", &[], None, depth(false, wgpu::CompareFunction::Always), &opaque_target);
         let water_pipeline = pipeline("water", "vs_main", "fs_water", &buffers, None, depth(false, wgpu::CompareFunction::Greater), &water_target);
+
+        let skin_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 9 => Float32, 10 => Float32x4, 11 => Float32x4];
+        let skin_buffers = [
+            Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<SkinVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &skin_attrs }),
+            buffers[1].clone(),
+        ];
+        let skin_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("skin"),
+            layout: Some(&skin_layout),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_skin"), compilation_options: Default::default(), buffers: &skin_buffers },
+            primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
+            depth_stencil: depth(true, wgpu::CompareFunction::Greater),
+            multisample,
+            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), compilation_options: Default::default(), targets: &opaque_target }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let skin_shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("skin shadow"),
+            layout: Some(&skin_shadow_layout),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_skin_shadow"), compilation_options: Default::default(), buffers: &skin_buffers },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: wgpu::DepthBiasState { constant: 2, slope_scale: 1.5, clamp: 0.0 },
+            }),
+            multisample: Default::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
+        let empty_bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("empty"), layout: &empty_layout, entries: &[] });
 
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shadow"),
@@ -393,6 +465,14 @@ impl Renderer {
             sky_pipeline,
             water_pipeline,
             shadow_pipeline,
+            skin_pipeline,
+            skin_shadow_pipeline,
+            joints_layout,
+            joints_buf,
+            joints_bg,
+            joints_cap: JOINTS_START,
+            joints: Vec::new(),
+            empty_bg,
             instance_buf,
             instance_cap,
             meshes: Vec::new(),
@@ -407,9 +487,25 @@ impl Renderer {
             triangles_last_frame: 0,
             stats: RenderStats::default(),
             culling: true,
+            overlay_light: None,
             capture: None,
             can_capture,
         })
+    }
+
+    fn make_joints(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, cap: usize) -> (wgpu::Buffer, wgpu::BindGroup) {
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("joints"),
+            size: (cap * 64) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("joints"),
+            layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() }],
+        });
+        (buf, bg)
     }
 
     fn make_instance_buf(device: &wgpu::Device, cap: usize) -> wgpu::Buffer {
@@ -527,6 +623,44 @@ impl Renderer {
         }
     }
 
+    /// Uploads a mesh to be drawn with `draw_skinned`.
+    pub fn upload_skinned_mesh(&mut self, data: &SkinnedMeshData) -> MeshId {
+        let vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("skin vb"),
+            contents: bytemuck::cast_slice(&data.vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("skin ib"),
+            contents: bytemuck::cast_slice(&data.indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let (lo, hi) = data.vertices.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| (lo.min(Vec3::from(v.pos)), hi.max(Vec3::from(v.pos))));
+        let center = if data.vertices.is_empty() { Vec3::ZERO } else { (lo + hi) / 2.0 };
+        // Animation moves limbs out of the rest pose, so leave room around it.
+        let radius = data.vertices.iter().map(|v| Vec3::from(v.pos).distance(center)).fold(0.0f32, f32::max) * 1.4;
+        let mesh = Some(GpuMesh { vbuf, ibuf, index_count: data.indices.len() as u32, center, radius });
+        if let Some(id) = self.free_ids.pop() {
+            self.meshes[id as usize] = mesh;
+            MeshId(id)
+        } else {
+            self.meshes.push(mesh);
+            MeshId(self.meshes.len() as u32 - 1)
+        }
+    }
+
+    /// Queues a skinned mesh posed by `joints`: one matrix per joint, in the mesh's own space (joint world
+    /// transform times inverse bind matrix). It casts shadows.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_skinned(&mut self, camera: &Camera, mesh: MeshId, pos: DVec3, rot: Quat, scale: Vec3, tint: Vec4, joints: &[Mat4], light: Option<f32>) {
+        let offset = self.joints.len();
+        self.joints.extend(joints.iter().map(|m| m.to_cols_array_2d()));
+        let mut inst = Self::instance(camera, pos, rot, scale, tint);
+        inst.tint[3] = offset as f32;
+        Self::light_override(&mut inst, light);
+        self.draws.push((Pass::Skinned, mesh, inst));
+    }
+
     pub fn free_mesh(&mut self, id: MeshId) {
         if self.meshes[id.0 as usize].take().is_some() {
             self.free_ids.push(id.0);
@@ -547,6 +681,14 @@ impl Renderer {
         self.draws.push((Pass::Caster, mesh, Self::instance(camera, pos, rot, scale, tint)));
     }
 
+    /// `draw` with the lighting of the whole mesh set to outdoor (1), indoor (0) or underground (below 0).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_lit(&mut self, camera: &Camera, mesh: MeshId, pos: DVec3, rot: Quat, scale: Vec3, tint: Vec4, light: Option<f32>) {
+        let mut inst = Self::instance(camera, pos, rot, scale, tint);
+        Self::light_override(&mut inst, light);
+        self.draws.push((Pass::Caster, mesh, inst));
+    }
+
     /// Opaque mesh that receives shadows but does not cast them (distant terrain).
     pub fn draw_no_shadow(&mut self, camera: &Camera, mesh: MeshId, pos: DVec3, rot: Quat, scale: Vec3, tint: Vec4) {
         self.draws.push((Pass::Opaque, mesh, Self::instance(camera, pos, rot, scale, tint)));
@@ -554,7 +696,17 @@ impl Renderer {
 
     /// Drawn last with its own depth, so it never clips into the world. For first person weapons.
     pub fn draw_overlay(&mut self, camera: &Camera, mesh: MeshId, pos: DVec3, rot: Quat, scale: Vec3) {
-        self.draws.push((Pass::Overlay, mesh, Self::instance(camera, pos, rot, scale, Vec4::ONE)));
+        let mut inst = Self::instance(camera, pos, rot, scale, Vec4::ONE);
+        Self::light_override(&mut inst, self.overlay_light);
+        self.draws.push((Pass::Overlay, mesh, inst));
+    }
+
+    /// Lights a whole draw as outdoor (1), indoor (0) or underground (below 0) instead of by its vertices'
+    /// `light`, leaving glowing parts alone. It rides in the model matrix's unused bottom row.
+    fn light_override(inst: &mut Instance, light: Option<f32>) {
+        if let Some(l) = light {
+            inst.model[0][3] = l + 10.0;
+        }
     }
 
     /// Transparent water surface, drawn after all opaque geometry.
@@ -604,6 +756,7 @@ impl Renderer {
             e.textures.clear();
         }
         self.draws.clear();
+        self.joints.clear();
     }
 
     fn globals(&self, camera: &Camera) -> Globals {
@@ -666,12 +819,21 @@ impl Renderer {
             } else {
                 culled += 1;
             }
-            if pass == Pass::Caster && (!self.culling || (r > MIN_SHADOW_RADIUS && sphere_inside(&light_planes, c, r))) {
+            if matches!(pass, Pass::Caster | Pass::Skinned) && (!self.culling || (r > MIN_SHADOW_RADIUS && sphere_inside(&light_planes, c, r))) {
                 shadow.push((pass, id, inst));
             }
         }
         main.sort_unstable_by_key(|d| (d.0, d.1));
-        shadow.sort_unstable_by_key(|d| d.1);
+        shadow.sort_unstable_by_key(|d| (d.0, d.1));
+        if self.joints.len() > self.joints_cap {
+            self.joints_cap = self.joints.len().next_power_of_two();
+            let (buf, bg) = Self::make_joints(&self.device, &self.joints_layout, self.joints_cap);
+            self.joints_buf = buf;
+            self.joints_bg = bg;
+        }
+        if !self.joints.is_empty() {
+            self.queue.write_buffer(&self.joints_buf, 0, bytemuck::cast_slice(&self.joints));
+        }
         let total = main.len() + shadow.len();
         if total > self.instance_cap {
             self.instance_cap = total.next_power_of_two();
@@ -721,7 +883,14 @@ impl Renderer {
             pass.set_pipeline(&self.shadow_pipeline);
             pass.set_bind_group(0, &self.globals_bg, &[]);
             pass.set_vertex_buffer(1, self.instance_buf.slice(..));
-            for &(_, id, a, b) in &shadow_batches {
+            let mut skinned = false;
+            for &(kind, id, a, b) in &shadow_batches {
+                if kind == Pass::Skinned && !skinned {
+                    skinned = true;
+                    pass.set_pipeline(&self.skin_shadow_pipeline);
+                    pass.set_bind_group(1, &self.empty_bg, &[]);
+                    pass.set_bind_group(2, &self.joints_bg, &[]);
+                }
                 if let Some(mesh) = &self.meshes[id.0 as usize] {
                     pass.set_vertex_buffer(0, mesh.vbuf.slice(..));
                     pass.set_index_buffer(mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
@@ -762,10 +931,21 @@ impl Renderer {
             pass.set_vertex_buffer(1, self.instance_buf.slice(..));
             let mut current = None;
             for &(kind, id, a, b) in batches.iter().filter(|b| b.0 != Pass::Overlay) {
-                let pipe = if kind == Pass::Water { 1 } else { 0 };
+                let pipe = match kind {
+                    Pass::Water => 1,
+                    Pass::Skinned => 2,
+                    _ => 0,
+                };
                 if current != Some(pipe) {
                     current = Some(pipe);
-                    pass.set_pipeline(if pipe == 1 { &self.water_pipeline } else { &self.mesh_pipeline });
+                    match pipe {
+                        1 => pass.set_pipeline(&self.water_pipeline),
+                        2 => {
+                            pass.set_pipeline(&self.skin_pipeline);
+                            pass.set_bind_group(2, &self.joints_bg, &[]);
+                        }
+                        _ => pass.set_pipeline(&self.mesh_pipeline),
+                    }
                 }
                 if let Some(mesh) = &self.meshes[id.0 as usize] {
                     pass.set_vertex_buffer(0, mesh.vbuf.slice(..));

@@ -12,8 +12,20 @@ use worldgen::{Biome, WorldMap};
 
 use crate::props::{self, Tree};
 
+/// A character standing in the gallery, playing a clip.
+pub struct Showcase {
+    pub model: &'static str,
+    pub clip: &'static str,
+    pub items: &'static [&'static str],
+    pub pos: DVec3,
+    pub rot: Quat,
+    pub height: f32,
+}
+
 pub struct Gallery {
     items: Vec<(MeshId, DVec3, Quat)>,
+    /// Rigged characters, drawn by `Creatures::draw_showcase`.
+    pub showcase: Vec<Showcase>,
     /// Where to stand and which way to look for each row: feet, yaw, pitch.
     pub views: Vec<(DVec3, f32, f32)>,
     pub lights: Vec<PointLight>,
@@ -194,7 +206,27 @@ impl Gallery {
             let feet = center - away * view;
             views.push((DVec3::new(feet.x, map.height_at(feet.x, feet.y) as f64, feet.y), yaw_toward(away), pitch));
         }
-        Gallery { items, views, lights }
+        // Characters: the adventurers and the skeletons, each doing something different.
+        let cast: [(&str, &str, &[&str]); 9] = [
+            ("Knight", "Idle", &["1H_Sword", "Round_Shield"]),
+            ("Barbarian", "Walking_A", &["2H_Axe"]),
+            ("Mage", "Spellcasting", &["2H_Staff"]),
+            ("Rogue", "2H_Ranged_Aiming", &["2H_Crossbow"]),
+            ("Rogue_Hooded", "1H_Melee_Attack_Stab", &["Knife", "Knife_Offhand"]),
+            ("Skeleton_Minion", "Walking_D_Skeletons", &["1H_Sword"]),
+            ("Skeleton_Warrior", "Blocking", &["1H_Sword", "Round_Shield"]),
+            ("Skeleton_Rogue", "Idle_Combat", &["2H_Crossbow"]),
+            ("Skeleton_Mage", "Spellcast_Summon", &["2H_Staff"]),
+        ];
+        let center = origin + away * 240.0;
+        let mut showcase = Vec::new();
+        for (i, (model, clip, held)) in cast.into_iter().enumerate() {
+            let p = center + across * ((i as f64 - 4.0) * 2.2);
+            showcase.push(Showcase { model, clip, items: held, pos: DVec3::new(p.x, map.height_at(p.x, p.y) as f64, p.y), rot: toward_viewer, height: 1.8 });
+        }
+        let feet = center - away * 8.5;
+        views.push((DVec3::new(feet.x, map.height_at(feet.x, feet.y) as f64, feet.y), yaw_toward(away), -0.02));
+        Gallery { items, views, lights, showcase }
     }
 
     pub fn draw(&self, renderer: &mut Renderer, camera: &Camera) {

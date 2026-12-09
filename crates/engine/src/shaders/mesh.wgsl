@@ -46,7 +46,16 @@ struct VsOut {
 };
 
 fn model_of(v: VsIn) -> mat4x4<f32> {
-    return mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    return mat4x4<f32>(vec4<f32>(v.m0.xyz, 0.0), v.m1, v.m2, v.m3);
+}
+
+/// A draw can override its vertices' light (carried as light + 10 in the model matrix's spare element); glowing
+/// vertices keep theirs.
+fn light_of(vertex_light: f32, m0w: f32) -> f32 {
+    if (m0w > 5.0 && vertex_light < 1.5) {
+        return m0w - 10.0;
+    }
+    return vertex_light;
 }
 
 @vertex
@@ -58,11 +67,59 @@ fn vs_main(v: VsIn) -> VsOut {
     o.rel = world.xyz;
     o.normal = (model * vec4<f32>(v.normal, 0.0)).xyz;
     o.color = v.color * v.tint.rgb;
-    o.light = v.light;
+    o.light = light_of(v.light, v.m0.w);
     o.local = v.pos;
     o.material = v.material;
     o.lnormal = v.normal;
     return o;
+}
+
+/// Joint matrices for skinned draws; each draw's palette starts at the index carried in its tint's alpha.
+@group(2) @binding(0) var<storage, read> joints: array<mat4x4<f32>>;
+
+struct SkinIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) color: vec3<f32>,
+    @location(3) light: f32,
+    @location(4) m0: vec4<f32>,
+    @location(5) m1: vec4<f32>,
+    @location(6) m2: vec4<f32>,
+    @location(7) m3: vec4<f32>,
+    @location(8) tint: vec4<f32>,
+    @location(9) material: f32,
+    @location(10) joint: vec4<f32>,
+    @location(11) weight: vec4<f32>,
+};
+
+fn skin_matrix(v: SkinIn) -> mat4x4<f32> {
+    let base = u32(v.tint.w + 0.5);
+    let j = vec4<u32>(v.joint + vec4<f32>(0.5));
+    return joints[base + j.x] * v.weight.x + joints[base + j.y] * v.weight.y + joints[base + j.z] * v.weight.z + joints[base + j.w] * v.weight.w;
+}
+
+@vertex
+fn vs_skin(v: SkinIn) -> VsOut {
+    let skin = skin_matrix(v);
+    let model = mat4x4<f32>(vec4<f32>(v.m0.xyz, 0.0), v.m1, v.m2, v.m3);
+    let posed = skin * vec4<f32>(v.pos, 1.0);
+    let world = model * posed;
+    var o: VsOut;
+    o.clip = g.view_proj * world;
+    o.rel = world.xyz;
+    o.normal = (model * (skin * vec4<f32>(v.normal, 0.0))).xyz;
+    o.color = v.color * v.tint.rgb;
+    o.light = light_of(v.light, v.m0.w);
+    o.local = posed.xyz;
+    o.material = v.material;
+    o.lnormal = (skin * vec4<f32>(v.normal, 0.0)).xyz;
+    return o;
+}
+
+@vertex
+fn vs_skin_shadow(v: SkinIn) -> @builtin(position) vec4<f32> {
+    let model = mat4x4<f32>(vec4<f32>(v.m0.xyz, 0.0), v.m1, v.m2, v.m3);
+    return g.light_vp * (model * (skin_matrix(v) * vec4<f32>(v.pos, 1.0)));
 }
 
 @vertex

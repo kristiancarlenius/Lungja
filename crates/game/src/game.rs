@@ -455,6 +455,16 @@ impl Session {
         }
     }
 
+    /// How something standing at `p` is lit: underground (no sun), indoors, or outdoors.
+    fn light_at(&self, p: DVec3) -> Option<f32> {
+        let head = p + DVec3::Y * 1.2;
+        if self.colliders.underground(head) {
+            return Some(-0.25);
+        }
+        let indoors = self.map.settlements.iter().any(|t| t.buildings.iter().any(|b| b.contains(p.x, p.z, -0.3) && p.y > b.pos.y - 0.5 && p.y < b.pos.y + 7.5));
+        Some(if indoors { 0.0 } else { 1.0 })
+    }
+
     /// Puts the player at `feet` looking along `yaw` and `pitch`.
     fn look_from(&mut self, eng: &mut Engine, feet: DVec3, yaw: f32, pitch: f32) {
         self.player.feet = feet + DVec3::Y * 0.05;
@@ -702,6 +712,7 @@ impl Session {
         self.towns.draw(&mut eng.renderer, &camera);
         if let Some(g) = &self.gallery {
             g.draw(&mut eng.renderer, &camera);
+            self.creatures.draw_showcase(&mut eng.renderer, &camera, &g.showcase, dt);
         }
         let mut dynamic: Vec<PointLight> = Vec::new();
         let me = self.client.player_id();
@@ -715,9 +726,11 @@ impl Session {
                     self.creatures.draw_chest(&mut eng.renderer, &camera, e, dt);
                     continue;
                 }
+                EntityKind::Player if e.pos.distance(camera.pos) < 150.0 && self.creatures.draw_player(&mut eng.renderer, &camera, e, dt, self.light_at(e.pos)) => continue,
                 EntityKind::Creature(kind) if kind.is_skeleton() => {
                     if e.pos.distance(camera.pos) < 120.0 {
-                        self.creatures.draw(&mut eng.renderer, &camera, e, kind, dt);
+                        let light = self.light_at(e.pos);
+                        self.creatures.draw(&mut eng.renderer, &camera, e, kind, dt, light);
                     }
                     continue;
                 }
@@ -985,6 +998,7 @@ impl Game for GameApp {
             session.update(eng, &mut self.fly_speed, was_captured, dt);
             server_time = session.client.latest().map_or(0.35, |s| s.time_of_day);
             under = session.underground;
+            eng.renderer.overlay_light = session.light_at(session.player.feet);
         }
         eng.renderer.lighting = sky::underground(sky::lighting(self.time_override.unwrap_or(server_time), self.fog_density), under);
     }

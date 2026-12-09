@@ -64,6 +64,8 @@ impl Script {
             dir,
             steps: if std::env::var_os("LUNGJA_PERF").is_some() {
                 perf_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("characters") {
+                character_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("city") {
                 city_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("hold") {
@@ -118,6 +120,25 @@ fn perf_steps() -> Vec<Step> {
 }
 
 /// Art review: every row of the gallery, then places in the world by day and the town by night.
+/// Character review: the gallery's row of rigged characters, a closer look, then skeletons in the crypt.
+fn character_steps() -> Vec<Step> {
+    use Step::*;
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(5.0)];
+    if std::env::var("LUNGJA_START_AT").as_deref() == Ok("skeletons") {
+        // In a crypt room: the skeletons notice the player and come at the camera.
+        for (k, wait) in [1.0f32, 1.5, 1.0, 1.0, 1.5].into_iter().enumerate() {
+            v.extend([Wait(wait), Shot(["c_crypt_a", "c_crypt_b", "c_crypt_c", "c_crypt_d", "c_crypt_e"][k])]);
+        }
+        v.push(Quit);
+        return v;
+    }
+    for t in [0.0f32, 0.7, 1.4] {
+        v.extend([Gallery(11), Wait(if t == 0.0 { 2.0 } else { 0.7 }), Shot(["c_row_a", "c_row_b", "c_row_c"][(t / 0.7) as usize])]);
+    }
+    v.push(Quit);
+    v
+}
+
 /// Elven city review: the prop row, then around, up and across the first elven city.
 fn city_steps() -> Vec<Step> {
     use crate::gallery::{CitySpot, Spot};

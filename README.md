@@ -83,7 +83,7 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `LUNGJA_START_AT=tavern` (or `house`, `smithy`, `"general store"`, `"town hall"`, `temple`) starts you in front of that building. `LUNGJA_START_AT=wolves` starts you near a wolf pack.
 - `LUNGJA_TIME=0.9` fixes the time of day (0 midnight, 0.5 noon).
 - `cargo run -p tools --release -- worldgen --seed 1 --town --out maps` writes a plan view of the town.
-- `LUNGJA_GALLERY=1` lays out every prop and material in rows near the spawn. With `LUNGJA_CAPTURE` it becomes an art review: a picture of each row, a river, a swamp, a forest, a mountain, the town by day and night, and a room. `LUNGJA_GALLERY=city` reviews the first elven city, on the ground, up the trees and across the bridges. `LUNGJA_GALLERY=hold` reviews the first dwarven stronghold, outside and through every hall. `LUNGJA_GALLERY=town` instead reviews the town: house styles, castle pieces and props in rows, then the gate, market, each house style, stairs, inn (down and upstairs), shop, forge, bridge and mine. Add `LUNGJA_ONLY=<name>` (for example `mine`) to take only the pictures whose name contains it.
+- `LUNGJA_GALLERY=1` lays out every prop and material in rows near the spawn. With `LUNGJA_CAPTURE` it becomes an art review: a picture of each row, a river, a swamp, a forest, a mountain, the town by day and night, and a room. `LUNGJA_GALLERY=characters` shows the rigged characters (with `LUNGJA_START_AT=skeletons`, the crypt's skeletons instead). `LUNGJA_GALLERY=city` reviews the first elven city, on the ground, up the trees and across the bridges. `LUNGJA_GALLERY=hold` reviews the first dwarven stronghold, outside and through every hall. `LUNGJA_GALLERY=town` instead reviews the town: house styles, castle pieces and props in rows, then the gate, market, each house style, stairs, inn (down and upstairs), shop, forge, bridge and mine. Add `LUNGJA_ONLY=<name>` (for example `mine`) to take only the pictures whose name contains it.
 - `LUNGJA_PERF=1` with `LUNGJA_CAPTURE` measures frame rate and draw counts in the town, a forest, by a river and on a mountain, with culling off and on, and writes them to the log (lines starting with PERF).
 - `LUNGJA_ALL_ITEMS=1` starts you with every item, every skill at 100 and level 25, for trying out gear.
 - `LUNGJA_CAPTURE=maps/capture` runs an automated screenshot pass: the window opens off screen without focus, equips every weapon type, swings, casts, opens each inventory tab and the map, saves a PNG of each into that folder, and quits. The steps are in `crates/game/src/capture.rs`.
@@ -97,3 +97,7 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `crates/net`: protocol and transports (in-process for now)
 - `crates/sim`: authoritative simulation on the host thread: combat, creatures, doors, collision, items
 - `crates/game`: the client binary
+
+## Credits
+
+- Character models and animations: KayKit Adventurers and KayKit Skeletons by Kay Lousberg (www.kaylousberg.com), CC0. See assets/models/kaykit/LICENSE-*.txt.

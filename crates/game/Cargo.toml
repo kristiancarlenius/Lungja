@@ -9,6 +9,7 @@ engine = { version = "0.1.0", path = "../engine" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 uiart = { version = "0.1.0", path = "../uiart" }
 env_logger = "0.11.12"
+gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
 log = "0.4.35"
 net = { version = "0.1.0", path = "../net" }
 ron = "0.12.3"
