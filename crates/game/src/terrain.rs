@@ -374,7 +374,7 @@ fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, Mes
     let mut m = MeshData::default();
     let mut water = MeshData::default();
 
-    let holes = !world.dungeons.is_empty() && world.dungeons.iter().any(|d| d.plinth_distance(ox + size / 2.0, oz + size / 2.0) < size as f32);
+    let holes = world.hole_distance(ox + size / 2.0, oz + size / 2.0) < size as f32;
     for j in 0..CELLS {
         for i in 0..CELLS {
             if holes {

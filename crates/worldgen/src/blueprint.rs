@@ -79,6 +79,17 @@ pub enum PropShape {
     Lantern,
     Rock { size: f32 },
     LogPile,
+    /// A carved stone dwarf with a war hammer, `height` tall with its plinth, facing +z.
+    Statue { height: f32 },
+    Brazier,
+    /// A fire bowl hanging from chains that reach `chain` meters up.
+    HangingBrazier { chain: f32 },
+    Throne,
+    ArmorStand,
+    /// Against a wall at -z.
+    WeaponRack,
+    /// Glowing crystals in this color.
+    Crystal { color: u32 },
 }
 
 /// What is woven into a carpet.
@@ -119,6 +130,11 @@ pub enum Surface {
     Glass,
     Cobble,
     Cloth,
+    /// Dwarven stonework: big ashlar with carved bands on walls, inlaid tiles on floors.
+    Carved,
+    /// Molten rock, glowing and slowly moving.
+    Lava,
+    Rock,
 }
 
 impl Part {
@@ -130,6 +146,10 @@ impl Part {
             (_, PLASTER | 0xefe6d2 | 0xd9c49a | 0xe0c8b8 | 0xd8d2bc) => Surface::Plaster,
             (_, TIMBER | PLANKS | DARK_WOOD | BOARDS | 0x7a5230) => Surface::Wood,
             (_, COBBLE) => Surface::Cobble,
+            (_, DWARF_STONE | DWARF_FLOOR | DWARF_DARK) => Surface::Carved,
+            (_, LAVA) => Surface::Lava,
+            (_, MINE_ROCK) => Surface::Rock,
+            (_, GOLD) => Surface::Metal,
             (_, BANNER_RED | BANNER_BLUE | BANNER_GREEN) => Surface::Cloth,
             (_, STONE | STONE_WALL | 0x55504a) => Surface::Stone,
             (_, BRICK) => Surface::Bricks,
@@ -200,62 +220,67 @@ pub struct Blueprint {
 
 const T: f32 = 0.3;
 const PLASTER: u32 = 0xe6dcc3;
-const TIMBER: u32 = 0x4a3020;
-const STONE: u32 = 0x8e8a82;
-const STONE_WALL: u32 = 0xa39d90;
-const PLANKS: u32 = 0x8a6440;
-const DARK_WOOD: u32 = 0x5e4028;
-const IRON: u32 = 0x3c3c40;
+pub(crate) const TIMBER: u32 = 0x4a3020;
+pub(crate) const STONE: u32 = 0x8e8a82;
+pub(crate) const STONE_WALL: u32 = 0xa39d90;
+pub(crate) const PLANKS: u32 = 0x8a6440;
+pub(crate) const DARK_WOOD: u32 = 0x5e4028;
+pub(crate) const IRON: u32 = 0x3c3c40;
 const THATCH: u32 = 0xb0955a;
-const BRICK: u32 = 0xa0523c;
-const GLASS: u32 = 0x8fb4c8;
+pub(crate) const BRICK: u32 = 0xa0523c;
+pub(crate) const GLASS: u32 = 0x8fb4c8;
 /// Vertical boards on a longhouse.
 const BOARDS: u32 = 0x6a4c30;
 /// Wooden roof shingles.
 const SHINGLES: u32 = 0x5a4636;
 const COBBLE: u32 = 0x8a8276;
-const BANNER_RED: u32 = 0x8a2a24;
-const BANNER_BLUE: u32 = 0x1e3a6a;
-const BANNER_GREEN: u32 = 0x2e5a2a;
-const GOLD: u32 = 0xc8a040;
+pub(crate) const BANNER_RED: u32 = 0x8a2a24;
+pub(crate) const BANNER_BLUE: u32 = 0x1e3a6a;
+pub(crate) const BANNER_GREEN: u32 = 0x2e5a2a;
+pub(crate) const GOLD: u32 = 0xc8a040;
+pub(crate) const DWARF_STONE: u32 = 0x8d867c;
+pub(crate) const DWARF_FLOOR: u32 = 0x77706a;
+pub(crate) const DWARF_DARK: u32 = 0x5e5a55;
+pub(crate) const LAVA: u32 = 0xff5a10;
+pub(crate) const MINE_ROCK: u32 = 0x5a524a;
 
 pub const DOOR_WIDTH: f32 = 1.3;
 pub const DOOR_HEIGHT: f32 = 2.6;
 pub const DOOR_OPEN_ANGLE: f32 = 1.75;
 
 impl Blueprint {
-    fn add(&mut self, shape: Shape, pos: Vec3, rot: Quat, color: u32, solid: bool, kind: PartKind) {
+    pub(crate) fn add(&mut self, shape: Shape, pos: Vec3, rot: Quat, color: u32, solid: bool, kind: PartKind) {
         self.parts.push(Part { shape, pos, rot, color, solid, kind, prop: None });
     }
 
     /// A prop standing on the floor at `floor`, with a box of `half` around it for collision.
-    fn prop(&mut self, floor: Vec3, half: Vec3, yaw: f32, prop: PropShape, solid: bool) {
+    pub(crate) fn prop(&mut self, floor: Vec3, half: Vec3, yaw: f32, prop: PropShape, solid: bool) {
         self.parts.push(Part { shape: Shape::Box(half), pos: floor + Vec3::Y * half.y, rot: Quat::from_rotation_y(yaw), color: 0, solid, kind: PartKind::Furniture, prop: Some(prop) });
     }
 
-    fn cube(&mut self, a: Vec3, b: Vec3, color: u32, solid: bool, kind: PartKind) {
+    pub(crate) fn cube(&mut self, a: Vec3, b: Vec3, color: u32, solid: bool, kind: PartKind) {
         let (min, max) = (a.min(b), a.max(b));
         let half = (max - min) / 2.0;
         self.add(Shape::Box(half), min + half, Quat::IDENTITY, color, solid, kind);
     }
 
-    fn rotated(&mut self, center: Vec3, half: Vec3, yaw: f32, color: u32, solid: bool, kind: PartKind) {
+    pub(crate) fn rotated(&mut self, center: Vec3, half: Vec3, yaw: f32, color: u32, solid: bool, kind: PartKind) {
         self.add(Shape::Box(half), center, Quat::from_rotation_y(yaw), color, solid, kind);
     }
 
-    fn furniture(&mut self, center: Vec3, half: Vec3, color: u32) {
+    pub(crate) fn furniture(&mut self, center: Vec3, half: Vec3, color: u32) {
         self.cube(center - half, center + half, color, true, PartKind::Furniture);
     }
 
-    fn deco(&mut self, center: Vec3, half: Vec3, color: u32) {
+    pub(crate) fn deco(&mut self, center: Vec3, half: Vec3, color: u32) {
         self.cube(center - half, center + half, color, false, PartKind::Furniture);
     }
 
-    fn glow(&mut self, center: Vec3, half: Vec3, color: u32) {
+    pub(crate) fn glow(&mut self, center: Vec3, half: Vec3, color: u32) {
         self.cube(center - half, center + half, color, false, PartKind::Glow);
     }
 
-    fn light(&mut self, pos: Vec3, color: [f32; 3], radius: f32, indoor: bool, flicker: bool) {
+    pub(crate) fn light(&mut self, pos: Vec3, color: [f32; 3], radius: f32, indoor: bool, flicker: bool) {
         self.lights.push(LightSpot { pos, color, radius, indoor, flicker });
     }
 }
@@ -840,15 +865,15 @@ fn hearth(bp: &mut Blueprint, b: &Building, color: [f32; 3]) {
 
 // Furniture. `c` is the spot on the floor (its y is the floor height).
 
-fn table(bp: &mut Blueprint, c: Vec3, hx: f32, hz: f32) {
+pub(crate) fn table(bp: &mut Blueprint, c: Vec3, hx: f32, hz: f32) {
     bp.prop(c, Vec3::new(hx, 0.39, hz), 0.0, PropShape::Table { hx, hz }, true);
 }
 
-fn stool(bp: &mut Blueprint, c: Vec3) {
+pub(crate) fn stool(bp: &mut Blueprint, c: Vec3) {
     bp.furniture(c + Vec3::Y * 0.23, Vec3::new(0.2, 0.23, 0.2), DARK_WOOD);
 }
 
-fn bench(bp: &mut Blueprint, c: Vec3, along_x: bool, half_len: f32) {
+pub(crate) fn bench(bp: &mut Blueprint, c: Vec3, along_x: bool, half_len: f32) {
     let half = if along_x { Vec3::new(half_len, 0.04, 0.17) } else { Vec3::new(0.17, 0.04, half_len) };
     bp.furniture(c + Vec3::Y * 0.42, half, PLANKS);
     for s in [-1.0f32, 1.0] {
@@ -857,7 +882,7 @@ fn bench(bp: &mut Blueprint, c: Vec3, along_x: bool, half_len: f32) {
     }
 }
 
-fn bed(bp: &mut Blueprint, c: Vec3, along_x: bool, blanket: u32) {
+pub(crate) fn bed(bp: &mut Blueprint, c: Vec3, along_x: bool, blanket: u32) {
     // The bed is modeled along z with the head at -z; along x it is turned so the head is at -x.
     let yaw = if along_x { std::f32::consts::FRAC_PI_2 } else { 0.0 };
     bp.prop(c, Vec3::new(0.5, 0.3, 1.05), yaw, PropShape::Bed { blanket }, true);
@@ -891,7 +916,7 @@ fn wardrobe(bp: &mut Blueprint, c: Vec3, facing: Vec3) {
     }
 }
 
-fn chest(bp: &mut Blueprint, c: Vec3, along_x: bool) {
+pub(crate) fn chest(bp: &mut Blueprint, c: Vec3, along_x: bool) {
     let half = if along_x { Vec3::new(0.45, 0.25, 0.28) } else { Vec3::new(0.28, 0.25, 0.45) };
     bp.furniture(c + Vec3::Y * 0.25, half, 0x6a4a2a);
     bp.deco(c + Vec3::Y * 0.5, half * Vec3::new(1.02, 0.0, 1.02) + Vec3::Y * 0.03, 0x5a3e22);
@@ -901,25 +926,25 @@ fn chest(bp: &mut Blueprint, c: Vec3, along_x: bool) {
     }
 }
 
-fn barrel(bp: &mut Blueprint, c: Vec3) {
+pub(crate) fn barrel(bp: &mut Blueprint, c: Vec3) {
     bp.prop(c, Vec3::new(0.34, 0.43, 0.34), 0.0, PropShape::Barrel, true);
 }
 
-fn crate_box(bp: &mut Blueprint, c: Vec3, yaw: f32) {
+pub(crate) fn crate_box(bp: &mut Blueprint, c: Vec3, yaw: f32) {
     bp.prop(c, Vec3::splat(0.35), yaw, PropShape::Crate, true);
 }
 
-fn sack(bp: &mut Blueprint, c: Vec3) {
+pub(crate) fn sack(bp: &mut Blueprint, c: Vec3) {
     bp.prop(c, Vec3::new(0.25, 0.3, 0.25), 0.0, PropShape::Sack, true);
 }
 
 /// A barrel on its side in a cradle, tap towards +z (or turned by `yaw`).
-fn keg(bp: &mut Blueprint, c: Vec3, yaw: f32) {
+pub(crate) fn keg(bp: &mut Blueprint, c: Vec3, yaw: f32) {
     bp.prop(c, Vec3::new(0.4, 0.42, 0.45), yaw, PropShape::Keg, true);
 }
 
 /// A row of bottles along x, standing on `c`.
-fn bottles(bp: &mut Blueprint, c: Vec3, half_len: f32, rng: &mut Rng) {
+pub(crate) fn bottles(bp: &mut Blueprint, c: Vec3, half_len: f32, rng: &mut Rng) {
     let glass = [0x3a6a3a, 0x6a4a2a, 0x2a4a5a, 0x7a2a2a, 0x8a8a6a];
     let mut x = -half_len + 0.08;
     while x < half_len - 0.05 {
@@ -931,7 +956,7 @@ fn bottles(bp: &mut Blueprint, c: Vec3, half_len: f32, rng: &mut Rng) {
 }
 
 /// A plank shelf on a wall at height `y` above the floor spot `c`, along x.
-fn wall_shelf(bp: &mut Blueprint, c: Vec3, half_len: f32) {
+pub(crate) fn wall_shelf(bp: &mut Blueprint, c: Vec3, half_len: f32) {
     bp.deco(c, Vec3::new(half_len, 0.025, 0.14), DARK_WOOD);
     for s in [-1.0f32, 1.0] {
         bp.deco(c + Vec3::new(s * (half_len - 0.1), -0.1, -0.06), Vec3::new(0.02, 0.08, 0.06), IRON);
@@ -939,7 +964,7 @@ fn wall_shelf(bp: &mut Blueprint, c: Vec3, half_len: f32) {
 }
 
 /// A counter along x: a top on a paneled front. `front` is the side customers stand on (+1 is +z).
-fn counter(bp: &mut Blueprint, c: Vec3, half_len: f32, front: f32) {
+pub(crate) fn counter(bp: &mut Blueprint, c: Vec3, half_len: f32, front: f32) {
     let h = 1.05;
     bp.furniture(c + Vec3::Y * (h / 2.0 - 0.03), Vec3::new(half_len, h / 2.0 - 0.03, 0.28), PLANKS);
     bp.deco(c + Vec3::Y * h, Vec3::new(half_len + 0.05, 0.04, 0.36), DARK_WOOD);
@@ -950,21 +975,21 @@ fn counter(bp: &mut Blueprint, c: Vec3, half_len: f32, front: f32) {
     }
 }
 
-fn candle(bp: &mut Blueprint, at: Vec3, warm: [f32; 3]) {
+pub(crate) fn candle(bp: &mut Blueprint, at: Vec3, warm: [f32; 3]) {
     bp.deco(at + Vec3::Y * 0.05, Vec3::new(0.03, 0.05, 0.03), 0xe8e0c8);
     bp.glow(at + Vec3::Y * 0.13, Vec3::new(0.02, 0.035, 0.02), 0xfff0c0);
     bp.light(at + Vec3::Y * 0.35, warm, 6.0, true, true);
 }
 
 /// A lantern hanging from the ceiling at `at` (its top), lighting the room.
-fn hanging_lantern(bp: &mut Blueprint, at: Vec3, radius: f32) {
+pub(crate) fn hanging_lantern(bp: &mut Blueprint, at: Vec3, radius: f32) {
     bp.deco(at - Vec3::Y * 0.2, Vec3::new(0.01, 0.2, 0.01), IRON);
     bp.prop(at - Vec3::Y * 0.85, Vec3::new(0.15, 0.225, 0.15), 0.0, PropShape::Lantern, false);
     bp.light(at - Vec3::Y * 0.75, [1.0, 0.76, 0.5], radius, true, true);
 }
 
 /// A carpet in `color` with a border and print picked from where it lies, so a room keeps its carpet.
-fn rug(bp: &mut Blueprint, c: Vec3, hx: f32, hz: f32, color: u32) {
+pub(crate) fn rug(bp: &mut Blueprint, c: Vec3, hx: f32, hz: f32, color: u32) {
     let pick = ((c.x * 7.0 + c.z * 13.0 + hx * 3.0).abs() * 10.0) as usize;
     let set = CARPET_COLORS[pick % CARPET_COLORS.len()];
     let print = CarpetPrint::ALL[1 + pick / 7 % (CarpetPrint::ALL.len() - 1)];

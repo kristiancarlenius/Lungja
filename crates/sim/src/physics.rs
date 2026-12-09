@@ -236,6 +236,14 @@ impl Colliders {
                 c.add_blueprint(&bp, p.pos, p.yaw);
             }
         }
+        for h in &map.strongholds {
+            for bp in h.sections() {
+                c.add_blueprint(&bp, h.origin, h.yaw);
+            }
+            for (center, half) in h.volumes() {
+                c.add_volume(Obb::from_rot(h.to_world(center), half, h.rot()));
+            }
+        }
         for d in &map.dungeons {
             c.add_blueprint(&d.crypt(), d.crypt_origin(), d.crypt_yaw());
             c.add_blueprint(&d.underground(), d.origin, d.yaw);

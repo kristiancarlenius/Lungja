@@ -37,6 +37,10 @@ pub mod material {
     pub const MOSS_GROUND: f32 = 17.0;
     pub const PLASTER: f32 = 18.0;
     pub const COBBLE: f32 = 19.0;
+    /// Dwarven stonework.
+    pub const CARVED: f32 = 20.0;
+    /// Molten rock: glows and moves on its own.
+    pub const LAVA: f32 = 21.0;
     /// Overlay: moss on top of the base material.
     pub const MOSS: f32 = 32.0;
     /// Overlay: snow on top of the base material.

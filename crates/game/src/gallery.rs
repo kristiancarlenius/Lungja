@@ -147,6 +147,23 @@ impl Gallery {
                     structure(StructureKind::Tower { low: -0.5, roofed: false }),
                 ],
             ),
+            (
+                180.0,
+                12.0,
+                0.05,
+                2.8,
+                vec![
+                    props::dwarf_statue(5.0, 1),
+                    props::brazier(),
+                    props::hanging_brazier(1.5),
+                    props::throne(),
+                    props::armor_stand(2),
+                    props::weapon_rack(),
+                    props::crystal(0x5ad0ff, 3),
+                    props::crystal(0xb070ff, 4),
+                    props::crystal(0x60ffb0, 5),
+                ],
+            ),
         ];
 
         let mut items = Vec::new();
@@ -210,6 +227,45 @@ pub enum Spot {
     Shop,
     /// In the smithy, looking at the forge.
     Forge,
+    /// Places in the first dwarven stronghold, see `hold_spot`.
+    Hold(HoldSpot),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldSpot {
+    Gate,
+    GateHall,
+    Stairs,
+    GreatHall,
+    Throne,
+    Forge,
+    Mead,
+    Quarters,
+    Room,
+    Mine,
+    Chasm,
+    Lava,
+}
+
+/// Feet and target in the stronghold's frame for each spot.
+fn hold_spot(map: &WorldMap, which: HoldSpot) -> Option<(DVec3, f32, f32)> {
+    let h = map.strongholds.first()?;
+    let d = -worldgen::hold::DEPTH;
+    let (feet, at) = match which {
+        HoldSpot::Gate => (Vec3::new(6.0, 0.03, 20.0), Vec3::new(0.0, 11.0, 0.0)),
+        HoldSpot::GateHall => (Vec3::new(3.0, 0.0, -8.5), Vec3::new(0.0, 4.0, -34.0)),
+        HoldSpot::Stairs => (Vec3::new(1.0, 0.0, -33.5), Vec3::new(0.0, d + 2.0, -56.0)),
+        HoldSpot::GreatHall => (Vec3::new(2.0, d, -60.0), Vec3::new(0.0, d + 4.0, -126.0)),
+        HoldSpot::Throne => (Vec3::new(5.0, d, -110.0), Vec3::new(0.0, d + 2.5, -126.0)),
+        HoldSpot::Forge => (Vec3::new(21.0, d, -63.0), Vec3::new(44.0, d + 2.0, -70.0)),
+        HoldSpot::Mead => (Vec3::new(-20.0, d, -59.0), Vec3::new(-43.0, d + 1.0, -71.0)),
+        HoldSpot::Quarters => (Vec3::new(-19.5, d, -100.0), Vec3::new(-42.0, d + 1.0, -100.0)),
+        HoldSpot::Room => (Vec3::new(-21.0, d, -96.0), Vec3::new(-22.6, d + 0.5, -91.5)),
+        HoldSpot::Mine => (Vec3::new(20.0, d, -98.5), Vec3::new(60.0, d + 1.5, -100.0)),
+        HoldSpot::Lava => (Vec3::new(10.5, d, -76.0), Vec3::new(12.8, d, -92.0)),
+        HoldSpot::Chasm => (Vec3::new(34.5, d, -99.2), Vec3::new(46.0, d - 4.0, -101.0)),
+    };
+    Some(look(h.to_world(feet), h.to_world(at)))
 }
 
 /// Where to stand to look from `feet` at `target` with the eyes at standing height.
@@ -296,6 +352,9 @@ pub fn spot(map: &WorldMap, which: Spot) -> Option<(DVec3, f32, f32)> {
     let spawn = DVec2::new(map.spawn[0] as f64, map.spawn[2] as f64);
     let ground = |p: DVec2| DVec3::new(p.x, map.height_at(p.x, p.y) as f64, p.y);
     let dry = |p: DVec2| map.in_bounds(p.x, p.y) && map.water_at(p.x, p.y).is_none() && map.height_at(p.x, p.y) > 0.5;
+    if let Spot::Hold(s) = which {
+        return hold_spot(map, s);
+    }
     if let Some(v) = town_spot(map, which) {
         return Some(v);
     }

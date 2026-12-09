@@ -42,6 +42,8 @@ pub struct WorldMap {
     pub spawn: [f32; 3],
     pub settlements: Vec<Settlement>,
     pub dungeons: Vec<Dungeon>,
+    /// Dwarven strongholds carved into mountains, one per dwarven faction's capital.
+    pub strongholds: Vec<crate::hold::Stronghold>,
     /// Factions, organizations, characters, camps, relations and history. See `society`.
     pub society: Society,
     pub(crate) detail: Perlin,
@@ -117,17 +119,24 @@ impl WorldMap {
     /// 1 where the ground was leveled for a town or a dungeon entrance, so small scale detail is left out.
     pub fn flat_influence(&self, x: f64, z: f64) -> f32 {
         let towns = self.settlements.iter().map(|s| s.influence(x, z)).fold(0.0, f32::max);
-        self.dungeons.iter().map(|d| d.flat_influence(x, z)).fold(towns, f32::max)
+        let dungeons = self.dungeons.iter().map(|d| d.flat_influence(x, z)).fold(towns, f32::max);
+        self.strongholds.iter().map(|h| h.flat_influence(x, z)).fold(dungeons, f32::max)
     }
 
     /// True where a dungeon entrance replaces the terrain surface.
     pub fn terrain_hole(&self, x: f64, z: f64) -> bool {
-        self.dungeons.iter().any(|d| d.in_plinth(x, z))
+        self.dungeons.iter().any(|d| d.in_plinth(x, z)) || self.strongholds.iter().any(|h| h.in_hole(x, z))
+    }
+
+    /// Distance to the nearest place where the terrain surface is cut away.
+    pub fn hole_distance(&self, x: f64, z: f64) -> f32 {
+        let d = self.dungeons.iter().map(|d| d.plinth_distance(x, z)).fold(f32::MAX, f32::min);
+        self.strongholds.iter().map(|h| h.hole_distance(x, z)).fold(d, f32::min)
     }
 
     /// True where trees and rocks should not grow because of a town, its roads or what is built around it.
     pub fn keeps_clear(&self, x: f64, z: f64) -> bool {
-        self.settlements.iter().any(|s| s.keeps_clear(x, z))
+        self.settlements.iter().any(|s| s.keeps_clear(x, z)) || self.strongholds.iter().any(|h| h.keeps_clear(x, z))
     }
 
     pub fn town_at(&self, x: f64, z: f64, margin: f64) -> Option<&Settlement> {

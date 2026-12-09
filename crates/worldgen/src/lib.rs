@@ -1,6 +1,7 @@
 pub mod biome;
 pub mod blueprint;
 pub mod dungeon;
+pub mod hold;
 mod generate;
 pub mod map;
 mod names;
@@ -39,6 +40,9 @@ impl WorldMap {
         }
         for d in &self.dungeons {
             parts.push(format!("dungeon {} ({} foes)", d.name, d.foes.len()));
+        }
+        for h in &self.strongholds {
+            parts.push(format!("stronghold {} at ({:.0}, {:.0})", h.name, h.origin.x, h.origin.z));
         }
         parts.push(self.society.stats());
         parts.join(", ")

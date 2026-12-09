@@ -339,6 +339,45 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
         case 18u: { // plaster: mottled, dirtier near the ground
             s.color = base * (0.93 + 0.08 * fbm(uv * 1.5)) * mix(0.82, 1.0, smoothstep(0.0, 1.2, local.y + 1.5));
         }
+        case 20u: { // dwarven stonework: inlaid tiles on floors, big ashlar with carved chevron bands on walls
+            if (abs(ln.y) > 0.7) {
+                let t = world.xz / 1.6;
+                let f = fract(t);
+                let id = floor(t);
+                let joint = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+                var col = base * (0.86 + 0.18 * hash2(id)) * (0.92 + 0.1 * vnoise(world.xz * 3.0));
+                col *= mix(0.93, 1.07, step(0.5, fract((id.x + id.y) * 0.5)));
+                let d = abs(f.x - 0.5) + abs(f.y - 0.5);
+                col = mix(col, col * 1.22, 1.0 - smoothstep(0.0, 0.03, abs(d - 0.3)));
+                s.color = mix(col * 0.45, col, smoothstep(0.0, 0.03, joint));
+            } else {
+                var b = uv / vec2<f32>(1.5, 0.75);
+                let row = floor(b.y);
+                b.x += row * 0.5;
+                let f = fract(b);
+                let id = floor(b);
+                var col = base * (0.84 + 0.2 * hash2(id)) * (0.92 + 0.1 * vnoise(uv * 4.0));
+                if (fract(row / 4.0) > 0.7) {
+                    let zig = abs(fract(uv.x / 0.75) - 0.5) * 2.0;
+                    let groove = 1.0 - smoothstep(0.0, 0.06, abs(f.y - (0.2 + 0.6 * zig)));
+                    col *= 1.0 - 0.38 * groove;
+                }
+                let joint = min(min(f.x, 1.0 - f.x) * 2.0, min(f.y, 1.0 - f.y));
+                s.color = mix(col * 0.5, col, smoothstep(0.0, 0.035, joint));
+            }
+        }
+        case 21u: { // lava: a dark crust broken by glowing cracks, creeping along; falls run downwards
+            let t = g.params.x;
+            var p = world.xz * 0.6 + vec2<f32>(t * 0.05, t * 0.03);
+            if (abs(n.y) < 0.5) {
+                p = vec2<f32>((world.x + world.z) * 0.8, world.y * 0.5 + t * 0.9);
+            }
+            let crust = fbm(p * 1.3 + vec2<f32>(fbm(p * 0.7 - t * 0.04)) * 1.5);
+            let hot = smoothstep(0.35, 0.7, crust);
+            let glow = mix(vec3<f32>(1.0, 0.22, 0.02), vec3<f32>(1.0, 0.75, 0.25), smoothstep(0.65, 0.95, crust));
+            s.color = vec3<f32>(0.1, 0.04, 0.03);
+            s.glow = glow * (0.35 + 1.7 * hot) * (0.88 + 0.12 * sin(t * 2.0 + crust * 6.0));
+        }
         case 19u: { // cobblestones: rounded setts of varied tone with dark, dirty joints
             var p = uv;
             if (abs(n.y) > 0.7) {

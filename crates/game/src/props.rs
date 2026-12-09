@@ -1,5 +1,5 @@
 //! The prop library: trees, rocks, logs, barrels, crates, sacks, kegs, market stalls, an anvil and grindstone,
-//! mine carts and ore, lamps, torches, furniture, carpets, windows and walls.
+//! mine carts and ore, dwarven statues, braziers, a throne, armour stands, weapon racks and crystals, lamps, torches, furniture, carpets, windows and walls.
 //!
 //! Everything is generated low poly geometry with a seed for variation. Surfaces carry a material
 //! (`engine::mesh::material`) so the shader can add bark, grain, weave, bricks and so on, and any prop can get
@@ -486,6 +486,197 @@ pub fn ore_pile(seed: u64) -> MeshData {
         let mut lump = lumpy(ball(size, rgb(0x55504a)), 0.25, seed + k);
         renormal(&mut lump);
         place(&mut m, lump, mat::ROCK, Quat::IDENTITY, Vec3::new(a.cos() * r, size * 0.6, a.sin() * r));
+    }
+    m
+}
+
+// --- dwarven -------------------------------------------------------------------------------------------------------
+
+const DWARF_STONE: u32 = 0x8d867c;
+const GOLD: u32 = 0xc8a040;
+
+/// A carved stone dwarf on a plinth, both hands resting on a war hammer planted head down in front of him. `height`
+/// is the whole figure with its plinth.
+pub fn dwarf_statue(height: f32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xD3A);
+    let stone = vary(DWARF_STONE, &mut rng, 0.05);
+    let dark = stone * 0.82;
+    let gold = rgb(GOLD);
+    let mut m = MeshData::default();
+    let put = |m: &mut MeshData, half: Vec3, at: Vec3, color: Vec3, material: f32| place(m, MeshData::cuboid(half, color), material, Quat::IDENTITY, at);
+    let st = mat::STONE_WALL;
+    // Plinth.
+    put(&mut m, Vec3::new(2.0, 1.0, 1.7), Vec3::Y * 1.0, dark, st);
+    put(&mut m, Vec3::new(2.2, 0.15, 1.9), Vec3::Y * 2.0, stone, st);
+    // Boots, robe, belt and chest.
+    for x in [-0.8f32, 0.8] {
+        put(&mut m, Vec3::new(0.65, 0.45, 0.95), Vec3::new(x, 2.6, 0.25), dark, st);
+    }
+    let block = |r0: f32, r1: f32, h: f32, c: Vec3| MeshData::frustum(4, r0, r1, h, c).scaled(Vec3::new(1.0, 1.0, 0.68));
+    let turn = Quat::from_rotation_y(std::f32::consts::FRAC_PI_4);
+    place(&mut m, block(2.4, 1.9, 3.4, stone), st, turn, Vec3::Y * 2.6);
+    put(&mut m, Vec3::new(1.75, 0.32, 1.15), Vec3::Y * 6.1, dark, st);
+    put(&mut m, Vec3::new(0.45, 0.36, 0.1), Vec3::new(0.0, 6.1, 1.2), gold, mat::METAL);
+    place(&mut m, block(2.0, 2.55, 2.6, stone), st, turn, Vec3::Y * 6.4);
+    // Shoulders and arms reaching down to the hammer.
+    for s in [-1.0f32, 1.0] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.85, 0.5, 0.95), dark), st, Quat::from_rotation_z(s * -0.3), Vec3::new(s * 2.0, 8.7, 0.0));
+        limb(&mut m, Vec3::new(s * 2.15, 8.4, 0.1), Vec3::new(s * 2.0, 6.9, 0.7), 0.5, 0.45, 4, stone, st);
+        limb(&mut m, Vec3::new(s * 2.0, 6.9, 0.7), Vec3::new(s * 0.45, 6.25, 1.55), 0.45, 0.38, 4, stone, st);
+        put(&mut m, Vec3::new(0.32, 0.32, 0.32), Vec3::new(s * 0.38, 6.2, 1.6), dark, st);
+    }
+    // The hammer: head on the plinth, handle up into the hands.
+    limb(&mut m, Vec3::new(0.0, 2.6, 1.6), Vec3::new(0.0, 6.7, 1.6), 0.16, 0.16, 6, dark, st);
+    put(&mut m, Vec3::new(1.0, 0.5, 0.55), Vec3::new(0.0, 2.65, 1.6), dark, st);
+    put(&mut m, Vec3::new(1.03, 0.08, 0.58), Vec3::new(0.0, 2.65, 1.6), gold, mat::METAL);
+    // Head: helmet with a crest and gold rim, heavy brow, nose and a long stepped beard with braids.
+    put(&mut m, Vec3::new(0.95, 1.0, 0.9), Vec3::Y * 9.7, stone, st);
+    place(&mut m, MeshData::frustum(8, 1.08, 0.55, 1.0, dark), st, Quat::IDENTITY, Vec3::Y * 10.25);
+    place(&mut m, MeshData::frustum(8, 1.12, 1.12, 0.16, gold), mat::METAL, Quat::IDENTITY, Vec3::Y * 10.18);
+    put(&mut m, Vec3::new(0.14, 0.42, 0.95), Vec3::Y * 11.35, gold, mat::METAL);
+    put(&mut m, Vec3::new(0.98, 0.16, 0.14), Vec3::new(0.0, 10.0, 0.9), dark, st);
+    put(&mut m, Vec3::new(0.18, 0.32, 0.22), Vec3::new(0.0, 9.6, 1.0), stone, st);
+    for x in [-0.42f32, 0.42] {
+        put(&mut m, Vec3::new(0.16, 0.07, 0.05), Vec3::new(x, 9.82, 0.92), rgb(0x3a3632), st);
+    }
+    put(&mut m, Vec3::new(0.72, 0.13, 0.16), Vec3::new(0.0, 9.28, 1.05), dark, st);
+    for (half, at) in [
+        (Vec3::new(0.98, 0.5, 0.36), Vec3::new(0.0, 8.95, 0.85)),
+        (Vec3::new(0.86, 0.6, 0.36), Vec3::new(0.0, 8.15, 1.0)),
+        (Vec3::new(0.66, 0.55, 0.32), Vec3::new(0.0, 7.3, 1.15)),
+        (Vec3::new(0.42, 0.45, 0.26), Vec3::new(0.0, 6.6, 1.3)),
+    ] {
+        put(&mut m, half, at, stone * 0.95, st);
+    }
+    for x in [-0.55f32, 0.55] {
+        limb(&mut m, Vec3::new(x, 8.6, 1.05), Vec3::new(x * 0.8, 6.6, 1.25), 0.12, 0.09, 4, stone * 0.95, st);
+        place(&mut m, MeshData::frustum(6, 0.14, 0.14, 0.14, gold), mat::METAL, Quat::IDENTITY, Vec3::new(x * 0.82, 6.75, 1.23));
+    }
+    let s = height / 11.6;
+    m.scaled(Vec3::splat(s))
+}
+
+/// A standing brazier: a squat stone pillar carrying an iron bowl of burning coals. About 1.6 m tall.
+pub fn brazier() -> MeshData {
+    let mut m = MeshData::default();
+    let stone = rgb(DWARF_STONE);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.38, 0.12, 0.38), stone * 0.85), mat::STONE_WALL, Quat::IDENTITY, Vec3::Y * 0.12);
+    place(&mut m, MeshData::frustum(8, 0.25, 0.2, 0.85, stone), mat::STONE_WALL, Quat::IDENTITY, Vec3::Y * 0.24);
+    bowl(&mut m, Vec3::Y * 1.05, 1.0);
+    m
+}
+
+/// An iron fire bowl with glowing coals and flames, its bottom at `at`.
+fn bowl(m: &mut MeshData, at: Vec3, size: f32) {
+    let iron = rgb(0x2e2e32);
+    place(m, MeshData::frustum(8, 0.2 * size, 0.48 * size, 0.32 * size, iron), mat::METAL, Quat::IDENTITY, at);
+    place(m, MeshData::frustum(8, 0.5 * size, 0.5 * size, 0.05 * size, rgb(GOLD)), mat::METAL, Quat::IDENTITY, at + Vec3::Y * 0.3 * size);
+    m.append(&MeshData::frustum(8, 0.42 * size, 0.42 * size, 0.02, rgb(0xff6a1a)).glowing().translated(at + Vec3::Y * 0.27 * size));
+    for (k, off) in [Vec3::ZERO, Vec3::new(0.18, 0.0, 0.08), Vec3::new(-0.15, 0.0, -0.12)].into_iter().enumerate() {
+        flame(m, at + Vec3::Y * 0.28 * size + off * size, size * if k == 0 { 2.4 } else { 1.5 });
+    }
+}
+
+/// A fire bowl hanging on chains, its bottom at y = 0 and the chains reaching up `chain` meters.
+pub fn hanging_brazier(chain: f32) -> MeshData {
+    let mut m = MeshData::default();
+    bowl(&mut m, Vec3::ZERO, 1.2);
+    let iron = rgb(0x2e2e32);
+    let top = Vec3::Y * (0.4 + chain);
+    for k in 0..3 {
+        let a = k as f32 / 3.0 * std::f32::consts::TAU;
+        limb(&mut m, Vec3::new(a.cos() * 0.55, 0.38, a.sin() * 0.55), top - Vec3::Y * chain * 0.75, 0.018, 0.018, 4, iron, mat::METAL);
+    }
+    limb(&mut m, top - Vec3::Y * chain * 0.75, top, 0.03, 0.03, 4, iron, mat::METAL);
+    m
+}
+
+/// A stone throne facing +z: high stepped back with gold inlay, broad armrests and a red cushion.
+pub fn throne() -> MeshData {
+    let mut m = MeshData::default();
+    let stone = rgb(0x6e6862);
+    let gold = rgb(GOLD);
+    let put = |m: &mut MeshData, half: Vec3, at: Vec3, color: Vec3, material: f32| place(m, MeshData::cuboid(half, color), material, Quat::IDENTITY, at);
+    put(&mut m, Vec3::new(1.1, 0.2, 0.95), Vec3::Y * 0.2, stone * 0.9, mat::STONE_WALL);
+    put(&mut m, Vec3::new(0.85, 0.3, 0.75), Vec3::Y * 0.7, stone, mat::STONE_WALL);
+    put(&mut m, Vec3::new(0.95, 1.7, 0.22), Vec3::new(0.0, 2.1, -0.6), stone, mat::STONE_WALL);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.67, 0.67, 0.22), stone), mat::STONE_WALL, Quat::from_rotation_z(std::f32::consts::FRAC_PI_4), Vec3::new(0.0, 3.8, -0.6));
+    put(&mut m, Vec3::new(0.12, 1.2, 0.03), Vec3::new(0.0, 2.3, -0.37), gold, mat::METAL);
+    put(&mut m, Vec3::new(0.6, 0.06, 0.03), Vec3::new(0.0, 3.0, -0.37), gold, mat::METAL);
+    for s in [-1.0f32, 1.0] {
+        put(&mut m, Vec3::new(0.18, 0.32, 0.7), Vec3::new(s * 0.95, 1.2, 0.0), stone * 0.95, mat::STONE_WALL);
+        place(&mut m, ball(0.16, gold), mat::METAL, Quat::IDENTITY, Vec3::new(s * 0.95, 1.6, 0.6));
+        put(&mut m, Vec3::new(0.08, 1.75, 0.08), Vec3::new(s * 0.98, 2.1, -0.38), gold, mat::METAL);
+    }
+    put(&mut m, Vec3::new(0.72, 0.08, 0.62), Vec3::new(0.0, 1.06, 0.05), rgb(0x8a2020), mat::CLOTH);
+    put(&mut m, Vec3::new(0.7, 0.5, 0.08), Vec3::new(0.0, 1.6, -0.34), rgb(0x8a2020), mat::CLOTH);
+    m
+}
+
+/// An armour stand: a cross on a foot, wearing a cuirass, pauldrons and a crested helmet, a round shield by it.
+pub fn armor_stand(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xA2);
+    let wood = rgb(0x5e4028);
+    let steel = vary(0x7a7e86, &mut rng, 0.06);
+    let mut m = MeshData::default();
+    place(&mut m, MeshData::cuboid(Vec3::new(0.3, 0.04, 0.3), wood), mat::WOOD, Quat::IDENTITY, Vec3::Y * 0.04);
+    limb(&mut m, Vec3::Y * 0.05, Vec3::Y * 1.75, 0.04, 0.04, 4, wood, mat::WOOD);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.42, 0.03, 0.03), wood), mat::WOOD, Quat::IDENTITY, Vec3::Y * 1.45);
+    let chest = MeshData::frustum(4, 0.38, 0.46, 0.55, steel).scaled(Vec3::new(1.0, 1.0, 0.6));
+    place(&mut m, chest, mat::METAL, Quat::from_rotation_y(std::f32::consts::FRAC_PI_4), Vec3::Y * 0.95);
+    for s in [-1.0f32, 1.0] {
+        place(&mut m, ball(0.17, steel).scaled(Vec3::new(1.2, 0.8, 1.0)), mat::METAL, Quat::IDENTITY, Vec3::new(s * 0.36, 1.45, 0.0));
+    }
+    place(&mut m, MeshData::frustum(8, 0.2, 0.17, 0.22, steel), mat::METAL, Quat::IDENTITY, Vec3::Y * 1.62);
+    place(&mut m, ball(0.17, steel).scaled(Vec3::new(1.0, 0.7, 1.0)), mat::METAL, Quat::IDENTITY, Vec3::Y * 1.84);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.03, 0.1, 0.18), rgb(0x8a2020)), mat::CLOTH, Quat::IDENTITY, Vec3::Y * 1.98);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.47, 0.04, 0.33), rgb(0x3a3a40)), mat::METAL, Quat::IDENTITY, Vec3::Y * 1.12);
+    let shield = MeshData::frustum(12, 0.42, 0.42, 0.05, rgb(0x6a4a2a));
+    place(&mut m, shield, mat::WOOD, Quat::from_rotation_x(1.35), Vec3::new(0.55, 0.42, 0.15));
+    place(&mut m, ball(0.08, rgb(GOLD)), mat::METAL, Quat::IDENTITY, Vec3::new(0.55, 0.44, 0.22));
+    m
+}
+
+/// A rack of axes and hammers standing against a wall (behind it, at -z).
+pub fn weapon_rack() -> MeshData {
+    let mut m = MeshData::default();
+    let wood = rgb(0x5e4028);
+    let (iron, haft) = (rgb(0x6a6e76), rgb(0x7a5634));
+    for x in [-0.9f32, 0.9] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.05, 0.9, 0.12), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(x, 0.9, -0.1));
+    }
+    for y in [0.25f32, 1.5] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.95, 0.04, 0.12), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, y, -0.1));
+    }
+    for k in 0..5 {
+        let x = -0.7 + k as f32 * 0.35;
+        limb(&mut m, Vec3::new(x, 0.3, 0.0), Vec3::new(x, 1.65, -0.05), 0.025, 0.025, 4, haft, mat::WOOD);
+        if k % 2 == 0 {
+            // Axe: a wedge blade to one side.
+            let blade = MeshData::frustum(4, 0.16, 0.05, 0.22, iron).scaled(Vec3::new(1.0, 1.0, 0.15));
+            place(&mut m, blade, mat::METAL, Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2), Vec3::new(x, 1.5, -0.04));
+        } else {
+            place(&mut m, MeshData::cuboid(Vec3::new(0.12, 0.08, 0.08), iron), mat::METAL, Quat::IDENTITY, Vec3::new(x, 1.62, -0.05));
+        }
+    }
+    m
+}
+
+/// A cluster of glowing crystals growing out of a rock, in `color`.
+pub fn crystal(color: u32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xC7);
+    let mut m = MeshData::default();
+    let mut base = lumpy(ball(0.45, rgb(0x4a4440)), 0.25, seed);
+    renormal(&mut base);
+    place(&mut m, base.scaled(Vec3::new(1.0, 0.5, 1.0)), mat::ROCK, Quat::IDENTITY, Vec3::Y * 0.1);
+    for k in 0..7 {
+        let r = rng.range(0.06, 0.13);
+        let h = rng.range(0.35, 0.9) * if k == 0 { 1.4 } else { 1.0 };
+        let tilt = Quat::from_rotation_y(rng.range(0.0, std::f32::consts::TAU)) * Quat::from_rotation_x(if k == 0 { 0.0 } else { rng.range(0.3, 0.8) });
+        let c = rgb(color) * rng.range(0.8, 1.15);
+        let mut shard = MeshData::frustum(6, r, r * 0.9, h, c);
+        shard.append(&MeshData::frustum(6, r * 0.9, 0.0, r * 1.6, c).translated(Vec3::Y * h));
+        m.append_transformed(&shard.glowing(), tilt, 1.0, Vec3::Y * 0.15, Vec3::ONE);
     }
     m
 }

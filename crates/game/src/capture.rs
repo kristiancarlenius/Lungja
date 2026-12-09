@@ -64,6 +64,8 @@ impl Script {
             dir,
             steps: if std::env::var_os("LUNGJA_PERF").is_some() {
                 perf_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("hold") {
+                hold_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("town") {
                 town_steps()
             } else if std::env::var_os("LUNGJA_GALLERY").is_some() {
@@ -114,6 +116,38 @@ fn perf_steps() -> Vec<Step> {
 }
 
 /// Art review: every row of the gallery, then places in the world by day and the town by night.
+/// Dwarven stronghold review: the prop row, then around and through the first stronghold.
+fn hold_steps() -> Vec<Step> {
+    use crate::gallery::{HoldSpot, Spot};
+    use Step::*;
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(5.0), Gallery(9), Wait(2.0), Shot("h_props")];
+    let only = std::env::var("LUNGJA_ONLY").ok();
+    let spots = [
+        (HoldSpot::Gate, "h_gate"),
+        (HoldSpot::GateHall, "h_gate_hall"),
+        (HoldSpot::Stairs, "h_stairs"),
+        (HoldSpot::GreatHall, "h_great_hall"),
+        (HoldSpot::Throne, "h_throne"),
+        (HoldSpot::Forge, "h_forge"),
+        (HoldSpot::Mead, "h_mead"),
+        (HoldSpot::Quarters, "h_quarters"),
+        (HoldSpot::Room, "h_room"),
+        (HoldSpot::Mine, "h_mine"),
+        (HoldSpot::Chasm, "h_chasm"),
+        (HoldSpot::Lava, "h_lava"),
+    ];
+    for (spot, name) in spots {
+        if only.as_deref().is_none_or(|o| name.contains(o)) {
+            v.extend([Spot(Spot::Hold(spot)), Wait(4.0), Shot(name)]);
+        }
+    }
+    if only.is_none() {
+        v.extend([Time(0.93), Spot(Spot::Hold(HoldSpot::Gate)), Wait(3.0), Shot("h_gate_night")]);
+    }
+    v.push(Quit);
+    v
+}
+
 /// Town art review: the new gallery rows, then the town's buildings, rooms and what is built around it.
 fn town_steps() -> Vec<Step> {
     use crate::gallery::Spot;

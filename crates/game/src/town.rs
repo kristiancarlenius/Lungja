@@ -41,6 +41,9 @@ fn material(s: Surface) -> f32 {
         Surface::Glass => mat::GLASS,
         Surface::Cobble => mat::COBBLE,
         Surface::Cloth => mat::CLOTH,
+        Surface::Carved => mat::CARVED,
+        Surface::Lava => mat::LAVA,
+        Surface::Rock => mat::ROCK,
     }
 }
 
@@ -63,6 +66,13 @@ fn prop_mesh(prop: PropShape, seed: u64) -> MeshData {
         PropShape::Lantern => props::lantern(),
         PropShape::Rock { size } => props::rock(size, seed),
         PropShape::LogPile => props::log_pile(seed),
+        PropShape::Statue { height } => props::dwarf_statue(height, seed),
+        PropShape::Brazier => props::brazier(),
+        PropShape::HangingBrazier { chain } => props::hanging_brazier(chain),
+        PropShape::Throne => props::throne(),
+        PropShape::ArmorStand => props::armor_stand(seed),
+        PropShape::WeaponRack => props::weapon_rack(),
+        PropShape::Crystal { color } => props::crystal(color, seed),
     }
 }
 
@@ -256,6 +266,12 @@ impl Towns {
                 if p.kind == PropKind::Lamp {
                     add_lights(&mut lights, bp, p.pos, p.yaw);
                 }
+            }
+        }
+        for h in &map.strongholds {
+            for bp in h.sections() {
+                placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&bp)), pos: h.origin, rot: h.rot() });
+                add_lights(&mut lights, &bp, h.origin, h.yaw);
             }
         }
         for d in &map.dungeons {
