@@ -1,7 +1,7 @@
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ClientMsg {
@@ -69,8 +69,8 @@ pub struct PlayerStatus {
     pub stamina_regen: f32,
     pub mana_regen: f32,
     /// Skill levels and progress to the next level, indexed like `sim::items::Skill::ALL`.
-    pub skills: [u8; 16],
-    pub skill_progress: [f32; 16],
+    pub skills: [u8; 17],
+    pub skill_progress: [f32; 17],
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -3,7 +3,7 @@
 // hands: One (either hand), Two (both hands), Off (left hand only), Worn (armor).
 // tier: Common, Skilled, Veteran, Expert, Legendary. Scales power by 1.0, 1.25, 1.55, 1.9, 2.3.
 //   Weapons and spells need skill 0, 20, 40, 60, 80 in their skill to use; armor needs character level 1, 5, 10, 18, 25.
-// skill: ShortSword, Dagger, LongSword, Axe, TwoHandedAxe, TwoHandedHammer, Mace, Shield, Bow, Crossbow, Spear,
+// skill: ShortSword, Dagger, LongSword, Greatsword, Axe, TwoHandedAxe, TwoHandedHammer, Mace, Shield, Bow, Crossbow, Spear,
 //   Destruction, Healing, Conjuration, Illusion, BlowDarts. Armor has none.
 // Melee: damage per hit, reach in meters, swing time in seconds, stamina per swing.
 // Bow: damage at full draw, arrow speed in m/s, seconds to full draw.
@@ -16,7 +16,7 @@
     (id: "iron_shortsword", name: "Iron Short Sword", hands: One, tier: Common, skill: ShortSword, model: ShortSword, kind: Melee(damage: 11.0, reach: 2.3, swing: 0.4, stamina: 6.0)),
     (id: "steel_dagger", name: "Steel Dagger", hands: One, tier: Common, skill: Dagger, model: Dagger, kind: Melee(damage: 9.0, reach: 2.1, swing: 0.32, stamina: 4.0)),
     (id: "iron_sword", name: "Iron Long Sword", hands: One, tier: Common, skill: LongSword, model: Sword, kind: Melee(damage: 14.0, reach: 2.6, swing: 0.5, stamina: 8.0)),
-    (id: "greatsword", name: "Iron Greatsword", hands: Two, tier: Common, skill: LongSword, model: Greatsword, kind: Melee(damage: 32.0, reach: 3.1, swing: 0.95, stamina: 18.0)),
+    (id: "greatsword", name: "Iron Greatsword", hands: Two, tier: Common, skill: Greatsword, model: Greatsword, kind: Melee(damage: 32.0, reach: 3.1, swing: 0.95, stamina: 18.0)),
     (id: "war_axe", name: "War Axe", hands: One, tier: Common, skill: Axe, model: Axe, kind: Melee(damage: 17.0, reach: 2.5, swing: 0.6, stamina: 10.0)),
     (id: "iron_battleaxe", name: "Iron Battleaxe", hands: Two, tier: Common, skill: TwoHandedAxe, model: BattleAxe, kind: Melee(damage: 30.0, reach: 2.9, swing: 0.9, stamina: 17.0)),
     (id: "iron_warhammer", name: "Iron Warhammer", hands: Two, tier: Common, skill: TwoHandedHammer, model: Warhammer, kind: Melee(damage: 36.0, reach: 2.8, swing: 1.05, stamina: 21.0)),
@@ -38,7 +38,7 @@
 
     // Barrow loot
     (id: "barrow_blade", name: "Barrow Blade", hands: One, tier: Skilled, skill: LongSword, model: Sword, kind: Melee(damage: 15.0, reach: 2.7, swing: 0.46, stamina: 8.0)),
-    (id: "barrow_greatsword", name: "Barrow Lord's Greatsword", hands: Two, tier: Veteran, skill: LongSword, model: Greatsword, kind: Melee(damage: 33.0, reach: 3.2, swing: 0.92, stamina: 18.0)),
+    (id: "barrow_greatsword", name: "Barrow Lord's Greatsword", hands: Two, tier: Veteran, skill: Greatsword, model: Greatsword, kind: Melee(damage: 33.0, reach: 3.2, swing: 0.92, stamina: 18.0)),
     (id: "bronze_shield", name: "Bronze Shield", hands: Off, tier: Skilled, skill: Shield, model: Shield, kind: Shield(block: 0.8)),
     (id: "iron_helm", name: "Iron Helm", hands: Worn, tier: Skilled, model: Armor, kind: Armor(slot: Head, rating: 8.0)),
     (id: "iron_cuirass", name: "Iron Cuirass", hands: Worn, tier: Skilled, model: Armor, kind: Armor(slot: UpperBody, rating: 20.0)),

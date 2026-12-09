@@ -20,6 +20,8 @@ pub enum Skill {
     ShortSword,
     Dagger,
     LongSword,
+    /// Two-handed sword.
+    Greatsword,
     Axe,
     TwoHandedAxe,
     TwoHandedHammer,
@@ -36,11 +38,12 @@ pub enum Skill {
 }
 
 impl Skill {
-    pub const COUNT: usize = 16;
+    pub const COUNT: usize = 17;
     pub const ALL: [Skill; Skill::COUNT] = [
         Skill::ShortSword,
         Skill::Dagger,
         Skill::LongSword,
+        Skill::Greatsword,
         Skill::Axe,
         Skill::TwoHandedAxe,
         Skill::TwoHandedHammer,
@@ -65,6 +68,7 @@ impl Skill {
             Skill::ShortSword => "Short sword",
             Skill::Dagger => "Dagger",
             Skill::LongSword => "Long sword",
+            Skill::Greatsword => "Greatsword",
             Skill::Axe => "Axe",
             Skill::TwoHandedAxe => "Two-handed axe",
             Skill::TwoHandedHammer => "Two-handed hammer",
