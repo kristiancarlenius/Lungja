@@ -41,6 +41,7 @@ pub fn generate(cfg: WorldConfig, progress: ProgressFn) -> WorldMap {
         spawn: [0.0; 3],
         settlements: Vec::new(),
         dungeons: Vec::new(),
+        society: Default::default(),
     };
     map.spawn = find_spawn(&map);
 
@@ -48,6 +49,7 @@ pub fn generate(cfg: WorldConfig, progress: ProgressFn) -> WorldMap {
     crate::settlement::generate(&mut map);
     progress("Digging crypts", 0.98);
     crate::dungeon::generate(&mut map);
+    map.society = crate::society::generate(&map, progress);
     progress("Done", 1.0);
     map
 }

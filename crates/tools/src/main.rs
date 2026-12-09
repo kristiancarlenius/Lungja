@@ -4,7 +4,7 @@ use std::time::Instant;
 use worldgen::preview::{Layer, render};
 use worldgen::{WorldConfig, generate};
 
-const USAGE: &str = "usage: tools worldgen [--seeds 1-4 | --seed N] [--size METERS] [--px PIXELS] [--out DIR] [--all-layers] [--town] [--dungeon]";
+const USAGE: &str = "usage: tools worldgen [--seeds 1-4 | --seed N] [--size METERS] [--px PIXELS] [--out DIR] [--all-layers] [--town] [--dungeon] [--society]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -22,6 +22,7 @@ fn worldgen(args: &[String]) {
     let mut all_layers = false;
     let mut town = false;
     let mut dungeon = false;
+    let mut society = false;
 
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -39,6 +40,7 @@ fn worldgen(args: &[String]) {
             "--all-layers" => all_layers = true,
             "--town" => town = true,
             "--dungeon" => dungeon = true,
+            "--society" => society = true,
             _ => panic!("unknown argument {a}\n{USAGE}"),
         }
     }
@@ -51,6 +53,11 @@ fn worldgen(args: &[String]) {
         println!("seed {seed}: {:.1}s  {}", start.elapsed().as_secs_f32(), map.stats());
 
         let mut layers = vec![("relief", Layer::Relief)];
+        if society {
+            layers.push(("political", Layer::Political));
+            let path = out.join(format!("seed{seed}_society.md"));
+            std::fs::write(&path, worldgen::society::report::report(&map.society)).expect("write society report");
+        }
         if all_layers {
             layers.extend([("height", Layer::Height), ("moisture", Layer::Moisture), ("temperature", Layer::Temperature)]);
         }

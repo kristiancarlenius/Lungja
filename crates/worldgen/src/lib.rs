@@ -8,6 +8,7 @@ pub mod noise;
 pub mod preview;
 pub mod rng;
 pub mod settlement;
+pub mod society;
 
 pub use biome::Biome;
 pub use glam;
@@ -36,6 +37,7 @@ impl WorldMap {
         for d in &self.dungeons {
             parts.push(format!("dungeon {} ({} foes)", d.name, d.foes.len()));
         }
+        parts.push(self.society.stats());
         parts.join(", ")
     }
 }

@@ -186,7 +186,8 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
 - Pulled forward on request: one generated town per world (plaza, streets, houses, tavern, smithy, shop, hall, temple) with furnished interiors, doors owned by the host, first person walking with collision, sun shadows, indoor and outdoor point lights.
 - First combat pass (pulled forward from M6 on request): five weapon sets switched with the wheel, independent left and right hands (dual wielding), swords, daggers, axes, maces, greatsword, shield blocking, bow with draw, firebolt, frostbite, healing, health/stamina/magicka, wolves with simple AI, training dummies, death and respawn. All host authoritative.
 - Buildings enlarged, two storey houses with jetties, timber framing, stone temple and hall, bell tower, roof collision.
-- Next: decide with the user between people in towns (M4) and more towns plus races (M3); combat polish (sound, hit feedback, enemy variety) as it comes up.
+- M3/M4 structure (data only, not yet spawned in the 3D world): `worldgen::society`. Per world: lore (the Seraphine, one Shaper per world), named regions, factions per race with territory and planned settlements, organizations inside factions, named characters in households (personality, values, quirks, family, friends, rivals, lovers, debts, feuds, org ranks, goals), enemy camps (bandits, roaming gangs, giants, hunters, beast dens, cults, necromancers, crypts, Seraph ruins) with leaders and secret patrons, a chronicle, and one directed relation graph for everything including players. Content in `data/races.ron`, `data/organizations.ron`, `data/lore.ron`. The existing town and crypt are linked into it. Tools: `--society` writes a political map and a full report.
+- Next: build the planned settlements and camps in 3D (other races' architecture), spawn the characters with schedules, then quests from characters, organizations and factions.
 
 ## 7. Risks
 
@@ -200,8 +201,11 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
 
 ## 8. Environment setup needed
 
-This machine has gcc and an RTX 5070 (12 GB), but no Rust and no CMake yet. Needed:
+Two machines: the home desktop (RTX 5070) and a laptop (Intel Arc 130V). Each needs:
 
-- rustup (stable toolchain)
+- rustup (stable toolchain) and, on Windows, the Visual Studio Build Tools with the "Desktop development with C++" workload (the MSVC linker)
+
+For the LLM later (home desktop first):
+
 - cmake and clang (to build llama.cpp)
 - Vulkan SDK or CUDA 12.8+ (for GPU LLM inference; the 5070 needs CUDA 12.8 or newer)

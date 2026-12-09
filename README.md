@@ -21,6 +21,20 @@ cargo run -p tools --release -- worldgen --seed 5 --size 16384 --all-layers --ou
 
 Writes `maps/seedN_relief.png` (and height, moisture, temperature with `--all-layers`).
 
+```
+cargo run -p tools --release -- worldgen --seeds 1-4 --society --out maps
+```
+
+Also writes `maps/seedN_political.png` (territories, settlements, camps) and `maps/seedN_society.md`: the world's lore, regions, factions, organizations, camps, chronicle and every character with their personality, ties and goal.
+
+## World content
+
+- `data/races.ron`: races, where they live, how many factions they form, their settlements, temperament, names, jobs.
+- `data/organizations.ron`: guilds, orders, unions and gangs that live inside factions.
+- `data/lore.ron`: the Seraphine, the angels who shaped every world, and the Shapers that make each world lean one way.
+
+Edit these to change what worlds contain; no code changes needed. `cargo test -p worldgen` checks that they are consistent.
+
 ## Controls
 
 | Key | Action |
@@ -36,7 +50,7 @@ Writes `maps/seedN_relief.png` (and height, moisture, temperature with `--all-la
 | Tab | Inventory: put items in the left or right hand of a weapon set |
 | E | Use (open and close doors) |
 | F | Toggle flying (Space/Ctrl up and down, scroll for speed) |
-| M | World map (hover for biome and height, click to teleport) |
+| M | World map with territories (hover for biome, region, realm and place, click to teleport) |
 | F1 | Debug panel (time of day, fog, FOV, vsync) |
 | F11 | Fullscreen |
 
@@ -54,6 +68,7 @@ Weapons, shields and spells are defined in `data/items.ron`.
 
 - `crates/engine`: window, renderer, camera, input, meshes
 - `crates/worldgen`: deterministic world generation (terrain, erosion, rivers, lakes, climate, biomes, towns, building blueprints)
+- `crates/worldgen/src/society`: the living world on top of the terrain: regions, factions and territory, organizations, characters, enemy camps, the relation graph and the chronicle
 - `crates/tools`: command line tools, currently the map generator
 - `crates/net`: protocol and transports (in-process for now)
 - `crates/sim`: authoritative simulation on the host thread: combat, creatures, doors, collision, items

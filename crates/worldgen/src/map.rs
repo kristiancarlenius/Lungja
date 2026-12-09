@@ -1,6 +1,7 @@
 use crate::biome::Biome;
 use crate::dungeon::Dungeon;
 use crate::settlement::Settlement;
+use crate::society::Society;
 use crate::noise::{Perlin, smoothstep};
 
 pub const NO_WATER: f32 = -10_000.0;
@@ -41,6 +42,8 @@ pub struct WorldMap {
     pub spawn: [f32; 3],
     pub settlements: Vec<Settlement>,
     pub dungeons: Vec<Dungeon>,
+    /// Factions, organizations, characters, camps, relations and history. See `society`.
+    pub society: Society,
     pub(crate) detail: Perlin,
 }
 

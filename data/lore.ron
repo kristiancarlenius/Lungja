@@ -1,0 +1,23 @@
+// Lore shared by every generated world. Read by worldgen/src/society.
+//
+// Every world is a different planet, shaped by the same race of star-crossing angels. That is why the same
+// peoples, beasts and ruins appear everywhere. Each world has one Shaper, the angel who stayed longest;
+// its temper shows in which peoples thrive there (favours multiplies their faction counts).
+(
+    creators: "the Seraphine",
+    creator: "Seraph",
+    myth: "Long before memory the Seraphine crossed the dark between the stars. Wherever they found a barren world they sang it into shape: they raised mountains, poured seas and set the same peoples upon it, humans, dwarves, elves, orcs and goblins. Then they moved on, leaving only ruins of white stone and songs the peoples half remember. Every world has its own Shaper, the Seraph who stayed longest, and its people say the land still bears that Seraph's temper.",
+    shapers: [
+        (name: "Aurael", title: "the Forgewright", domain: "stone and fire", favours: [("dwarf", 1.8), ("orc", 1.2), ("elf", 0.7)]),
+        (name: "Sylvaine", title: "the Verdant", domain: "growth and green things", favours: [("elf", 2.2), ("goblin", 1.2), ("dwarf", 0.7)]),
+        (name: "Halcyon", title: "the Tidecaller", domain: "seas and storms", favours: [("human", 1.3), ("goblin", 1.4)]),
+        (name: "Morvane", title: "the Ashen", domain: "war and endings", favours: [("orc", 1.8), ("goblin", 1.4), ("elf", 0.6)]),
+        (name: "Ithriel", title: "the Lawgiver", domain: "order and crowns", favours: [("human", 1.7), ("dwarf", 1.2), ("orc", 0.7)]),
+        (name: "Vesper", title: "the Lantern", domain: "stars, dreams and magic", favours: [("elf", 1.5), ("human", 1.1)]),
+        (name: "Kaedrun", title: "the Wild Choir", domain: "beasts and the hunt", favours: [("orc", 1.3), ("elf", 1.3), ("human", 0.8)]),
+    ],
+    world_start: ["Ae", "Cor", "Ves", "Thal", "Ory", "Mal", "Ise", "Ka", "Lun", "Sere", "Dra", "Ny", "Eth", "Pyr"],
+    world_end: ["thas", "ion", "mora", "dris", "vael", "ka", "leth", "ria", "oth", "enne", "ys"],
+    age_adjectives: ["Third", "Silent", "Broken", "Gilded", "Long", "Waning", "Iron", "Ember", "Hollow", "Ninth"],
+    ruin_names: ["Choir of {name}", "{name}'s Rest", "The White Spire of {name}", "Hall of the Seventh Song", "The Fallen Wing", "Starfall Sanctum"],
+)

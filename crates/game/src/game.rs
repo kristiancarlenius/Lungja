@@ -678,7 +678,7 @@ impl Session {
 
     fn map_window(&mut self, ctx: &egui::Context, eng: &mut Engine) {
         let tex = self.map_texture.get_or_insert_with(|| {
-            let pixels = worldgen::preview::render(&self.map, worldgen::preview::Layer::Relief, MAP_PX);
+            let pixels = worldgen::preview::render(&self.map, worldgen::preview::Layer::Political, MAP_PX);
             let img = egui::ColorImage::from_rgba_unmultiplied([MAP_PX, MAP_PX], &pixels);
             ctx.load_texture("world-map", img, egui::TextureOptions::LINEAR)
         });
@@ -694,9 +694,13 @@ impl Session {
             let me = to_screen(p.x, p.z);
             let f = eng.camera.forward();
             let painter = ui.painter_at(rect);
-            for t in &self.map.settlements {
-                let at = to_screen(t.center.x, t.center.y);
-                painter.text(at + egui::vec2(0.0, -14.0), egui::Align2::CENTER_BOTTOM, &t.name, egui::FontId::proportional(14.0), egui::Color32::WHITE);
+            for s in &self.map.society.sites {
+                if s.kind.rank() < 2 && s.layout.is_none() {
+                    continue;
+                }
+                let at = to_screen(s.pos.x, s.pos.y);
+                let (font, color) = if s.layout.is_some() { (15.0, egui::Color32::WHITE) } else { (12.0, egui::Color32::from_rgb(235, 235, 210)) };
+                painter.text(at + egui::vec2(0.0, -7.0), egui::Align2::CENTER_BOTTOM, &s.name, egui::FontId::proportional(font), color);
             }
             for d in &self.map.dungeons {
                 let c = d.crypt_origin();
@@ -717,14 +721,29 @@ impl Session {
                 let z = ((pos.y - rect.min.y) / side) as f64 * size;
                 let biome = self.map.biome_at(x, z).info().name;
                 let h = self.map.height_at(x, z);
-                resp.clone().on_hover_text(format!("{biome}, {h:.0} m\nclick to teleport"));
+                let soc = &self.map.society;
+                let here = worldgen::glam::DVec2::new(x, z);
+                let mut info = format!("{biome}, {h:.0} m");
+                if let Some(r) = soc.atlas.region_at(here) {
+                    info += &format!("\n{}", soc.regions[r.index()].name);
+                }
+                if let Some(f) = soc.atlas.owner_at(here) {
+                    info += &format!("\n{}", soc.faction(f).name);
+                }
+                let near = 120.0 * size / 8192.0;
+                if let Some(s) = soc.sites.iter().find(|s| s.pos.distance(here) < near) {
+                    info += &format!("\n{} ({})", s.name, s.kind.name());
+                } else if let Some(c) = soc.camps.iter().find(|c| c.pos.distance(here) < near) {
+                    info += &format!("\n{} ({})", c.name, c.kind.name());
+                }
+                resp.clone().on_hover_text(format!("{info}\nclick to teleport"));
                 if resp.clicked() {
                     let ground = self.map.height_at(x, z).max(0.0) as f64;
                     self.player.feet = DVec3::new(x, ground + 1.0, z);
                     self.player.vel = Vec3::ZERO;
                 }
             }
-            ui.label("Red: you   Grey dots: wolves   Dark squares: crypts");
+            ui.label("Red: you   Grey: wolves   White: settlements   Red dots: camps   Green: hunters   Gold: Seraph ruins   Dark squares: crypts");
         });
         self.show_map = open;
     }

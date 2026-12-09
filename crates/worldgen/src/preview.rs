@@ -8,6 +8,9 @@ pub enum Layer {
     Height,
     Moisture,
     Temperature,
+    /// Relief tinted by faction territory, with settlements (white, bigger is more important) and camps
+    /// (red hostile, green friendly, gold Seraph ruins).
+    Political,
 }
 
 fn hex(c: u32) -> [f32; 3] {
@@ -42,7 +45,7 @@ pub fn render(map: &WorldMap, layer: Layer, px: usize) -> Vec<u8> {
                     let t = ((map.temperature[k] + 20.0) / 45.0).clamp(0.0, 1.0);
                     mix(hex(0x3050ff), hex(0xff4020), t)
                 }
-                Layer::Relief => {
+                Layer::Relief | Layer::Political => {
                     let biome = map.biome[k];
                     let mut c = hex(biome.info().color);
                     if biome == Biome::Ocean {
@@ -72,8 +75,55 @@ pub fn render(map: &WorldMap, layer: Layer, px: usize) -> Vec<u8> {
                     }
                 }
             }
+            if matches!(layer, Layer::Political) {
+                let (wx, wz) = (i as f64 * cell as f64, j as f64 * cell as f64);
+                let atlas = &map.society.atlas;
+                if let Some(cell_k) = atlas.cell_at(glam::DVec2::new(wx, wz))
+                    && let Some(f) = atlas.owner(cell_k)
+                {
+                    let fc = hex(map.society.factions[f.index()].color);
+                    let edge = crate::society::atlas::neighbors4(atlas.n, cell_k).any(|nb| atlas.owner(nb) != Some(f));
+                    c = if edge { mix(c, fc, 0.85) } else { mix(c, fc, 0.4) };
+                }
+            }
             row[x * 4..x * 4 + 4].copy_from_slice(&[c[0].min(255.0) as u8, c[1].min(255.0) as u8, c[2].min(255.0) as u8, 255]);
         }
     });
+    if matches!(layer, Layer::Political) {
+        stamp_markers(map, px, &mut out);
+    }
     out
+}
+
+fn stamp_markers(map: &WorldMap, px: usize, out: &mut [u8]) {
+    let scale = px as f64 / map.cfg.size as f64;
+    let mut dot = |p: glam::DVec2, r: i64, fill: u32| {
+        let (cx, cy) = ((p.x * scale) as i64, (p.y * scale) as i64);
+        for dy in -r - 1..=r + 1 {
+            for dx in -r - 1..=r + 1 {
+                let (x, y) = (cx + dx, cy + dy);
+                if x < 0 || y < 0 || x >= px as i64 || y >= px as i64 {
+                    continue;
+                }
+                let rim = dx.abs() > r || dy.abs() > r;
+                let c = if rim { 0x202020 } else { fill };
+                let k = (y as usize * px + x as usize) * 4;
+                out[k..k + 4].copy_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]);
+            }
+        }
+    };
+    let s = &map.society;
+    for c in &s.camps {
+        let fill = match c.kind {
+            crate::society::CampKind::SeraphRuin => 0xffd040,
+            _ if !c.hostile => 0x40d060,
+            _ => 0xe03030,
+        };
+        dot(c.pos, 1, fill);
+    }
+    for site in &s.sites {
+        let r = 1 + site.kind.rank() as i64;
+        let fill = if s.factions[site.faction.index()].seat == site.id { 0xffffa0 } else { 0xffffff };
+        dot(site.pos, r, fill);
+    }
 }
