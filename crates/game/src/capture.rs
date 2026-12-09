@@ -146,10 +146,7 @@ fn orc_steps() -> Vec<Step> {
     use crate::gallery::{CampSpot, Spot};
     use Step::*;
     let only = std::env::var("LUNGJA_ONLY").ok();
-    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(5.0)];
-    if only.is_none() {
-        v.extend([Gallery(11), Wait(2.0), Shot("o_props_a"), Gallery(12), Wait(1.0), Shot("o_props_b")]);
-    }
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(5.0), Gallery(11), Wait(2.0), Shot("o_props_a"), Gallery(12), Wait(1.0), Shot("o_props_b")];
     let spots = [
         (CampSpot::Gate, "o_gate"),
         (CampSpot::GateTower, "o_gate_tower"),
