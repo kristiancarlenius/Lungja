@@ -64,6 +64,8 @@ impl Script {
             dir,
             steps: if std::env::var_os("LUNGJA_PERF").is_some() {
                 perf_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("city") {
+                city_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("hold") {
                 hold_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("town") {
@@ -116,6 +118,37 @@ fn perf_steps() -> Vec<Step> {
 }
 
 /// Art review: every row of the gallery, then places in the world by day and the town by night.
+/// Elven city review: the prop row, then around, up and across the first elven city.
+fn city_steps() -> Vec<Step> {
+    use crate::gallery::{CitySpot, Spot};
+    use Step::*;
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(5.0), Gallery(10), Wait(2.0), Shot("e_props")];
+    let only = std::env::var("LUNGJA_ONLY").ok();
+    let spots = [
+        (CitySpot::Gate, "e_gate"),
+        (CitySpot::Plaza, "e_plaza"),
+        (CitySpot::Moonwell, "e_moonwell"),
+        (CitySpot::Stair, "e_stair"),
+        (CitySpot::Platform, "e_platform"),
+        (CitySpot::Bridge, "e_bridge"),
+        (CitySpot::Council, "e_council"),
+        (CitySpot::Overview, "e_overview"),
+        (CitySpot::House, "e_house"),
+        (CitySpot::Market, "e_market"),
+        (CitySpot::Shrine, "e_shrine"),
+    ];
+    for (spot, name) in spots {
+        if only.as_deref().is_none_or(|o| name.contains(o)) {
+            v.extend([Spot(Spot::City(spot)), Wait(4.0), Shot(name)]);
+        }
+    }
+    if only.is_none() {
+        v.extend([Time(0.93), Spot(Spot::City(CitySpot::Plaza)), Wait(3.0), Shot("e_plaza_night"), Spot(Spot::City(CitySpot::Overview)), Wait(2.0), Shot("e_overview_night")]);
+    }
+    v.push(Quit);
+    v
+}
+
 /// Dwarven stronghold review: the prop row, then around and through the first stronghold.
 fn hold_steps() -> Vec<Step> {
     use crate::gallery::{HoldSpot, Spot};

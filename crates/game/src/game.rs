@@ -793,7 +793,8 @@ impl Session {
         let p = self.player.feet;
         let place = self.map.town_at(p.x, p.z, 20.0).map(|t| t.name.clone()).or_else(|| {
             self.map.dungeons.iter().find(|d| d.plinth_distance(p.x, p.z) < 25.0 || d.tile_at(p).is_some()).map(|d| d.name.clone())
-        }).or_else(|| self.map.strongholds.iter().find(|h| h.contains(p)).map(|h| h.name.clone()));
+        }).or_else(|| self.map.strongholds.iter().find(|h| h.contains(p)).map(|h| h.name.clone()))
+        .or_else(|| self.map.cities.iter().find(|c| c.contains(p)).map(|c| c.name.clone()));
         if let Some(name) = place {
             egui::Area::new(egui::Id::unique("place")).anchor(egui::Align2::CENTER_TOP, [0.0, 16.0]).show(ctx, |ui| {
                 ui.label(egui::RichText::new(name).size(22.0).color(egui::Color32::from_rgb(240, 230, 200)));
@@ -884,6 +885,11 @@ impl Session {
                 let (font, color) = if s.layout.is_some() { (15.0, egui::Color32::WHITE) } else { (12.0, egui::Color32::from_rgb(235, 235, 210)) };
                 painter.text(at + egui::vec2(0.0, -7.0), egui::Align2::CENTER_BOTTOM, &s.name, egui::FontId::proportional(font), color);
             }
+            for c in &self.map.cities {
+                let at = to_screen(c.center.x, c.center.z);
+                painter.circle_filled(at, 5.5, egui::Color32::from_rgb(90, 200, 120));
+                painter.text(at + egui::vec2(0.0, -8.0), egui::Align2::CENTER_BOTTOM, &c.name, egui::FontId::proportional(14.0), egui::Color32::from_rgb(190, 255, 200));
+            }
             for h in &self.map.strongholds {
                 let at = to_screen(h.origin.x, h.origin.z);
                 painter.rect_filled(egui::Rect::from_center_size(at, egui::vec2(9.0, 9.0)), 1.0, egui::Color32::from_rgb(200, 160, 60));
@@ -930,7 +936,7 @@ impl Session {
                     self.player.vel = Vec3::ZERO;
                 }
             }
-            ui.label("Red: you   Grey: wolves   White: settlements   Red dots: camps   Green: hunters   Gold: Seraph ruins   Orange: expert   Purple: legendary   Dark squares: crypts   Gold squares: dwarven holds");
+            ui.label("Red: you   Grey: wolves   White: settlements   Red dots: camps   Green: hunters   Gold: Seraph ruins   Orange: expert   Purple: legendary   Dark squares: crypts   Gold squares: dwarven holds   Green circles: elven cities");
         });
         self.show_map = open;
     }

@@ -236,6 +236,11 @@ impl Colliders {
                 c.add_blueprint(&bp, p.pos, p.yaw);
             }
         }
+        for city in &map.cities {
+            for (bp, pos, yaw) in city.pieces() {
+                c.add_blueprint(&bp, pos, yaw);
+            }
+        }
         for h in &map.strongholds {
             for bp in h.sections() {
                 c.add_blueprint(&bp, h.origin, h.yaw);

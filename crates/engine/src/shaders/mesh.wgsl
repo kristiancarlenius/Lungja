@@ -378,6 +378,13 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
             s.color = vec3<f32>(0.1, 0.04, 0.03);
             s.glow = glow * (0.35 + 1.7 * hot) * (0.88 + 0.12 * sin(t * 2.0 + crust * 6.0));
         }
+        case 22u: { // marble: faint mottling, thin grey veins, a soft polish
+            let q = uv * 0.9;
+            let v = abs(sin(q.x * 2.3 + q.y * 1.1 + fbm(q * 1.4) * 6.0));
+            let vein = 1.0 - smoothstep(0.0, 0.05, v);
+            s.color = base * (0.95 + 0.06 * fbm(q * 3.0)) * (1.0 - 0.22 * vein);
+            s.spec = 0.25;
+        }
         case 19u: { // cobblestones: rounded setts of varied tone with dark, dirty joints
             var p = uv;
             if (abs(n.y) > 0.7) {

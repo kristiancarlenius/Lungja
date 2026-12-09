@@ -44,6 +44,8 @@ fn material(s: Surface) -> f32 {
         Surface::Carved => mat::CARVED,
         Surface::Lava => mat::LAVA,
         Surface::Rock => mat::ROCK,
+        Surface::Marble => mat::MARBLE,
+        Surface::Leaves => mat::LEAVES,
     }
 }
 
@@ -73,6 +75,12 @@ fn prop_mesh(prop: PropShape, seed: u64) -> MeshData {
         PropShape::ArmorStand => props::armor_stand(seed),
         PropShape::WeaponRack => props::weapon_rack(),
         PropShape::Crystal { color } => props::crystal(color, seed),
+        PropShape::GreatTree { height, trunk } => props::great_tree(height, trunk, seed),
+        PropShape::ElvenLamp => props::elven_lamp(),
+        PropShape::SeraphStatue { height } => props::seraph_statue(height),
+        PropShape::Flowers => props::flowers(seed),
+        PropShape::Target => props::target(),
+        PropShape::ElvenSeat => props::elven_seat(),
     }
 }
 
@@ -186,6 +194,28 @@ fn add_lights(lights: &mut Vec<PointLight>, bp: &Blueprint, origin: DVec3, yaw: 
     }
 }
 
+/// Pale flagstone paths through an elven city, laid on the ground.
+fn path_mesh(map: &WorldMap, city: &worldgen::grove::ElvenCity) -> MeshData {
+    let mut m = MeshData::default();
+    let origin = city.center;
+    let local = |x: f64, z: f64| Vec3::new((x - origin.x) as f32, map.height_at(x, z) + 0.07 - origin.y as f32, (z - origin.z) as f32);
+    let stone = rgb(0xcfc9ba);
+    let half = 1.6;
+    for (a, b) in &city.paths {
+        let len = a.distance(*b);
+        let d = (*b - *a) / len;
+        let side = engine::glam::DVec2::new(-d.y, d.x) * half;
+        let steps = (len / 2.0).ceil() as i32;
+        for k in 0..steps {
+            let p0 = *a + d * (len * k as f64 / steps as f64);
+            let p1 = *a + d * (len * (k + 1) as f64 / steps as f64 + 0.3).min(len);
+            let shade = 0.94 + 0.1 * unit(hash3(19, (p0.x * 2.0) as i64, (p0.y * 2.0) as i64));
+            m.quad(local(p0.x - side.x, p0.y - side.y), local(p0.x + side.x, p0.y + side.y), local(p1.x + side.x, p1.y + side.y), local(p1.x - side.x, p1.y - side.y), stone * shade);
+        }
+    }
+    m.with_material(mat::COBBLE)
+}
+
 fn ground_mesh(map: &WorldMap, town: &Settlement) -> MeshData {
     let origin = DVec3::new(town.center.x, 0.0, town.center.y);
     let local = |x: f64, z: f64, lift: f32| Vec3::new((x - origin.x) as f32, map.height_at(x, z) + lift, (z - origin.z) as f32);
@@ -266,6 +296,13 @@ impl Towns {
                 if p.kind == PropKind::Lamp {
                     add_lights(&mut lights, bp, p.pos, p.yaw);
                 }
+            }
+        }
+        for c in &map.cities {
+            placed.push(Placed { mesh: renderer.upload_mesh(&path_mesh(map, c)), pos: c.center, rot: Quat::IDENTITY });
+            for (bp, pos, yaw) in c.pieces() {
+                placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&bp)), pos, rot: Quat::from_rotation_y(yaw) });
+                add_lights(&mut lights, &bp, pos, yaw);
             }
         }
         for h in &map.strongholds {

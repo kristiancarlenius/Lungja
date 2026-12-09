@@ -1,5 +1,6 @@
 //! The prop library: trees, rocks, logs, barrels, crates, sacks, kegs, market stalls, an anvil and grindstone,
-//! mine carts and ore, dwarven statues, braziers, a throne, armour stands, weapon racks and crystals, lamps, torches, furniture, carpets, windows and walls.
+//! mine carts and ore, dwarven statues, braziers, a throne, armour stands, weapon racks and crystals, elven great trees,
+//! lamps, a Seraph statue, flowers, archery targets and a seat, lamps, torches, furniture, carpets, windows and walls.
 //!
 //! Everything is generated low poly geometry with a seed for variation. Surfaces carry a material
 //! (`engine::mesh::material`) so the shader can add bark, grain, weave, bricks and so on, and any prop can get
@@ -677,6 +678,167 @@ pub fn crystal(color: u32, seed: u64) -> MeshData {
         let mut shard = MeshData::frustum(6, r, r * 0.9, h, c);
         shard.append(&MeshData::frustum(6, r * 0.9, 0.0, r * 1.6, c).translated(Vec3::Y * h));
         m.append_transformed(&shard.glowing(), tilt, 1.0, Vec3::Y * 0.15, Vec3::ONE);
+    }
+    m
+}
+
+// --- elven -------------------------------------------------------------------------------------------------------
+
+const PALE_BARK: u32 = 0xc9c3b6;
+const MARBLE: u32 = 0xe8e4da;
+const SILVER: u32 = 0xc0c8d0;
+
+/// A giant tree for an elven city: flaring buttress roots, a pale trunk that leans a little as it rises, great
+/// limbs reaching out and up, and a crown of golden-green clouds of leaves high above.
+pub fn great_tree(height: f32, trunk: f32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x6E7);
+    let mut m = MeshData::default();
+    let bark = vary(PALE_BARK, &mut rng, 0.04);
+    // Roots.
+    for k in 0..7 {
+        let a = k as f32 / 7.0 * std::f32::consts::TAU + rng.range(-0.2, 0.2);
+        let out = Vec3::new(a.cos(), 0.0, a.sin());
+        let foot = out * trunk * rng.range(1.9, 2.4) - Vec3::Y * 0.3;
+        limb(&mut m, foot, out * trunk * 0.55 + Vec3::Y * trunk * rng.range(1.4, 2.0), trunk * 0.28, trunk * 0.5, 6, bark * 0.95, mat::BARK);
+    }
+    // Trunk in segments with a gentle lean.
+    let lean = Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)) * height * 0.012;
+    let top = height * 0.72;
+    let segs = 6;
+    let at = |t: f32| Vec3::Y * top * t + lean * t * t;
+    for s in 0..segs {
+        let (t0, t1) = (s as f32 / segs as f32, (s + 1) as f32 / segs as f32);
+        limb(&mut m, at(t0), at(t1), trunk * (1.0 - 0.45 * t0), trunk * (1.0 - 0.45 * t1), 12, bark, mat::BARK);
+    }
+    // Great limbs and the crown.
+    let leaf_colors = [0x7a9a3a, 0x9aa83a, 0xb8a440, 0x6a8a3a];
+    let mut clouds: Vec<(Vec3, f32)> = vec![(at(1.0) + Vec3::Y * height * 0.08, height * 0.17)];
+    for k in 0..7 {
+        let a = k as f32 / 7.0 * std::f32::consts::TAU + rng.range(-0.3, 0.3);
+        let t = rng.range(0.6, 0.95);
+        let from = at(t);
+        let reach = height * rng.range(0.2, 0.3);
+        let to = from + Vec3::new(a.cos() * reach, height * rng.range(0.1, 0.2), a.sin() * reach);
+        limb(&mut m, from, to, trunk * 0.3, trunk * 0.1, 7, bark, mat::BARK);
+        clouds.push((to + Vec3::Y * height * 0.03, height * rng.range(0.1, 0.14)));
+        let mid = (from + to) / 2.0 + Vec3::Y * height * 0.04;
+        clouds.push((mid + Vec3::new(a.sin(), 0.0, -a.cos()) * height * 0.05, height * rng.range(0.07, 0.1)));
+    }
+    for (k, (c, r)) in clouds.into_iter().enumerate() {
+        let color = vary(leaf_colors[k % leaf_colors.len()], &mut rng, 0.08);
+        let blob = lumpy(ball(r, color), 0.18, seed + k as u64).scaled(Vec3::new(1.0, 0.62, 1.0));
+        place(&mut m, blob, mat::LEAVES, Quat::from_rotation_y(rng.range(0.0, 3.0)), c);
+    }
+    m.without_bottoms()
+}
+
+/// A slender lamp: a silver post curling over at the top, a teardrop of light hanging from it. About 3.3 m.
+pub fn elven_lamp() -> MeshData {
+    let mut m = MeshData::default();
+    let silver = rgb(SILVER);
+    place(&mut m, MeshData::frustum(6, 0.2, 0.12, 0.15, rgb(MARBLE)), mat::MARBLE, Quat::IDENTITY, Vec3::ZERO);
+    let pts = [Vec3::ZERO, Vec3::new(0.0, 1.6, 0.0), Vec3::new(0.05, 2.8, 0.0), Vec3::new(0.25, 3.3, 0.0), Vec3::new(0.55, 3.35, 0.0), Vec3::new(0.7, 3.15, 0.0)];
+    for w in pts.windows(2) {
+        limb(&mut m, w[0], w[1], 0.045, 0.04, 5, silver, mat::METAL);
+    }
+    limb(&mut m, Vec3::new(0.7, 3.15, 0.0), Vec3::new(0.7, 2.95, 0.0), 0.01, 0.01, 3, silver, mat::METAL);
+    let drop = ball(0.13, rgb(0xd8f4ff)).scaled(Vec3::new(1.0, 1.5, 1.0)).glowing();
+    m.append(&drop.translated(Vec3::new(0.7, 2.78, 0.0)));
+    place(&mut m, MeshData::frustum(6, 0.03, 0.12, 0.08, silver), mat::METAL, Quat::IDENTITY, Vec3::new(0.7, 2.93, 0.0));
+    m
+}
+
+/// One of the Seraphine in white stone: a robed figure on a plinth, great wings half spread, arms raised to a
+/// star, a gold halo.
+pub fn seraph_statue(height: f32) -> MeshData {
+    let mut m = MeshData::default();
+    let stone = rgb(MARBLE);
+    let gold = rgb(0xd8b45a);
+    let st = mat::MARBLE;
+    place(&mut m, MeshData::frustum(8, 0.9, 0.8, 0.5, stone * 0.92), st, Quat::IDENTITY, Vec3::ZERO);
+    place(&mut m, MeshData::frustum(10, 0.62, 0.32, 1.9, stone), st, Quat::IDENTITY, Vec3::Y * 0.5);
+    place(&mut m, MeshData::frustum(10, 0.3, 0.26, 0.6, stone), st, Quat::IDENTITY, Vec3::Y * 2.4);
+    place(&mut m, ball(0.2, stone), st, Quat::IDENTITY, Vec3::Y * 3.22);
+    place(&mut m, MeshData::frustum(16, 0.34, 0.34, 0.03, gold), mat::METAL, Quat::from_rotation_x(0.25), Vec3::new(0.0, 3.3, -0.12));
+    for s in [-1.0f32, 1.0] {
+        limb(&mut m, Vec3::new(s * 0.26, 2.85, 0.0), Vec3::new(s * 0.32, 3.4, 0.15), 0.08, 0.06, 5, stone, st);
+        limb(&mut m, Vec3::new(s * 0.32, 3.4, 0.15), Vec3::new(s * 0.12, 3.85, 0.22), 0.06, 0.05, 5, stone, st);
+        // Wings: rows of long feathers fanning out and up behind the shoulders.
+        for k in 0..5 {
+            let len = 1.0 + k as f32 * 0.32;
+            let tilt = 0.25 + k as f32 * 0.22;
+            let root = Vec3::new(s * 0.2, 2.75 - k as f32 * 0.12, -0.25);
+            let dir = Vec3::new(s * tilt.cos(), tilt.sin(), -0.25).normalize();
+            let rot = Quat::from_rotation_arc(Vec3::X * s, dir);
+            place(&mut m, MeshData::cuboid(Vec3::new(len / 2.0, 0.12, 0.04), stone * (0.96 + k as f32 * 0.01)), st, rot, root + dir * len / 2.0);
+        }
+    }
+    let star = MeshData::icosphere(0.14, rgb(0xfff4c0)).glowing();
+    m.append(&star.translated(Vec3::new(0.0, 4.05, 0.25)));
+    m.scaled(Vec3::splat(height / 4.2))
+}
+
+/// Flowers and low bushes in a patch about 2.5 m across.
+pub fn flowers(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xF10);
+    let mut m = MeshData::default();
+    let petals = [0xf0ecf4, 0xb890e0, 0xf0c850, 0xe890b0, 0x90c8f0];
+    for k in 0..3 {
+        let at = Vec3::new(rng.range(-0.9, 0.9), 0.25, rng.range(-0.9, 0.9));
+        let blob = lumpy(MeshData::icosphere(rng.range(0.3, 0.45), vary(0x4a7a35, &mut rng, 0.12)), 0.2, seed + k).scaled(Vec3::new(1.0, 0.7, 1.0));
+        place(&mut m, blob, mat::LEAVES, Quat::IDENTITY, at);
+    }
+    let color = petals[(seed % petals.len() as u64) as usize];
+    for k in 0..22 {
+        let p = Vec3::new(rng.range(-1.2, 1.2), 0.0, rng.range(-1.2, 1.2));
+        let h = rng.range(0.25, 0.55);
+        limb(&mut m, p, p + Vec3::new(0.0, h, 0.0), 0.012, 0.01, 3, rgb(0x4a7a35), mat::PLAIN);
+        let c = if k % 4 == 0 { petals[(k / 4) % petals.len()] } else { color };
+        place(&mut m, MeshData::icosphere(0.06, rgb(c)), mat::PLAIN, Quat::IDENTITY, p + Vec3::Y * h);
+    }
+    m
+}
+
+/// A straw archery target with painted rings on a wooden stand, facing +z.
+pub fn target() -> MeshData {
+    let mut m = MeshData::default();
+    let wood = rgb(0x8a6a44);
+    for s in [-1.0f32, 1.0] {
+        limb(&mut m, Vec3::new(s * 0.5, 0.0, -0.25), Vec3::new(s * 0.35, 1.6, 0.0), 0.04, 0.04, 4, wood, mat::WOOD);
+    }
+    limb(&mut m, Vec3::new(0.0, 0.0, -0.6), Vec3::new(0.0, 1.3, -0.05), 0.04, 0.04, 4, wood, mat::WOOD);
+    let face = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    place(&mut m, MeshData::frustum(16, 0.62, 0.62, 0.25, rgb(0xc8b070)), mat::THATCH, face, Vec3::new(0.0, 1.0, -0.1));
+    for (k, (r, c)) in [(0.55f32, 0xf0ead8u32), (0.42, 0x2a4a7a), (0.29, 0xb83a2a), (0.15, 0xf0c850)].into_iter().enumerate() {
+        place(&mut m, MeshData::frustum(16, r, r, 0.01, rgb(c)), mat::CLOTH, face, Vec3::new(0.0, 1.0, 0.16 + k as f32 * 0.005));
+    }
+    m
+}
+
+/// The High Lord's seat: pale carved wood, a tall pointed back like a leaf with silver veins, green cushion.
+pub fn elven_seat() -> MeshData {
+    let mut m = MeshData::default();
+    let wood = rgb(0xd2bc94);
+    let silver = rgb(SILVER);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.6, 0.06, 0.5), wood * 0.9), mat::WOOD, Quat::IDENTITY, Vec3::Y * 0.06);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.48, 0.22, 0.42), wood), mat::WOOD, Quat::IDENTITY, Vec3::Y * 0.34);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.45, 0.06, 0.4), rgb(0x2e5a3a)), mat::CLOTH, Quat::IDENTITY, Vec3::Y * 0.6);
+    // The back: a stack of widening then narrowing slats makes a leaf, a silver midrib and veins.
+    for k in 0..8 {
+        let t = k as f32 / 7.0;
+        let w = 0.55 * (std::f32::consts::PI * (0.15 + t * 0.85)).sin().max(0.08);
+        place(&mut m, MeshData::cuboid(Vec3::new(w, 0.14, 0.06), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 0.75 + k as f32 * 0.27, -0.38));
+    }
+    place(&mut m, MeshData::cuboid(Vec3::new(0.025, 1.05, 0.02), silver), mat::METAL, Quat::IDENTITY, Vec3::new(0.0, 1.75, -0.31));
+    for k in 0..3 {
+        for s in [-1.0f32, 1.0] {
+            let y = 1.2 + k as f32 * 0.45;
+            place(&mut m, MeshData::cuboid(Vec3::new(0.2, 0.015, 0.015), silver), mat::METAL, Quat::from_rotation_z(s * 0.5), Vec3::new(s * 0.17, y + 0.08, -0.31));
+        }
+    }
+    for s in [-1.0f32, 1.0] {
+        limb(&mut m, Vec3::new(s * 0.5, 0.56, 0.35), Vec3::new(s * 0.52, 0.8, -0.3), 0.05, 0.04, 5, wood, mat::WOOD);
+        place(&mut m, ball(0.07, silver), mat::METAL, Quat::IDENTITY, Vec3::new(s * 0.5, 0.85, 0.38));
     }
     m
 }

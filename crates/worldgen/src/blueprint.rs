@@ -90,6 +90,18 @@ pub enum PropShape {
     WeaponRack,
     /// Glowing crystals in this color.
     Crystal { color: u32 },
+    /// One of the giant trees of an elven city: pale bark, buttress roots, a high golden-green crown.
+    GreatTree { height: f32, trunk: f32 },
+    /// A slender curved lamp post with a hanging glow.
+    ElvenLamp,
+    /// A winged Seraph in white stone, arms raised, `height` tall with its plinth.
+    SeraphStatue { height: f32 },
+    /// A patch of flowers and small bushes.
+    Flowers,
+    /// An archery target on a stand, facing +z.
+    Target,
+    /// A tall carved seat with a leaf-shaped back, facing +z.
+    ElvenSeat,
 }
 
 /// What is woven into a carpet.
@@ -135,6 +147,8 @@ pub enum Surface {
     /// Molten rock, glowing and slowly moving.
     Lava,
     Rock,
+    Marble,
+    Leaves,
 }
 
 impl Part {
@@ -142,6 +156,7 @@ impl Part {
         match (self.kind, self.color) {
             (PartKind::Glow, _) => Surface::Plain,
             (PartKind::Roof, THATCH) => Surface::Thatch,
+            (PartKind::Roof, crate::grove::LEAF_ROOF | crate::grove::GOLD_ROOF) => Surface::Leaves,
             (PartKind::Roof, _) => Surface::Tiles,
             (_, PLASTER | 0xefe6d2 | 0xd9c49a | 0xe0c8b8 | 0xd8d2bc) => Surface::Plaster,
             (_, TIMBER | PLANKS | DARK_WOOD | BOARDS | 0x7a5230) => Surface::Wood,
@@ -149,7 +164,9 @@ impl Part {
             (_, DWARF_STONE | DWARF_FLOOR | DWARF_DARK) => Surface::Carved,
             (_, LAVA) => Surface::Lava,
             (_, MINE_ROCK) => Surface::Rock,
-            (_, GOLD) => Surface::Metal,
+            (_, GOLD | crate::grove::SILVER) => Surface::Metal,
+            (_, crate::grove::MARBLE) => Surface::Marble,
+            (_, crate::grove::ELF_WOOD | crate::grove::ELF_DARK) => Surface::Wood,
             (_, BANNER_RED | BANNER_BLUE | BANNER_GREEN) => Surface::Cloth,
             (_, STONE | STONE_WALL | 0x55504a) => Surface::Stone,
             (_, BRICK) => Surface::Bricks,

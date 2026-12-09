@@ -41,6 +41,8 @@ pub mod material {
     pub const CARVED: f32 = 20.0;
     /// Molten rock: glows and moves on its own.
     pub const LAVA: f32 = 21.0;
+    /// White polished stone with grey veins.
+    pub const MARBLE: f32 = 22.0;
     /// Overlay: moss on top of the base material.
     pub const MOSS: f32 = 32.0;
     /// Overlay: snow on top of the base material.

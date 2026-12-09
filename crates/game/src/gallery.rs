@@ -164,6 +164,13 @@ impl Gallery {
                     props::crystal(0x60ffb0, 5),
                 ],
             ),
+            (
+                210.0,
+                13.0,
+                0.15,
+                3.0,
+                vec![props::elven_lamp(), props::seraph_statue(4.6), props::flowers(1), props::flowers(2), props::target(), props::elven_seat()],
+            ),
         ];
 
         let mut items = Vec::new();
@@ -229,6 +236,92 @@ pub enum Spot {
     Forge,
     /// Places in the first dwarven stronghold, see `hold_spot`.
     Hold(HoldSpot),
+    /// Places in the first elven city, see `city_spot`.
+    City(CitySpot),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CitySpot {
+    Gate,
+    Plaza,
+    Moonwell,
+    Stair,
+    Platform,
+    Bridge,
+    Council,
+    Overview,
+    House,
+    Market,
+    Shrine,
+}
+
+fn city_spot(map: &WorldMap, which: CitySpot) -> Option<(DVec3, f32, f32)> {
+    use worldgen::grove::GroundKind;
+    let c = map.cities.first()?;
+    let piece = |kind: GroundKind| c.ground.iter().find(|g| g.kind == kind);
+    let local = |pos: DVec3, yaw: f32, l: Vec3| pos + (Quat::from_rotation_y(yaw) * l).as_dvec3();
+    let on_ground = |p: DVec3| DVec3::new(p.x, map.height_at(p.x, p.z) as f64, p.z);
+    let flat = |p: DVec3| DVec2::new(p.x, p.z);
+    let deck = c.deck();
+    let center = c.center;
+    let home = c.trees.get(1)?;
+    let out = (flat(home.pos) - flat(center)).normalize();
+    let (feet, at) = match which {
+        CitySpot::Gate => {
+            let g = piece(GroundKind::Gate)?;
+            (on_ground(local(g.pos, g.yaw, Vec3::new(1.5, 0.0, 14.0))), g.pos + DVec3::Y * 5.0)
+        }
+        CitySpot::Plaza => {
+            let p = flat(center) + out.perp() * 30.0;
+            (on_ground(DVec3::new(p.x, 0.0, p.y)), center + DVec3::Y * 16.0)
+        }
+        CitySpot::Moonwell => {
+            let w = piece(GroundKind::Moonwell)?;
+            let d = (flat(center) - flat(w.pos)).normalize() * 9.0;
+            (on_ground(w.pos + DVec3::new(d.x, 0.0, d.y)), w.pos + DVec3::Y * 1.0)
+        }
+        CitySpot::Stair => {
+            let p = flat(home.pos) - out * (home.trunk as f64 + 7.0);
+            (on_ground(DVec3::new(p.x, 0.0, p.y)), home.pos + DVec3::Y * 9.0)
+        }
+        CitySpot::Platform | CitySpot::Bridge => {
+            let k = c.bridges.iter().position(|&(a, b)| a == 1 || b == 1)?;
+            let (a, b) = c.bridge_ends(k);
+            let (a, b) = if c.bridges[k].0 == 1 { (a, b) } else { (b, a) };
+            let d = b - a;
+            if which == CitySpot::Platform {
+                (a - d.normalize() * 2.0, b + DVec3::Y * 1.0)
+            } else {
+                (a + d * 0.5, b + DVec3::Y * 1.5)
+            }
+        }
+        CitySpot::Council => {
+            let t = &c.trees[0];
+            let r = t.trunk + 5.2;
+            let a: f32 = 0.3 + 1.1;
+            let feet = center + DVec3::new((a.sin() * r) as f64, deck - center.y, (a.cos() * r) as f64);
+            let seat = center + DVec3::new((0.3f32.sin() * (t.trunk + 3.6)) as f64, deck - center.y + 1.2, (0.3f32.cos() * (t.trunk + 3.6)) as f64);
+            (feet, seat)
+        }
+        CitySpot::Overview => {
+            let p = flat(center) + out * 13.0;
+            let q = flat(center) + out * 60.0;
+            (DVec3::new(p.x, deck, p.y), DVec3::new(q.x, deck + 2.0, q.y))
+        }
+        CitySpot::House => {
+            let h = piece(GroundKind::House)?;
+            (local(h.pos, h.yaw, Vec3::new(0.4, 0.3, 1.6)), local(h.pos, h.yaw, Vec3::new(0.0, 1.0, -3.0)))
+        }
+        CitySpot::Market => {
+            let m = piece(GroundKind::Market)?;
+            (on_ground(local(m.pos, m.yaw, Vec3::new(2.0, 0.0, 9.0))), m.pos + DVec3::Y * 2.0)
+        }
+        CitySpot::Shrine => {
+            let s = piece(GroundKind::Shrine)?;
+            (on_ground(local(s.pos, s.yaw, Vec3::new(0.0, 0.0, 9.5))), s.pos + DVec3::Y * 2.8)
+        }
+    };
+    Some(look(feet, at))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,6 +447,9 @@ pub fn spot(map: &WorldMap, which: Spot) -> Option<(DVec3, f32, f32)> {
     let dry = |p: DVec2| map.in_bounds(p.x, p.y) && map.water_at(p.x, p.y).is_none() && map.height_at(p.x, p.y) > 0.5;
     if let Spot::Hold(s) = which {
         return hold_spot(map, s);
+    }
+    if let Spot::City(s) = which {
+        return city_spot(map, s);
     }
     if let Some(v) = town_spot(map, which) {
         return Some(v);

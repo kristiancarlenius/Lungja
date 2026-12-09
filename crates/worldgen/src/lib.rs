@@ -1,6 +1,7 @@
 pub mod biome;
 pub mod blueprint;
 pub mod dungeon;
+pub mod grove;
 pub mod hold;
 mod generate;
 pub mod map;
@@ -40,6 +41,9 @@ impl WorldMap {
         }
         for d in &self.dungeons {
             parts.push(format!("dungeon {} ({} foes)", d.name, d.foes.len()));
+        }
+        for c in &self.cities {
+            parts.push(format!("elven city {} at ({:.0}, {:.0}) with {} great trees", c.name, c.center.x, c.center.z, c.trees.len()));
         }
         for h in &self.strongholds {
             parts.push(format!("stronghold {} at ({:.0}, {:.0})", h.name, h.origin.x, h.origin.z));

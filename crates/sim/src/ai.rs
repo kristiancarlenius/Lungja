@@ -305,7 +305,7 @@ impl Sim {
                 let a = rng.range(0.0, std::f32::consts::TAU) as f64;
                 let r = rng.range(260.0, 1400.0) as f64;
                 let (x, z) = (town.center.x + a.cos() * r, town.center.y + a.sin() * r);
-                if !map.in_bounds(x, z) || map.water_at(x, z).is_some() || map.height_at(x, z) < 1.0 || map.dungeons.iter().any(|d| d.plinth_distance(x, z) < 60.0) || map.strongholds.iter().any(|h| h.hole_distance(x, z) < 80.0) {
+                if !map.in_bounds(x, z) || map.water_at(x, z).is_some() || map.height_at(x, z) < 1.0 || map.dungeons.iter().any(|d| d.plinth_distance(x, z) < 60.0) || map.strongholds.iter().any(|h| h.hole_distance(x, z) < 80.0) || map.cities.iter().any(|c| c.contains(DVec3::new(x, 0.0, z))) {
                     continue;
                 }
                 if !matches!(map.biome_at(x, z), worldgen::Biome::Forest | worldgen::Biome::Taiga | worldgen::Biome::Grassland | worldgen::Biome::Tundra) {
