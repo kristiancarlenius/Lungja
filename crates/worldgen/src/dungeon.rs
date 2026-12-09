@@ -325,7 +325,7 @@ impl Dungeon {
         let cave = PartKind::Cave;
         let add = |bp: &mut Blueprint, min: Vec3, max: Vec3, color: u32, solid: bool, kind: PartKind| {
             let half = (max - min) / 2.0;
-            bp.parts.push(blueprint::Part { shape: Shape::Box(half), pos: min + half, rot: Quat::IDENTITY, color, solid, kind });
+            bp.parts.push(blueprint::Part { shape: Shape::Box(half), pos: min + half, rot: Quat::IDENTITY, color, solid, kind, prop: None });
         };
         let shade = |hex: u32, h: u64, amount: f32| -> u32 {
             let f = 1.0 + (unit(h) - 0.5) * amount;
@@ -384,7 +384,7 @@ impl Dungeon {
         let mut rng = Rng::new(self.seed ^ 0xDEC0);
         let cave = PartKind::Cave;
         let cube = |bp: &mut Blueprint, center: Vec3, half: Vec3, color: u32, solid: bool, kind: PartKind| {
-            bp.parts.push(blueprint::Part { shape: Shape::Box(half), pos: center, rot: Quat::IDENTITY, color, solid, kind });
+            bp.parts.push(blueprint::Part { shape: Shape::Box(half), pos: center, rot: Quat::IDENTITY, color, solid, kind, prop: None });
         };
         let torch = |bp: &mut Blueprint, at: Vec3, out: Vec3| {
             cube(bp, at - out * 0.12, Vec3::new(0.05, 0.05, 0.05) + out.abs() * 0.1, 0x2c2c30, false, PartKind::Cave);

@@ -99,10 +99,6 @@ pub fn oak_low() -> MeshData {
     m.without_bottoms()
 }
 
-pub fn bush() -> MeshData {
-    MeshData::icosphere(0.8, rgb(0x55803a)).scaled(Vec3::new(1.2, 0.7, 1.0)).translated(Vec3::Y * 0.3)
-}
-
 /// Hinge at the origin, the board extends along +x.
 fn door() -> MeshData {
     let (w, h) = (worldgen::blueprint::DOOR_WIDTH, worldgen::blueprint::DOOR_HEIGHT);

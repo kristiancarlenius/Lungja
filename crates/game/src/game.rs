@@ -60,6 +60,8 @@ struct Session {
     player: Controller,
     send_timer: f32,
     map_texture: Option<egui::TextureHandle>,
+    /// Art review scene, with LUNGJA_GALLERY.
+    gallery: Option<crate::gallery::Gallery>,
     /// Weapon set shown in the rolodex, and how far its cards are still sliding.
     shown_set: u8,
     roll: f32,
@@ -184,9 +186,26 @@ impl GameApp {
                 }
             }
             Step::Quit => eng.quit(),
+            Step::Time(t) => self.time_override = Some(t),
+            Step::Vsync(on) => eng.renderer.set_vsync(on),
+            Step::Culling(on) => eng.renderer.culling = on,
+            Step::Perf(name) => {
+                let s = eng.renderer.stats;
+                log::info!(
+                    "PERF {name} culling {}: {:.0} fps ({:.2} ms), drawn {}, culled {}, shadow casters {}, triangles {}k, shadow triangles {}k",
+                    if eng.renderer.culling { "on " } else { "off" },
+                    eng.stats.fps,
+                    1000.0 / eng.stats.fps.max(0.01),
+                    s.drawn,
+                    s.culled,
+                    s.shadow_drawn,
+                    s.triangles / 1000,
+                    s.shadow_triangles / 1000
+                );
+            }
             step => {
                 if let Phase::Playing(session) = &mut self.phase {
-                    session.apply(&step);
+                    session.apply(&step, eng);
                 }
             }
         }
@@ -239,6 +258,7 @@ impl GameApp {
             }
         }
         let eye = crate::eye::Eye::new(player.feet.y);
+        let gallery = std::env::var_os("LUNGJA_GALLERY").is_some().then(|| crate::gallery::Gallery::new(&map, &mut eng.renderer));
         self.phase = Phase::Playing(Box::new(Session {
             map,
             client,
@@ -252,6 +272,7 @@ impl GameApp {
             player,
             send_timer: 0.0,
             map_texture: None,
+            gallery,
             shown_set: 0,
             roll: 0.0,
             art: None,
@@ -434,8 +455,16 @@ impl Session {
         }
     }
 
+    /// Puts the player at `feet` looking along `yaw` and `pitch`.
+    fn look_from(&mut self, eng: &mut Engine, feet: DVec3, yaw: f32, pitch: f32) {
+        self.player.feet = feet + DVec3::Y * 0.05;
+        self.player.vel = Vec3::ZERO;
+        eng.camera.yaw = yaw;
+        eng.camera.pitch = pitch;
+    }
+
     /// One step of an automated capture run.
-    fn apply(&mut self, step: &crate::capture::Step) {
+    fn apply(&mut self, step: &crate::capture::Step, eng: &mut Engine) {
         use crate::capture::Step;
         match *step {
             Step::Wait(_) => {}
@@ -456,6 +485,15 @@ impl Session {
             Step::Inventory(open) => self.show_inventory = open,
             Step::InventoryTab(tab) => self.inventory_tab = tab,
             Step::Map(open) => self.show_map = open,
+            Step::Gallery(row) => {
+                if let Some(&(feet, yaw, pitch)) = self.gallery.as_ref().and_then(|g| g.views.get(row)) {
+                    self.look_from(eng, feet, yaw, pitch);
+                }
+            }
+            Step::Spot(spot) => match crate::gallery::spot(&self.map, spot) {
+                Some((feet, yaw, pitch)) => self.look_from(eng, feet, yaw, pitch),
+                None => log::warn!("no {spot:?} found in this world"),
+            },
             _ => {}
         }
     }
@@ -662,6 +700,9 @@ impl Session {
         let camera = eng.camera.clone();
         self.terrain.update(&mut eng.renderer, &camera);
         self.towns.draw(&mut eng.renderer, &camera);
+        if let Some(g) = &self.gallery {
+            g.draw(&mut eng.renderer, &camera);
+        }
         let mut dynamic: Vec<PointLight> = Vec::new();
         let me = self.client.player_id();
         self.creatures.begin(dt);
@@ -711,6 +752,9 @@ impl Session {
         self.creatures.end();
         if !self.dead() && !self.player.flying {
             dynamic.extend(self.view.draw(&mut eng.renderer, &camera, self.view_bob()));
+        }
+        if let Some(g) = &self.gallery {
+            dynamic.extend(g.lights.iter().cloned());
         }
         dynamic.sort_by(|a, b| a.pos.distance_squared(camera.pos).total_cmp(&b.pos.distance_squared(camera.pos)));
         dynamic.truncate(4);
@@ -989,6 +1033,9 @@ impl GameApp {
             ui.label(format!("{:.0} fps  {:.2} ms", eng.stats.fps, eng.stats.frame_ms));
             ui.label(format!("GPU: {}", eng.renderer.adapter_name));
             ui.label(format!("triangles: {}   meshes: {}", eng.renderer.triangles_last_frame, eng.renderer.mesh_count()));
+            let rs = eng.renderer.stats;
+            ui.label(format!("drawn {}  culled {}  shadow casters {} ({}k tris)", rs.drawn, rs.culled, rs.shadow_drawn, rs.shadow_triangles / 1000));
+            ui.checkbox(&mut eng.renderer.culling, "culling");
             if let Some(s) = session {
                 let t = s.terrain.stats;
                 ui.label(format!("terrain nodes: {} drawn, {} cached, {} building", t.drawn, t.cached, t.pending));

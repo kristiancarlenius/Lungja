@@ -27,6 +27,14 @@ cargo run -p tools --release -- worldgen --seeds 1-4 --society --out maps
 
 Also writes `maps/seedN_political.png` (territories, settlements, camps) and `maps/seedN_society.md`: the world's lore, regions, factions, organizations, camps, chronicle and every character with their personality, ties and goal.
 
+## World art
+
+Everything is low poly and made by code. Meshes carry a surface material (`engine::mesh::material`) and the
+shader paints the detail: grass, dirt, sand, snow, swamp mud, moss, rock strata, bricks, stone walls, wood grain,
+thatch, roof tiles, cloth, metal, glass and bark, plus moss or snow on top of anything. Water ripples, flows
+downhill and foams at the shore. The props (trees, rocks, logs, barrels, lamps, torches, tables, beds, carpets
+with any colors and five prints, windows, walls) are in `crates/game/src/props.rs`.
+
 ## HUD art
 
 The bronze panels, glass tubes and compass are painted by code in `crates/uiart` (shapes lit like metal).
@@ -75,6 +83,8 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `LUNGJA_START_AT=tavern` (or `house`, `smithy`, `"general store"`, `"town hall"`, `temple`) starts you in front of that building. `LUNGJA_START_AT=wolves` starts you near a wolf pack.
 - `LUNGJA_TIME=0.9` fixes the time of day (0 midnight, 0.5 noon).
 - `cargo run -p tools --release -- worldgen --seed 1 --town --out maps` writes a plan view of the town.
+- `LUNGJA_GALLERY=1` lays out every prop and material in rows near the spawn. With `LUNGJA_CAPTURE` it becomes an art review: a picture of each row, a river, a swamp, a forest, a mountain, the town by day and night, and a room. `LUNGJA_GALLERY=town` instead reviews the town: house styles, castle pieces and props in rows, then the gate, market, each house style, stairs, inn (down and upstairs), shop, forge, bridge and mine. Add `LUNGJA_ONLY=<name>` (for example `mine`) to take only the pictures whose name contains it.
+- `LUNGJA_PERF=1` with `LUNGJA_CAPTURE` measures frame rate and draw counts in the town, a forest, by a river and on a mountain, with culling off and on, and writes them to the log (lines starting with PERF).
 - `LUNGJA_ALL_ITEMS=1` starts you with every item, every skill at 100 and level 25, for trying out gear.
 - `LUNGJA_CAPTURE=maps/capture` runs an automated screenshot pass: the window opens off screen without focus, equips every weapon type, swings, casts, opens each inventory tab and the map, saves a PNG of each into that folder, and quits. The steps are in `crates/game/src/capture.rs`.
 

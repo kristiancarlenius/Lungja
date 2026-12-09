@@ -2,12 +2,14 @@ use std::collections::HashMap;
 
 use engine::camera::Camera;
 use engine::glam::{DVec3, Quat, Vec3, Vec4};
-use engine::mesh::MeshData;
+use engine::mesh::{MeshData, material as mat};
 use engine::render::{MeshId, PointLight, Renderer};
 use worldgen::WorldMap;
-use worldgen::blueprint::{self, Blueprint, PartKind, Shape};
+use worldgen::blueprint::{self, Blueprint, PartKind, PropShape, Shape, Surface};
 use worldgen::rng::{hash3, unit};
 use worldgen::settlement::{PropKind, ROAD_WIDTH, Settlement};
+
+use crate::props;
 
 use crate::assets::rgb;
 
@@ -26,6 +28,44 @@ pub struct Towns {
     lights: Vec<PointLight>,
 }
 
+fn material(s: Surface) -> f32 {
+    match s {
+        Surface::Plain => mat::PLAIN,
+        Surface::Plaster => mat::PLASTER,
+        Surface::Wood => mat::WOOD,
+        Surface::Stone => mat::STONE_WALL,
+        Surface::Bricks => mat::BRICKS,
+        Surface::Thatch => mat::THATCH,
+        Surface::Tiles => mat::SLATE,
+        Surface::Metal => mat::METAL,
+        Surface::Glass => mat::GLASS,
+        Surface::Cobble => mat::COBBLE,
+        Surface::Cloth => mat::CLOTH,
+    }
+}
+
+/// The prop library's model for a blueprint prop, standing on y = 0.
+fn prop_mesh(prop: PropShape, seed: u64) -> MeshData {
+    match prop {
+        PropShape::Table { hx, hz } => crate::props::table(hx, hz, seed),
+        PropShape::Bed { blanket } => crate::props::bed(blanket, seed),
+        PropShape::Barrel => crate::props::barrel(seed),
+        PropShape::Carpet { hx, hz, colors, print } => crate::props::carpet(hx, hz, colors, print),
+        PropShape::Torch => props::torch(),
+        PropShape::Crate => props::crate_box(seed),
+        PropShape::Anvil => props::anvil(),
+        PropShape::Stall { cloth, goods } => props::stall(cloth, goods, seed),
+        PropShape::Keg => props::keg(seed),
+        PropShape::Sack => props::sack(seed),
+        PropShape::OreCart => props::ore_cart(seed),
+        PropShape::OrePile => props::ore_pile(seed),
+        PropShape::Grindstone => props::grindstone(),
+        PropShape::Lantern => props::lantern(),
+        PropShape::Rock { size } => props::rock(size, seed),
+        PropShape::LogPile => props::log_pile(seed),
+    }
+}
+
 fn gable(half_w: f32, height: f32, half_t: f32, color: Vec3) -> MeshData {
     let mut m = MeshData::default();
     let (l0, l1) = (Vec3::new(-half_w, 0.0, half_t), Vec3::new(-half_w, 0.0, -half_t));
@@ -38,18 +78,61 @@ fn gable(half_w: f32, height: f32, half_t: f32, color: Vec3) -> MeshData {
     m
 }
 
+/// A closed hipped roof (see `Shape::Hip`): a flat bottom, an upright edge, then four slopes up to the ridge.
+fn hip(half_len: f32, half_span: f32, rise: f32, thick: f32, color: Vec3) -> MeshData {
+    let mut m = MeshData::default();
+    let (l, s) = (half_len, half_span);
+    let r = (l - s).max(0.0);
+    let corners = [(-l, -s), (l, -s), (l, s), (-l, s)];
+    let low = |i: usize| Vec3::new(corners[i % 4].0, 0.0, corners[i % 4].1);
+    let edge = |i: usize| Vec3::new(corners[i % 4].0, thick, corners[i % 4].1);
+    let top = thick + rise;
+    let (r0, r1) = (Vec3::new(-r, top, 0.0), Vec3::new(r, top, 0.0));
+    let inside = Vec3::new(0.0, thick * 0.5, 0.0);
+    // Winds each face so it looks away from the inside.
+    let face = |m: &mut MeshData, a: Vec3, b: Vec3, c: Vec3| {
+        if (b - a).cross(c - a).dot((a + b + c) / 3.0 - inside) >= 0.0 { m.tri(a, b, c, color) } else { m.tri(a, c, b, color) }
+    };
+    for i in 0..4 {
+        face(&mut m, low(i), low(i + 1), edge(i + 1));
+        face(&mut m, low(i), edge(i + 1), edge(i));
+    }
+    face(&mut m, low(0), low(1), low(2));
+    face(&mut m, low(0), low(2), low(3));
+    // Long slopes (towards -z and +z), then the triangular ends.
+    face(&mut m, edge(0), edge(1), r1);
+    face(&mut m, edge(0), r1, r0);
+    face(&mut m, edge(2), edge(3), r0);
+    face(&mut m, edge(2), r0, r1);
+    face(&mut m, edge(1), edge(2), r1);
+    face(&mut m, edge(3), edge(0), r0);
+    m
+}
+
 /// Turns blueprint parts into one mesh, marking interior faces so they get indoor lighting.
-fn blueprint_mesh(bp: &Blueprint) -> MeshData {
+pub fn blueprint_mesh(bp: &Blueprint) -> MeshData {
     let inside = |p: Vec3| p.x.abs() < bp.half.x - WALL_INSET && p.z.abs() < bp.half.y - WALL_INSET;
     let mut out = MeshData::default();
-    for part in &bp.parts {
+    for (k, part) in bp.parts.iter().enumerate() {
         let color = rgb(part.color);
-        let base = match part.shape {
-            Shape::Box(half) => MeshData::cuboid(half, color),
-            Shape::Gable { half_w, height, half_t } => gable(half_w, height, half_t, color),
-        };
         let mut m = MeshData::default();
-        m.append_transformed(&base, part.rot, 1.0, part.pos, Vec3::ONE);
+        match (part.prop, part.shape) {
+            (Some(prop), Shape::Box(half)) => {
+                let floor = part.pos - Vec3::Y * half.y;
+                let seed = (part.pos.x * 31.0 + part.pos.z * 17.0).abs() as u64 + k as u64;
+                m.append_transformed(&prop_mesh(prop, seed), part.rot, 1.0, floor, Vec3::ONE);
+            }
+            (_, shape) => {
+                let base = match shape {
+                    Shape::Box(half) => MeshData::cuboid(half, color),
+                    Shape::Gable { half_w, height, half_t } => gable(half_w, height, half_t, color),
+                    Shape::Prism { sides, radius, half_h } => MeshData::frustum(sides as u32, radius, radius, half_h * 2.0, color).translated(Vec3::Y * -half_h),
+                    Shape::Cone { sides, radius, height } => MeshData::frustum(sides as u32, radius, 0.0, height, color),
+                    Shape::Hip { half_len, half_span, rise, thick } => hip(half_len, half_span, rise, thick, color),
+                };
+                m.append_transformed(&base.with_material(material(part.surface())), part.rot, 1.0, part.pos, Vec3::ONE);
+            }
+        }
         for tri in m.vertices.chunks_mut(3) {
             let c = (Vec3::from(tri[0].pos) + Vec3::from(tri[1].pos) + Vec3::from(tri[2].pos)) / 3.0;
             let n = Vec3::from(tri[0].normal);
@@ -68,7 +151,10 @@ fn blueprint_mesh(bp: &Blueprint) -> MeshData {
                 _ => 1.0,
             };
             for v in tri {
-                v.light = light;
+                // Flames in props keep glowing.
+                if v.light < 1.5 {
+                    v.light = light;
+                }
             }
         }
         out.append(&m);
@@ -91,12 +177,15 @@ fn add_lights(lights: &mut Vec<PointLight>, bp: &Blueprint, origin: DVec3, yaw: 
 }
 
 fn ground_mesh(map: &WorldMap, town: &Settlement) -> MeshData {
-    let mut m = MeshData::default();
     let origin = DVec3::new(town.center.x, 0.0, town.center.y);
     let local = |x: f64, z: f64, lift: f32| Vec3::new((x - origin.x) as f32, map.height_at(x, z) + lift, (z - origin.z) as f32);
     let dirt = rgb(0x8a7350);
+    let cobble = rgb(0x8a8276);
     let half = ROAD_WIDTH as f64 / 2.0;
+    let mut paved = MeshData::default();
+    let mut tracks = MeshData::default();
     for road in &town.roads {
+        let (m, color, lift) = if road.paved { (&mut paved, cobble, 0.1) } else { (&mut tracks, dirt, 0.08) };
         let len = road.a.distance(road.b);
         let dir = (road.b - road.a) / len;
         let side = engine::glam::DVec2::new(-dir.y, dir.x);
@@ -110,11 +199,14 @@ fn ground_mesh(map: &WorldMap, town: &Settlement) -> MeshData {
                 let c = p1 + side * s1;
                 let d = p1 + side * s0;
                 let shade = 0.94 + 0.12 * unit(hash3(7, (p0.x * 2.0) as i64, (p0.y * 2.0 + s0) as i64));
-                m.quad(local(a.x, a.y, 0.08), local(b.x, b.y, 0.08), local(c.x, c.y, 0.08), local(d.x, d.y, 0.08), dirt * shade);
+                m.quad(local(a.x, a.y, lift), local(b.x, b.y, lift), local(c.x, c.y, lift), local(d.x, d.y, lift), color * shade);
             }
         }
     }
+    let mut m = paved.with_material(mat::COBBLE);
+    m.append(&tracks.with_material(mat::DIRT));
     let stone = rgb(0x9a9184);
+    let from = m.vertices.len();
     let rings = (town.plaza_radius / 2.0).ceil() as i32;
     let segs = 40;
     for r in 0..rings {
@@ -126,6 +218,7 @@ fn ground_mesh(map: &WorldMap, town: &Settlement) -> MeshData {
             m.quad(p(r0, a0), p(r0, a1), p(r1, a1), p(r1, a0), stone * shade);
         }
     }
+    m.set_material_from(from, mat::COBBLE);
     m
 }
 
@@ -133,7 +226,7 @@ impl Towns {
     pub fn new(map: &WorldMap, renderer: &mut Renderer) -> Self {
         let mut placed = Vec::new();
         let mut lights = Vec::new();
-        let mut prop_meshes: HashMap<u8, (MeshId, Blueprint)> = HashMap::new();
+        let mut prop_meshes: HashMap<(PropKind, u32), (MeshId, Blueprint)> = HashMap::new();
 
         for town in &map.settlements {
             let ground = renderer.upload_mesh(&ground_mesh(map, town));
@@ -146,10 +239,17 @@ impl Towns {
                 add_lights(&mut lights, &bp, b.pos, b.yaw);
             }
 
+            for s in &town.structures {
+                let bp = blueprint::structure(s);
+                let mesh = renderer.upload_mesh(&blueprint_mesh(&bp));
+                placed.push(Placed { mesh, pos: s.pos, rot: Quat::from_rotation_y(s.yaw) });
+                add_lights(&mut lights, &bp, s.pos, s.yaw);
+            }
+
             for p in &town.props {
-                let key = p.kind as u8;
+                let key = (p.kind, p.variant);
                 let (mesh, bp) = prop_meshes.entry(key).or_insert_with(|| {
-                    let bp = blueprint::prop(p.kind);
+                    let bp = blueprint::prop(p.kind, p.variant);
                     (renderer.upload_mesh(&blueprint_mesh(&bp)), bp)
                 });
                 placed.push(Placed { mesh: *mesh, pos: p.pos, rot: Quat::from_rotation_y(p.yaw) });

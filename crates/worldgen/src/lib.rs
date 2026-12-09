@@ -5,6 +5,7 @@ mod generate;
 pub mod map;
 mod names;
 pub mod noise;
+mod outskirts;
 pub mod preview;
 pub mod rng;
 pub mod settlement;

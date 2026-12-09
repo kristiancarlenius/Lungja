@@ -94,6 +94,43 @@ struct GpuMesh {
     vbuf: wgpu::Buffer,
     ibuf: wgpu::Buffer,
     index_count: u32,
+    /// Bounding sphere in the mesh's own space, for culling.
+    center: Vec3,
+    radius: f32,
+}
+
+/// What the last frame drew, for the debug panel and performance checks.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RenderStats {
+    /// Meshes drawn in the main pass.
+    pub drawn: u32,
+    /// Meshes skipped because they were off screen or too small to see.
+    pub culled: u32,
+    /// Meshes drawn into the shadow map.
+    pub shadow_drawn: u32,
+    pub triangles: u64,
+    pub shadow_triangles: u64,
+}
+
+/// Things smaller than this share of their distance (about a pixel) are not drawn.
+const MIN_SIZE: f32 = 0.0009;
+/// Shadow casters smaller than this (meters) are left out of the shadow map; they would be under a texel.
+const MIN_SHADOW_RADIUS: f32 = 0.08;
+
+/// The planes of a view volume from its matrix (normals point inwards). `depth` adds near and far planes,
+/// for the sun's box; the camera's far plane is at infinity and its near plane is covered by the side planes.
+fn frustum_planes(m: &Mat4, depth: bool) -> Vec<Vec4> {
+    let (r0, r1, r2, r3) = (m.row(0), m.row(1), m.row(2), m.row(3));
+    let mut planes = vec![r3 + r0, r3 - r0, r3 + r1, r3 - r1];
+    if depth {
+        planes.push(r2);
+        planes.push(r3 - r2);
+    }
+    planes.into_iter().map(|p| p / p.truncate().length().max(1e-6)).collect()
+}
+
+fn sphere_inside(planes: &[Vec4], c: Vec3, r: f32) -> bool {
+    planes.iter().all(|p| p.truncate().dot(c) + p.w >= -r)
 }
 
 pub struct EguiFrame {
@@ -131,6 +168,9 @@ pub struct Renderer {
     pub shadow_extent: f32,
     pub adapter_name: String,
     pub triangles_last_frame: u64,
+    pub stats: RenderStats,
+    /// Skip what is off screen, too small, or outside the shadow box. Off only for comparing performance.
+    pub culling: bool,
     /// Where to save the next frame as a PNG.
     capture: Option<std::path::PathBuf>,
     can_capture: bool,
@@ -365,6 +405,8 @@ impl Renderer {
             shadow_extent: 90.0,
             adapter_name,
             triangles_last_frame: 0,
+            stats: RenderStats::default(),
+            culling: true,
             capture: None,
             can_capture,
         })
@@ -472,7 +514,10 @@ impl Renderer {
             contents: bytemuck::cast_slice(&data.indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        let mesh = Some(GpuMesh { vbuf, ibuf, index_count: data.indices.len() as u32 });
+        let (lo, hi) = data.vertices.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| (lo.min(Vec3::from(v.pos)), hi.max(Vec3::from(v.pos))));
+        let center = if data.vertices.is_empty() { Vec3::ZERO } else { (lo + hi) / 2.0 };
+        let radius = data.vertices.iter().map(|v| Vec3::from(v.pos).distance(center)).fold(0.0f32, f32::max);
+        let mesh = Some(GpuMesh { vbuf, ibuf, index_count: data.indices.len() as u32, center, radius });
         if let Some(id) = self.free_ids.pop() {
             self.meshes[id as usize] = mesh;
             MeshId(id)
@@ -597,22 +642,58 @@ impl Renderer {
         let globals = self.globals(camera);
         self.queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
 
-        self.draws.sort_unstable_by_key(|d| (d.0, d.1));
-        if self.draws.len() > self.instance_cap {
-            self.instance_cap = self.draws.len().next_power_of_two();
+        // Culling: the main pass only gets what is in view and big enough to see; the shadow pass only gets
+        // casters inside the sun's shadow box. Positions are camera relative, like the matrices.
+        let view_planes = frustum_planes(&(camera.projection(self.aspect()) * camera.view_rotation()), false);
+        let light_planes = frustum_planes(&self.light_matrix(camera), true);
+        let mut main: Vec<(Pass, MeshId, Instance)> = Vec::with_capacity(self.draws.len());
+        let mut shadow: Vec<(Pass, MeshId, Instance)> = Vec::new();
+        let mut culled = 0u32;
+        for &(pass, id, inst) in &self.draws {
+            let Some(mesh) = self.meshes.get(id.0 as usize).and_then(|m| m.as_ref()) else { continue };
+            let model = Mat4::from_cols_array_2d(&inst.model);
+            let c = model.transform_point3(mesh.center);
+            let s = model.x_axis.truncate().length().max(model.y_axis.truncate().length()).max(model.z_axis.truncate().length());
+            let r = mesh.radius * s;
+            let seen = match pass {
+                _ if !self.culling => true,
+                Pass::Overlay => true,
+                Pass::Water => sphere_inside(&view_planes, c, r),
+                _ => sphere_inside(&view_planes, c, r) && r > c.length() * MIN_SIZE,
+            };
+            if seen {
+                main.push((pass, id, inst));
+            } else {
+                culled += 1;
+            }
+            if pass == Pass::Caster && (!self.culling || (r > MIN_SHADOW_RADIUS && sphere_inside(&light_planes, c, r))) {
+                shadow.push((pass, id, inst));
+            }
+        }
+        main.sort_unstable_by_key(|d| (d.0, d.1));
+        shadow.sort_unstable_by_key(|d| d.1);
+        let total = main.len() + shadow.len();
+        if total > self.instance_cap {
+            self.instance_cap = total.next_power_of_two();
             self.instance_buf = Self::make_instance_buf(&self.device, self.instance_cap);
         }
-        let instances: Vec<Instance> = self.draws.iter().map(|d| d.2).collect();
+        let instances: Vec<Instance> = main.iter().chain(&shadow).map(|d| d.2).collect();
         self.queue.write_buffer(&self.instance_buf, 0, bytemuck::cast_slice(&instances));
 
-        let mut batches: Vec<(Pass, MeshId, u32, u32)> = Vec::new();
-        let mut start = 0usize;
-        while start < self.draws.len() {
-            let (kind, id, _) = self.draws[start];
-            let end = start + self.draws[start..].iter().take_while(|d| d.0 == kind && d.1 == id).count();
-            batches.push((kind, id, start as u32, end as u32));
-            start = end;
-        }
+        let batch = |list: &[(Pass, MeshId, Instance)], offset: usize| {
+            let mut out: Vec<(Pass, MeshId, u32, u32)> = Vec::new();
+            let mut start = 0usize;
+            while start < list.len() {
+                let (kind, id, _) = list[start];
+                let end = start + list[start..].iter().take_while(|d| d.0 == kind && d.1 == id).count();
+                out.push((kind, id, (offset + start) as u32, (offset + end) as u32));
+                start = end;
+            }
+            out
+        };
+        let batches = batch(&main, 0);
+        let shadow_batches = batch(&shadow, main.len());
+        let mut shadow_triangles = 0u64;
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let mut egui_cmds = Vec::new();
@@ -640,12 +721,12 @@ impl Renderer {
             pass.set_pipeline(&self.shadow_pipeline);
             pass.set_bind_group(0, &self.globals_bg, &[]);
             pass.set_vertex_buffer(1, self.instance_buf.slice(..));
-            for &(kind, id, a, b) in batches.iter().filter(|b| b.0 == Pass::Caster) {
-                let _ = kind;
+            for &(_, id, a, b) in &shadow_batches {
                 if let Some(mesh) = &self.meshes[id.0 as usize] {
                     pass.set_vertex_buffer(0, mesh.vbuf.slice(..));
                     pass.set_index_buffer(mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..mesh.index_count, 0, a..b);
+                    shadow_triangles += (mesh.index_count / 3) as u64 * (b - a) as u64;
                 }
             }
         }
@@ -770,5 +851,6 @@ impl Renderer {
         }
         self.queue.present(frame);
         self.triangles_last_frame = triangles;
+        self.stats = RenderStats { drawn: main.len() as u32, culled, shadow_drawn: shadow.len() as u32, triangles, shadow_triangles };
     }
 }

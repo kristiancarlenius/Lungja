@@ -125,6 +125,11 @@ impl WorldMap {
         self.dungeons.iter().any(|d| d.in_plinth(x, z))
     }
 
+    /// True where trees and rocks should not grow because of a town, its roads or what is built around it.
+    pub fn keeps_clear(&self, x: f64, z: f64) -> bool {
+        self.settlements.iter().any(|s| s.keeps_clear(x, z))
+    }
+
     pub fn town_at(&self, x: f64, z: f64, margin: f64) -> Option<&Settlement> {
         self.settlements.iter().find(|s| s.center.distance(glam::DVec2::new(x, z)) < s.radius + margin)
     }

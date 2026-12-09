@@ -4,12 +4,13 @@ use std::sync::{Arc, Mutex};
 
 use engine::camera::Camera;
 use engine::glam::{DVec3, Quat, Vec3, Vec4};
-use engine::mesh::MeshData;
+use engine::mesh::{MeshData, material as mat};
 use engine::render::{MeshId, Renderer};
 use worldgen::rng::{hash3, unit};
 use worldgen::{Biome, WorldMap};
 
 use crate::assets::{self, rgb};
+use crate::props::{self, Tree};
 
 const BASE_SIZE: f64 = 128.0;
 const CELLS: usize = 32;
@@ -69,24 +70,34 @@ struct Built {
     water: MeshData,
 }
 
+/// Models scattered over the terrain, made once.
 struct Protos {
-    pine: MeshData,
-    oak: MeshData,
+    trees: HashMap<Tree, Vec<MeshData>>,
+    rocks: Vec<MeshData>,
+    mossy_rocks: Vec<MeshData>,
+    snowy_rocks: Vec<MeshData>,
+    logs: Vec<MeshData>,
     pine_low: MeshData,
+    snowy_pine_low: MeshData,
     oak_low: MeshData,
-    rock: MeshData,
-    bush: MeshData,
 }
+
+/// How many variants of each tree and rock are made.
+const VARIANTS: usize = 4;
 
 impl Protos {
     fn new() -> Self {
+        let trees = Tree::ALL.iter().map(|&t| (t, (0..VARIANTS).map(|v| props::tree(t, v as u64 * 7919 + 3)).collect())).collect();
+        let rocks: Vec<MeshData> = (0..VARIANTS).map(|v| props::rock(1.0 + v as f32 * 0.35, v as u64 + 11)).collect();
         Self {
-            pine: assets::pine().without_bottoms(),
-            oak: assets::oak().without_bottoms(),
-            pine_low: assets::pine_low(),
-            oak_low: assets::oak_low(),
-            rock: assets::rock(),
-            bush: assets::bush().without_bottoms(),
+            trees,
+            mossy_rocks: rocks.iter().map(|r| r.clone().with_overlay(mat::MOSS)).collect(),
+            snowy_rocks: rocks.iter().map(|r| r.clone().with_overlay(mat::SNOW)).collect(),
+            rocks,
+            logs: (0..2).map(|v| props::log(3.2 + v as f32, v + 5).with_overlay(mat::MOSS)).collect(),
+            pine_low: assets::pine_low().with_material(mat::LEAVES),
+            snowy_pine_low: assets::pine_low().with_material(mat::LEAVES + mat::SNOW),
+            oak_low: assets::oak_low().with_material(mat::LEAVES),
         }
     }
 }
@@ -268,7 +279,8 @@ impl Drop for Terrain {
 fn ocean_mesh() -> MeshData {
     let mut m = MeshData::default();
     let s = 30_000.0;
-    let c = rgb(0x2a6a8e);
+    // Water vertex color: flow (red, green; 0.5 is still) and shore closeness (blue).
+    let c = Vec3::new(0.5, 0.5, 0.0);
     m.quad(Vec3::new(-s, 0.0, s), Vec3::new(s, 0.0, s), Vec3::new(s, 0.0, -s), Vec3::new(-s, 0.0, -s), c);
     m
 }
@@ -299,22 +311,45 @@ fn blended_color(world: &WorldMap, pal: &[Vec3], x: f64, z: f64) -> Vec3 {
     top.lerp(bot, fz)
 }
 
-fn ground_color(world: &WorldMap, pal: &[Vec3], x: f64, z: f64, y: f32, normal_y: f32, h: u64) -> Vec3 {
+/// Color and surface material of a ground triangle.
+fn ground_surface(world: &WorldMap, pal: &[Vec3], x: f64, z: f64, y: f32, normal_y: f32, h: u64) -> (Vec3, f32) {
     let jx = x + (unit(h.rotate_left(11)) as f64 - 0.5) * 7.0;
     let jz = z + (unit(h.rotate_left(37)) as f64 - 0.5) * 7.0;
     let mut c = blended_color(world, pal, jx, jz);
+    let biome = world.biome_at(jx, jz);
+    let mut m = match biome {
+        Biome::Swamp => mat::SWAMP,
+        Biome::Badlands => mat::DIRT,
+        Biome::Tundra => mat::MOSS_GROUND,
+        Biome::Beach => mat::SAND,
+        Biome::Alpine => mat::ROCK,
+        Biome::Snow => mat::SNOW_GROUND,
+        Biome::Ocean | Biome::Lake => mat::DIRT,
+        _ => mat::GRASS,
+    };
     let rock = rgb(0x7d776f);
-    c = c.lerp(rock, smoothstep(0.82, 0.62, normal_y));
-    if world.biome_at(jx, jz) == Biome::Snow {
-        c = c.lerp(rgb(0xf2f5f8), smoothstep(0.55, 0.7, normal_y));
+    let steep = smoothstep(0.82, 0.62, normal_y);
+    c = c.lerp(rock, steep);
+    if steep > 0.5 {
+        m = mat::ROCK;
+    }
+    // Snow on flat ground in snowy lands and on the high peaks.
+    let snowline = world.cfg.max_height * 0.58;
+    if (biome == Biome::Snow || y > snowline + (unit(h.rotate_left(5)) - 0.5) * 30.0) && normal_y > 0.6 {
+        c = rgb(0xf2f5f8);
+        m = mat::SNOW_GROUND;
     }
     if world.water_at(x, z).is_some_and(|w| y < w + 0.3) {
         c = c.lerp(rgb(0x8c7d5a), 0.7);
+        m = mat::DIRT;
     }
     if y < 1.5 {
         c = c.lerp(rgb(0xd8c890), smoothstep(1.5, 0.3, y));
+        if y < 0.9 {
+            m = mat::SAND;
+        }
     }
-    c * (0.92 + 0.16 * unit(h))
+    (c * (0.92 + 0.16 * unit(h)), m)
 }
 
 fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, MeshData) {
@@ -338,7 +373,6 @@ fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, Mes
 
     let mut m = MeshData::default();
     let mut water = MeshData::default();
-    let water_color = rgb(0x3a7d96);
 
     let holes = !world.dungeons.is_empty() && world.dungeons.iter().any(|d| d.plinth_distance(ox + size / 2.0, oz + size / 2.0) < size as f32);
     for j in 0..CELLS {
@@ -356,8 +390,10 @@ fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, Mes
                 let normal = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalize_or_zero();
                 let (wx, wz) = (ox + centroid.x as f64, oz + centroid.z as f64);
                 let hsh = hash3(seed ^ 0x7E44, (wx * 4.0) as i64, (wz * 4.0) as i64 + t as i64);
-                let color = ground_color(world, &pal, wx, wz, centroid.y, normal.y, hsh);
+                let (color, material) = ground_surface(world, &pal, wx, wz, centroid.y, normal.y, hsh);
+                let from = m.vertices.len();
                 m.tri(tri[0], tri[1], tri[2], color);
+                m.set_material_from(from, material);
             }
 
             let corners = [(i, j + 1), (i + 1, j + 1), (i + 1, j), (i, j)];
@@ -370,7 +406,26 @@ fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, Mes
                         let (ci, cj) = corners[k];
                         Vec3::new((ci as f64 * step) as f32, w[k], (cj as f64 * step) as f32)
                     };
-                    water.quad(p(0), p(1), p(2), p(3), water_color);
+                    // Each corner carries its flow (downhill along the water surface) and how close the bank is.
+                    let level = |ci: usize, cj: usize| waters[cj.min(n - 1) * n + ci.min(n - 1)];
+                    let info = |k: usize| {
+                        let (ci, cj) = corners[k];
+                        let here = w[k];
+                        let at = |di: i32, dj: i32| level((ci as i32 + di).max(0) as usize, (cj as i32 + dj).max(0) as usize).unwrap_or(here);
+                        let (gx, gz) = ((at(1, 0) - at(-1, 0)) / (2.0 * step as f32), (at(0, 1) - at(0, -1)) / (2.0 * step as f32));
+                        let slope = (gx * gx + gz * gz).sqrt();
+                        let speed = (slope * 25.0).min(1.0);
+                        let (fx, fz) = if slope > 1e-5 { (-gx / slope * speed, -gz / slope * speed) } else { (0.0, 0.0) };
+                        let depth = here - heights[cj * n + ci];
+                        let shore = (1.0 - depth / 1.6).clamp(0.0, 1.0);
+                        Vec3::new(0.5 + 0.5 * fx, 0.5 + 0.5 * fz, shore)
+                    };
+                    let from = water.vertices.len();
+                    water.quad(p(0), p(1), p(2), p(3), Vec3::ZERO);
+                    // quad(a, b, c, d) makes triangles a b c and a c d.
+                    for (v, k) in water.vertices[from..].iter_mut().zip([0, 1, 2, 0, 2, 3]) {
+                        v.color = info(k).into();
+                    }
                 }
             }
         }
@@ -418,7 +473,7 @@ fn add_vegetation(world: &WorldMap, protos: &Protos, key: NodeKey, m: &mut MeshD
             if x < ox || z < oz || x >= ox + size || z >= oz + size || !world.in_bounds(x, z) {
                 continue;
             }
-            if (x - sx).powi(2) + (z - sz).powi(2) < 45.0 * 45.0 || world.town_at(x, z, 12.0).is_some() || world.dungeons.iter().any(|d| d.plinth_distance(x, z) < 8.0) {
+            if (x - sx).powi(2) + (z - sz).powi(2) < 45.0 * 45.0 || world.keeps_clear(x, z) || world.dungeons.iter().any(|d| d.plinth_distance(x, z) < 8.0) {
                 continue;
             }
             let biome = world.biome_at(x, z);
@@ -432,21 +487,45 @@ fn add_vegetation(world: &WorldMap, protos: &Protos, key: NodeKey, m: &mut MeshD
                 + (world.height_at(x, z + 1.0) - world.height_at(x, z - 1.0)).abs())
                 * 0.5;
 
+            let pick = |salt: u32| unit(h.rotate_left(salt));
+            let variant = (h % VARIANTS as u64) as usize;
+            let cold = matches!(biome, Biome::Snow | Biome::Tundra | Biome::Alpine) || (biome == Biome::Taiga && y > world.cfg.max_height * 0.35);
             let proto = if roll < info.tree_density {
                 if slope > 0.9 {
                     continue;
                 }
-                let pine = unit(h.rotate_left(41)) < info.pine_share;
-                match (pine, full) {
-                    (true, true) => &protos.pine,
-                    (true, false) => &protos.pine_low,
-                    (false, true) => &protos.oak,
-                    (false, false) => &protos.oak_low,
+                let kind = match biome {
+                    Biome::Swamp => if pick(41) < 0.55 { Tree::Willow } else { Tree::Dead },
+                    Biome::Badlands | Biome::Steppe => if pick(41) < 0.6 { Tree::Dead } else { Tree::Bush },
+                    Biome::Tundra => if pick(41) < 0.3 { Tree::Dead } else { Tree::SnowyPine },
+                    _ if cold => Tree::SnowyPine,
+                    _ if pick(41) < info.pine_share => Tree::Pine,
+                    Biome::Forest | Biome::Grassland => if pick(43) < 0.3 { Tree::Birch } else { Tree::Oak },
+                    _ => Tree::Oak,
+                };
+                if full {
+                    &protos.trees[&kind][variant]
+                } else {
+                    match kind {
+                        Tree::Pine => &protos.pine_low,
+                        Tree::SnowyPine => &protos.snowy_pine_low,
+                        Tree::Dead | Tree::Bush => continue,
+                        _ => &protos.oak_low,
+                    }
                 }
+            } else if full && roll < info.tree_density * 1.12 && matches!(biome, Biome::Forest | Biome::Taiga) {
+                &protos.logs[variant % protos.logs.len()]
             } else if roll < info.tree_density + info.rock_density {
-                &protos.rock
+                let rocks = if cold {
+                    &protos.snowy_rocks
+                } else if matches!(biome, Biome::Forest | Biome::Taiga | Biome::Swamp) || pick(47) < 0.25 {
+                    &protos.mossy_rocks
+                } else {
+                    &protos.rocks
+                };
+                &rocks[variant]
             } else if full && roll < info.tree_density + info.rock_density + info.bush_density {
-                &protos.bush
+                &protos.trees[&Tree::Bush][variant]
             } else {
                 continue;
             };

@@ -1,0 +1,377 @@
+//! An art review scene (LUNGJA_GALLERY): every prop and material lined up in rows near the spawn, and spots in
+//! the world worth looking at (a river, a swamp, a forest, a mountain, a town street, a room).
+
+use engine::camera::Camera;
+use engine::glam::{DVec2, DVec3, Quat, Vec3, Vec4};
+use engine::mesh::{MeshData, material as mat};
+use engine::render::{MeshId, PointLight, Renderer};
+use worldgen::blueprint::{self, CARPET_COLORS, CarpetPrint, STALL_CLOTH};
+use worldgen::rng::Rng;
+use worldgen::settlement::{Building, BuildingKind, HouseStyle, Settlement, Structure, StructureKind};
+use worldgen::{Biome, WorldMap};
+
+use crate::props::{self, Tree};
+
+pub struct Gallery {
+    items: Vec<(MeshId, DVec3, Quat)>,
+    /// Where to stand and which way to look for each row: feet, yaw, pitch.
+    pub views: Vec<(DVec3, f32, f32)>,
+    pub lights: Vec<PointLight>,
+}
+
+/// Camera yaw that looks along `dir` (the game's convention).
+pub fn yaw_toward(dir: DVec2) -> f32 {
+    dir.x.atan2(-dir.y) as f32
+}
+
+/// Turns a prop so its front (+z) points along `dir`.
+fn facing(dir: DVec2) -> Quat {
+    Quat::from_rotation_y(dir.x.atan2(dir.y) as f32)
+}
+
+fn panel(color: u32, material: f32) -> MeshData {
+    MeshData::cuboid(Vec3::new(0.9, 0.9, 0.1), crate::assets::rgb(color)).with_material(material).translated(Vec3::Y * 0.9)
+}
+
+impl Gallery {
+    pub fn new(map: &WorldMap, renderer: &mut Renderer) -> Gallery {
+        let spawn = DVec2::new(map.spawn[0] as f64, map.spawn[2] as f64);
+        let town = map.settlements.first().map_or(spawn + DVec2::X * 100.0, |t| t.center);
+        let away = (spawn - town).normalize_or(DVec2::Y);
+        let across = DVec2::new(-away.y, away.x);
+        let origin = spawn + away * 30.0;
+        let toward_viewer = facing(-away);
+
+        let torch_wall = {
+            let mut m = props::brick_wall(3.0, 2.4);
+            let torch = props::torch();
+            m.append_transformed(&torch, Quat::IDENTITY, 1.0, Vec3::new(0.0, 1.7, 0.15), Vec3::ONE);
+            m
+        };
+        let window_wall = {
+            let mut m = MeshData::cuboid(Vec3::new(1.4, 1.3, 0.15), crate::assets::rgb(0xe6dcc3)).with_material(mat::PLASTER).translated(Vec3::Y * 1.3);
+            m.append(&props::window(1.0, 1.2, 0x4a3020).translated(Vec3::new(0.0, 1.4, 0.16)));
+            m
+        };
+        let house = |style: HouseStyle, seed: u64| {
+            let (width, depth) = style.size(&mut Rng::new(seed));
+            let b = Building { id: 0, kind: BuildingKind::House, style, pos: DVec3::ZERO, yaw: 0.0, width, depth, foundation: 2.0, door_drop: 0.0, seed };
+            crate::town::blueprint_mesh(&blueprint::building(&b))
+        };
+        let structure = |kind: StructureKind| crate::town::blueprint_mesh(&blueprint::structure(&Structure { kind, pos: DVec3::ZERO, yaw: 0.0, seed: 5 }));
+        let carpets: Vec<MeshData> = CarpetPrint::ALL.iter().enumerate().map(|(k, p)| props::carpet(0.8, 1.25, CARPET_COLORS[k % CARPET_COLORS.len()], *p)).collect();
+
+        // (distance along `away`, viewing distance, pitch, spacing, items)
+        let rows: Vec<(f64, f64, f32, f64, Vec<MeshData>)> = vec![
+            (0.0, 24.0, 0.1, 7.0, Tree::ALL.iter().map(|t| props::tree(*t, 3)).collect()),
+            (
+                18.0,
+                9.0,
+                -0.12,
+                4.5,
+                vec![
+                    props::rock(1.6, 1),
+                    props::rock(1.6, 2).with_overlay(mat::MOSS),
+                    props::rock(1.6, 3).with_overlay(mat::SNOW),
+                    props::log(3.2, 4).with_overlay(mat::MOSS),
+                    props::log_pile(5),
+                    props::stone_wall(4.0, 6),
+                ],
+            ),
+            (32.0, 7.5, -0.05, 3.4, vec![props::barrel(1), props::barrel(2), props::lamp_post(), torch_wall, window_wall]),
+            (
+                44.0,
+                5.0,
+                -0.55,
+                2.0,
+                [vec![props::table(0.8, 0.5, 1), props::bed(0x3a5a8a, 1)], carpets].concat(),
+            ),
+            (
+                56.0,
+                6.5,
+                -0.5,
+                2.2,
+                [(0x7fa84a, mat::GRASS), (0x8a7350, mat::DIRT), (0xd8c890, mat::SAND), (0xf2f5f8, mat::SNOW_GROUND), (0x5d6b3a, mat::SWAMP), (0x9aa38c, mat::MOSS_GROUND), (0x7d776f, mat::ROCK)]
+                    .iter()
+                    .map(|(c, m)| props::ground_patch(1.0, *c, *m))
+                    .collect(),
+            ),
+            (
+                66.0,
+                7.0,
+                0.0,
+                2.1,
+                [
+                    (0xa0523c, mat::BRICKS),
+                    (0xa39d90, mat::STONE_WALL),
+                    (0xe6dcc3, mat::PLASTER),
+                    (0x8a6440, mat::WOOD),
+                    (0xb0955a, mat::THATCH),
+                    (0x8c4a32, mat::SLATE),
+                    (0x3c3c40, mat::METAL),
+                    (0x8fb4c8, mat::GLASS),
+                ]
+                .iter()
+                .map(|(c, m)| panel(*c, *m))
+                .collect(),
+            ),
+            (
+                84.0,
+                15.0,
+                -0.2,
+                2.9,
+                vec![
+                    props::crate_box(1),
+                    props::sack(2),
+                    props::keg(3),
+                    props::anvil(),
+                    props::grindstone(),
+                    props::ore_cart(4),
+                    props::ore_pile(5),
+                    props::stall(STALL_CLOTH[0], 0, 1),
+                    props::stall(STALL_CLOTH[1], 1, 2),
+                    props::stall(STALL_CLOTH[2], 2, 3),
+                    props::stall(STALL_CLOTH[3], 3, 4),
+                ],
+            ),
+            (110.0, 26.0, 0.12, 17.0, HouseStyle::ALL.iter().enumerate().map(|(k, s)| house(*s, 11 + k as u64)).collect()),
+            (
+                150.0,
+                34.0,
+                0.2,
+                18.0,
+                vec![
+                    structure(StructureKind::Tower { low: -0.5, roofed: true }),
+                    structure(StructureKind::Gate { low: -0.5 }),
+                    structure(StructureKind::Wall { length: 12.0, pieces: vec![Some((-0.5, 0.0)); 3] }),
+                    structure(StructureKind::Tower { low: -0.5, roofed: false }),
+                ],
+            ),
+        ];
+
+        let mut items = Vec::new();
+        let mut views = Vec::new();
+        let mut lights = Vec::new();
+        for (row, (along, view, pitch, spacing, meshes)) in rows.into_iter().enumerate() {
+            let center = origin + away * along;
+            let n = meshes.len();
+            for (i, m) in meshes.into_iter().enumerate() {
+                let p = center + across * ((i as f64 - (n as f64 - 1.0) / 2.0) * spacing);
+                let y = map.height_at(p.x, p.y) as f64;
+                let pos = DVec3::new(p.x, y, p.y);
+                if row == 2 && i == 3 {
+                    lights.push(PointLight { pos: pos + (toward_viewer * (Vec3::new(0.0, 1.7, 0.15) + props::TORCH_FLAME)).as_dvec3(), color: Vec3::new(1.0, 0.68, 0.36), radius: 8.0, indoor: false, flicker: true, everywhere: false });
+                }
+                if row == 2 && i == 2 {
+                    lights.push(PointLight { pos: pos + (toward_viewer * Vec3::new(0.6, 2.8, 0.0)).as_dvec3(), color: Vec3::new(1.0, 0.8, 0.5), radius: 10.0, indoor: false, flicker: false, everywhere: false });
+                }
+                items.push((renderer.upload_mesh(&m), pos, toward_viewer));
+            }
+            let feet = center - away * view;
+            views.push((DVec3::new(feet.x, map.height_at(feet.x, feet.y) as f64, feet.y), yaw_toward(away), pitch));
+        }
+        Gallery { items, views, lights }
+    }
+
+    pub fn draw(&self, renderer: &mut Renderer, camera: &Camera) {
+        for (mesh, pos, rot) in &self.items {
+            renderer.draw(camera, *mesh, *pos, *rot, Vec3::ONE, Vec4::ONE);
+        }
+    }
+}
+
+/// Places in the world worth a look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    River,
+    Swamp,
+    Forest,
+    Mountain,
+    Town,
+    Room,
+    /// Outside a town gate, looking at it.
+    Gate,
+    /// On the road, looking along the bridge.
+    Bridge,
+    /// Beside the river, looking at the bridge's arches.
+    BridgeSide,
+    Mine,
+    /// The stall-lined market square.
+    Market,
+    /// In the street in front of a house of this style.
+    House(HouseStyle),
+    /// At the foot of the stairs in a two storey building.
+    Stairs,
+    /// In the tavern, looking at the bar.
+    Inn,
+    /// Upstairs in the tavern, among the guest beds.
+    Upstairs,
+    /// In the general store, looking at the counter.
+    Shop,
+    /// In the smithy, looking at the forge.
+    Forge,
+}
+
+/// Where to stand to look from `feet` at `target` with the eyes at standing height.
+fn look(feet: DVec3, target: DVec3) -> (DVec3, f32, f32) {
+    let d = target - (feet + DVec3::Y * 1.6);
+    let flat = DVec2::new(d.x, d.z);
+    (feet, yaw_toward(flat), (d.y.atan2(flat.length())) as f32)
+}
+
+fn structures(t: &Settlement, f: impl Fn(&StructureKind) -> bool) -> Option<&Structure> {
+    t.structures.iter().find(|s| f(&s.kind))
+}
+
+/// Spots in and around the first town.
+fn town_spot(map: &WorldMap, which: Spot) -> Option<(DVec3, f32, f32)> {
+    let t = map.settlements.first()?;
+    let ground = |p: DVec3| DVec3::new(p.x, map.height_at(p.x, p.z).max(map.water_at(p.x, p.z).unwrap_or(f32::MIN)) as f64, p.z);
+    let building = |kind: BuildingKind| t.buildings.iter().find(|b| b.kind == kind);
+    // Inside a building: feet at a local spot on a floor, looking at another local spot.
+    let inside = |b: &Building, from: Vec3, at: Vec3| Some(look(b.to_world(from), b.to_world(at)));
+    match which {
+        Spot::Gate => {
+            let g = structures(t, |k| matches!(k, StructureKind::Gate { .. }))?;
+            Some(look(ground(g.to_world(Vec3::new(4.0, 0.0, 24.0))), g.to_world(Vec3::new(0.0, 6.0, 0.0))))
+        }
+        Spot::Bridge | Spot::BridgeSide => {
+            let b = structures(t, |k| matches!(k, StructureKind::Bridge { .. }))?;
+            let StructureKind::Bridge { length, .. } = &b.kind else { return None };
+            if which == Spot::Bridge {
+                Some(look(ground(b.to_world(Vec3::new(0.0, 0.0, -length / 2.0 - 10.0))), b.to_world(Vec3::new(0.0, 2.0, 0.0))))
+            } else {
+                Some(look(ground(b.to_world(Vec3::new(16.0, 0.0, -length / 2.0 + 1.0))), b.to_world(Vec3::new(0.0, 1.0, 0.0))))
+            }
+        }
+        Spot::Mine => {
+            let m = structures(t, |k| matches!(k, StructureKind::Mine))?;
+            Some(look(ground(m.to_world(Vec3::new(4.0, 0.0, 15.0))), m.to_world(Vec3::new(0.0, 2.0, 0.0))))
+        }
+        Spot::Market => {
+            let stall = t.props.iter().find(|p| p.kind == worldgen::settlement::PropKind::Stall)?;
+            let away = (DVec2::new(t.center.x - stall.pos.x, t.center.y - stall.pos.z)).normalize_or(DVec2::X);
+            let feet = stall.pos + DVec3::new(away.x, 0.0, away.y) * 7.0 + DVec3::new(-away.y, 0.0, away.x) * 2.0;
+            Some(look(ground(feet), stall.pos + DVec3::Y * 1.2))
+        }
+        Spot::House(style) => {
+            let b = t.buildings.iter().find(|b| b.kind == BuildingKind::House && b.style == style)?;
+            Some(look(ground(b.to_world(Vec3::new(2.0, 0.0, b.depth / 2.0 + 10.0))), b.to_world(Vec3::new(0.0, 3.5, 0.0))))
+        }
+        Spot::Stairs => {
+            let b = t
+                .buildings
+                .iter()
+                .find(|b| b.kind == BuildingKind::House && matches!(b.style, HouseStyle::Townhouse | HouseStyle::Manor))
+                .or_else(|| building(BuildingKind::Shop))?;
+            let (ix, iz) = (b.width / 2.0 - 0.3, b.depth / 2.0 - 0.3);
+            inside(b, Vec3::new(-ix + 2.4, 0.0, iz - 0.7), Vec3::new(-ix + 0.5, 1.8, -iz + 1.5))
+        }
+        Spot::Inn => {
+            let b = building(BuildingKind::Tavern)?;
+            let (ix, iz) = (b.width / 2.0 - 0.3, b.depth / 2.0 - 0.3);
+            inside(b, Vec3::new(ix - 1.2, 0.0, iz - 0.8), Vec3::new(-2.0, 1.2, -iz + 1.0))
+        }
+        Spot::Upstairs => {
+            let b = building(BuildingKind::Tavern)?;
+            let (ix, iz) = (b.width / 2.0 - 0.3, b.depth / 2.0 - 0.3);
+            inside(b, Vec3::new(ix - 1.0, 4.2, iz - 0.8), Vec3::new(-1.0, 4.9, -iz + 1.0))
+        }
+        Spot::Shop => {
+            let b = building(BuildingKind::Shop)?;
+            let iz = b.depth / 2.0 - 0.3;
+            inside(b, Vec3::new(1.2, 0.0, iz - 0.6), Vec3::new(-0.3, 1.1, -iz + 0.5))
+        }
+        Spot::Forge => {
+            let b = building(BuildingKind::Smithy)?;
+            let (ix, iz) = (b.width / 2.0 - 0.3, b.depth / 2.0 - 0.3);
+            inside(b, Vec3::new(-1.6, 0.0, iz - 0.7), Vec3::new(ix - 0.9, 1.0, -b.depth / 4.0))
+        }
+        _ => None,
+    }
+}
+
+/// Feet position, yaw and pitch for looking at a spot, searching outwards from the spawn.
+pub fn spot(map: &WorldMap, which: Spot) -> Option<(DVec3, f32, f32)> {
+    let spawn = DVec2::new(map.spawn[0] as f64, map.spawn[2] as f64);
+    let ground = |p: DVec2| DVec3::new(p.x, map.height_at(p.x, p.y) as f64, p.y);
+    let dry = |p: DVec2| map.in_bounds(p.x, p.y) && map.water_at(p.x, p.y).is_none() && map.height_at(p.x, p.y) > 0.5;
+    if let Some(v) = town_spot(map, which) {
+        return Some(v);
+    }
+    match which {
+        Spot::Town | Spot::Room => {
+            let t = map.settlements.first()?;
+            if which == Spot::Room {
+                let b = t.buildings.iter().find(|b| b.kind == BuildingKind::House).or(t.buildings.first())?;
+                // Stand inside near the front wall, looking at the back.
+                let front = b.to_world(Vec3::new(0.0, 0.0, b.depth / 2.0 - 1.4));
+                let back = b.to_world(Vec3::new(0.0, 0.0, -b.depth / 2.0));
+                let dir = DVec2::new(back.x - front.x, back.z - front.z);
+                return Some((DVec3::new(front.x, b.pos.y + 0.05, front.z), yaw_toward(dir), -0.25));
+            }
+            let p = t.center + DVec2::new(14.0, 9.0);
+            return Some((ground(p), yaw_toward(t.center - p), 0.05));
+        }
+        _ => {}
+    }
+    // Rings of points around the spawn, nearest first.
+    let step = 24.0;
+    for ring in 1..200 {
+        let r = ring as f64 * step;
+        let n = (r * std::f64::consts::TAU / step) as usize;
+        for k in 0..n {
+            let a = k as f64 / n as f64 * std::f64::consts::TAU;
+            let p = spawn + DVec2::new(a.cos(), a.sin()) * r;
+            if !map.in_bounds(p.x, p.y) {
+                continue;
+            }
+            match which {
+                Spot::River => {
+                    let (i, j) = ((p.x / map.cfg.cell as f64) as usize, (p.y / map.cfg.cell as f64) as usize);
+                    let k = map.idx(i.min(map.n - 1), j.min(map.n - 1));
+                    if map.river[k] < 8.0 || map.biome[k] == Biome::Lake {
+                        continue;
+                    }
+                    // Stand on the bank and look across the water.
+                    for d in 0..12 {
+                        let a = d as f64 / 12.0 * std::f64::consts::TAU;
+                        let bank = p + DVec2::new(a.cos(), a.sin()) * 12.0;
+                        if dry(bank) && dry(bank + (bank - p).normalize() * 3.0) {
+                            return Some((ground(bank), yaw_toward(p - bank), -0.18));
+                        }
+                    }
+                }
+                Spot::Swamp | Spot::Forest => {
+                    let want = if which == Spot::Swamp { Biome::Swamp } else { Biome::Forest };
+                    let around = (0..8).all(|d| {
+                        let a = d as f64 / 8.0 * std::f64::consts::TAU;
+                        map.biome_at(p.x + a.cos() * 40.0, p.y + a.sin() * 40.0) == want
+                    });
+                    if map.biome_at(p.x, p.y) == want && around && dry(p) {
+                        return Some((ground(p), (a as f32) * 3.0, -0.05));
+                    }
+                }
+                Spot::Mountain => {
+                    let h = map.height_at(p.x, p.y);
+                    let max = map.cfg.max_height;
+                    if h > max * 0.28 && h < max * 0.4 && dry(p) {
+                        // Look up the slope towards higher ground.
+                        let best = (0..16)
+                            .map(|d| {
+                                let a = d as f64 / 16.0 * std::f64::consts::TAU;
+                                let q = p + DVec2::new(a.cos(), a.sin()) * 300.0;
+                                (map.height_at(q.x, q.y), q)
+                            })
+                            .max_by(|a, b| a.0.total_cmp(&b.0))?;
+                        if best.0 > max * 0.55 {
+                            return Some((ground(p), yaw_toward(best.1 - p), 0.22));
+                        }
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+    None
+}

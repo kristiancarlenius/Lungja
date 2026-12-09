@@ -36,6 +36,7 @@ pub mod material {
     pub const LEAVES: f32 = 16.0;
     pub const MOSS_GROUND: f32 = 17.0;
     pub const PLASTER: f32 = 18.0;
+    pub const COBBLE: f32 = 19.0;
     /// Overlay: moss on top of the base material.
     pub const MOSS: f32 = 32.0;
     /// Overlay: snow on top of the base material.

@@ -222,9 +222,12 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
         case 1u: { // grass: mottled with patches of darker and yellower blades and the odd flower
             let m = fbm(world.xz * 0.35);
             s.color = base * (0.82 + 0.32 * m) * mix(vec3<f32>(1.0), vec3<f32>(1.08, 1.04, 0.85), smoothstep(0.55, 0.8, vnoise(world.xz * 0.07)));
-            let cell = floor(world.xz * 3.0);
-            if (hash2(cell) > 0.992) {
-                s.color = mix(vec3<f32>(0.95, 0.9, 0.55), vec3<f32>(0.85, 0.55, 0.85), hash2(cell + 5.0));
+            // The odd tiny flower: a round dot in a few cells.
+            let fp = world.xz * 6.0;
+            let cell = floor(fp);
+            let centre = cell + 0.5 + (vec2<f32>(hash2(cell + 1.7), hash2(cell + 9.1)) - 0.5) * 0.5;
+            if (hash2(cell) > 0.985 && length(fp - centre) < 0.16) {
+                s.color = mix(vec3<f32>(0.95, 0.9, 0.55), vec3<f32>(0.85, 0.6, 0.85), hash2(cell + 5.0));
             }
         }
         case 2u: { // dirt with pebbles
@@ -253,9 +256,10 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
         }
         case 6u: { // rock: strata along the height and cracks
             let band = sin(world.y * 2.3 + fbm(world.xz * 0.08) * 5.0) * 0.5 + 0.5;
-            let crack = cells(planar(world, n) * 0.45);
-            s.color = base * (0.82 + 0.22 * band) * (0.85 + 0.3 * crack.y);
-            s.color *= mix(0.55, 1.0, smoothstep(0.0, 0.06, crack.x));
+            let crack = cells(planar(world, n) * 1.3);
+            s.color = base * (0.78 + 0.3 * band) * (0.9 + 0.2 * crack.y) * (0.9 + 0.15 * vnoise(world.xz * 0.5 + world.y));
+            let broken = smoothstep(0.45, 0.7, vnoise(world.xz * 0.35 + world.y * 0.2));
+            s.color *= mix(1.0 - 0.14 * broken, 1.0, smoothstep(0.0, 0.035, crack.x));
         }
         case 7u: { // bricks in running bond
             var b = uv / vec2<f32>(0.26, 0.085);
@@ -335,6 +339,19 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
         case 18u: { // plaster: mottled, dirtier near the ground
             s.color = base * (0.93 + 0.08 * fbm(uv * 1.5)) * mix(0.82, 1.0, smoothstep(0.0, 1.2, local.y + 1.5));
         }
+        case 19u: { // cobblestones: rounded setts of varied tone with dark, dirty joints
+            var p = uv;
+            if (abs(n.y) > 0.7) {
+                p = world.xz;
+            }
+            p *= 6.0;
+            let c = cells(p);
+            let rounded = smoothstep(0.0, 0.18, c.x);
+            let tone = (0.72 + 0.42 * c.y) * vec3<f32>(1.0, 0.97 + 0.06 * hash2(floor(p) + 3.0), 0.94 + 0.08 * c.y);
+            s.color = base * tone * (0.86 + 0.14 * rounded) * (0.9 + 0.14 * vnoise(p * 5.0));
+            s.color = mix(base * vec3<f32>(0.38, 0.35, 0.3), s.color, smoothstep(0.02, 0.07, c.x));
+            s.spec = 0.06 * rounded;
+        }
         default: {}
     }
     return s;
@@ -343,7 +360,7 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
 fn overlays(s_in: Surf, flags: u32, world: vec3<f32>, n: vec3<f32>) -> Surf {
     var s = s_in;
     if ((flags & 1u) == 1u) {
-        let amount = smoothstep(0.25, 0.75, n.y) * smoothstep(0.35, 0.6, fbm(world.xz * 0.9 + world.y * 0.7));
+        let amount = smoothstep(0.15, 0.6, n.y) * smoothstep(0.25, 0.5, fbm(world.xz * 0.9 + world.y * 0.7));
         let moss = vec3<f32>(0.24, 0.36, 0.11) * (0.75 + 0.5 * vnoise(world.xz * 5.0 + world.y));
         s.color = mix(s.color, moss, amount);
         s.spec *= 1.0 - amount;
@@ -392,13 +409,25 @@ fn fs_water(i: VsOut) -> @location(0) vec4<f32> {
     let flow = (i.color.xy - vec2<f32>(0.5)) * 2.0;
     let shore = i.color.z;
     let p = world.xz;
-    // Two layers of small waves drifting with the current, plus a slow swell.
-    let drift = flow * t * 1.4;
-    let e = 0.15;
-    let h0 = vnoise((p - drift) * 0.9) + vnoise((p - drift * 1.7) * 2.4 + 11.0) * 0.5 + sin(p.x * 0.11 + t * 0.6) * 0.3 + sin(p.y * 0.07 - t * 0.45) * 0.3;
-    let hx = vnoise((p + vec2<f32>(e, 0.0) - drift) * 0.9) + vnoise((p + vec2<f32>(e, 0.0) - drift * 1.7) * 2.4 + 11.0) * 0.5 + sin((p.x + e) * 0.11 + t * 0.6) * 0.3 + sin(p.y * 0.07 - t * 0.45) * 0.3;
-    let hz = vnoise((p + vec2<f32>(0.0, e) - drift) * 0.9) + vnoise((p + vec2<f32>(0.0, e) - drift * 1.7) * 2.4 + 11.0) * 0.5 + sin(p.x * 0.11 + t * 0.6) * 0.3 + sin((p.y + e) * 0.07 - t * 0.45) * 0.3;
-    let n = normalize(vec3<f32>(-(hx - h0) / e * 0.18, 1.0, -(hz - h0) / e * 0.18));
+    // Small waves: a sum of sine waves in several directions, carried along by the current. Smooth everywhere,
+    // so no grid shows at glancing angles.
+    let q = p - flow * t * 1.4;
+    var dx = 0.0;
+    var dz = 0.0;
+    for (var k = 0; k < 6; k++) {
+        let fk = f32(k);
+        let a = fk * 2.39996 + 0.7;
+        let d = vec2<f32>(cos(a), sin(a));
+        let freq = 0.9 + fk * 0.55;
+        let amp = 0.05 / (1.0 + fk * 0.6);
+        let phase = dot(q, d) * freq + t * (1.2 + fk * 0.35);
+        let c = cos(phase) * amp * freq;
+        dx += d.x * c;
+        dz += d.y * c;
+    }
+    // Calmer further away so distant water does not shimmer.
+    let calm = clamp(1.0 - length(i.rel) / 150.0, 0.15, 1.0);
+    let n = normalize(vec3<f32>(-dx * calm, 1.0, -dz * calm));
     let v = normalize(-i.rel);
     let ndv = abs(dot(n, v));
     let fresnel = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
@@ -412,7 +441,7 @@ fn fs_water(i: VsOut) -> @location(0) vec4<f32> {
     var c = mix(lit, refl, fresnel) + spec;
     // Foam along the shore and where the current is quick.
     let speed = length(flow);
-    let foam_n = vnoise((p - drift * 1.2) * 3.0);
+    let foam_n = vnoise(q * 3.0);
     let foam = smoothstep(0.62, 0.9, shore + (foam_n - 0.5) * 0.5) + smoothstep(0.75, 0.95, foam_n) * smoothstep(0.4, 0.9, speed) * 0.6;
     c = mix(c, vec3<f32>(0.9, 0.94, 0.95) * (g.sun_color.rgb * 0.6 + g.zenith.rgb * g.fog.y * 1.5), clamp(foam, 0.0, 1.0) * 0.85);
     c = apply_fog(c, i.rel);

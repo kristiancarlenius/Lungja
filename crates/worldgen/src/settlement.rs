@@ -8,6 +8,46 @@ use crate::rng::Rng;
 
 pub const ROAD_WIDTH: f32 = 5.0;
 
+/// The look of a house. Each has its own size, number of floors and roof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HouseStyle {
+    /// One storey, timber framed, mostly thatched.
+    Cottage,
+    /// Narrow and deep, two storeys with an overhanging upper floor and its gable to the street.
+    Townhouse,
+    /// Long and low under a hipped roof, walls of dark boards.
+    Longhouse,
+    /// Large: stone below and timber above, a hipped roof with dormers.
+    Manor,
+}
+
+impl HouseStyle {
+    pub const ALL: [HouseStyle; 4] = [HouseStyle::Cottage, HouseStyle::Townhouse, HouseStyle::Longhouse, HouseStyle::Manor];
+
+    fn pick(rng: &mut Rng) -> Self {
+        Self::ALL[rng.weighted(&[0.4, 0.3, 0.15, 0.15]).unwrap_or(0)]
+    }
+
+    /// Width (along the street) and depth.
+    pub fn size(self, rng: &mut Rng) -> (f32, f32) {
+        match self {
+            HouseStyle::Cottage => (rng.range(7.0, 9.0).round(), rng.range(6.0, 7.0).round()),
+            HouseStyle::Townhouse => (rng.range(6.0, 7.0).round(), rng.range(8.0, 9.5).round()),
+            HouseStyle::Longhouse => (rng.range(13.0, 15.0).round(), rng.range(6.0, 7.0).round()),
+            HouseStyle::Manor => (rng.range(11.0, 12.5).round(), rng.range(9.0, 10.0).round()),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            HouseStyle::Cottage => "Cottage",
+            HouseStyle::Townhouse => "Townhouse",
+            HouseStyle::Longhouse => "Longhouse",
+            HouseStyle::Manor => "Manor",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BuildingKind {
     House,
@@ -30,9 +70,9 @@ impl BuildingKind {
         }
     }
 
-    fn size(self, rng: &mut Rng) -> (f32, f32) {
+    fn size(self, style: HouseStyle, rng: &mut Rng) -> (f32, f32) {
         match self {
-            BuildingKind::House => (rng.range(8.0, 10.5).round(), rng.range(6.5, 8.0).round()),
+            BuildingKind::House => style.size(rng),
             BuildingKind::Tavern => (16.0, 11.0),
             BuildingKind::Smithy => (10.0, 9.0),
             BuildingKind::Shop => (10.0, 8.0),
@@ -47,6 +87,8 @@ impl BuildingKind {
 pub struct Building {
     pub id: u32,
     pub kind: BuildingKind,
+    /// Only used by houses.
+    pub style: HouseStyle,
     pub pos: DVec3,
     pub yaw: f32,
     pub width: f32,
@@ -61,7 +103,7 @@ impl Building {
         self.pos + (glam::Quat::from_rotation_y(self.yaw) * local).as_dvec3()
     }
 
-    fn corners(&self, margin: f32) -> [DVec2; 4] {
+    pub(crate) fn corners(&self, margin: f32) -> [DVec2; 4] {
         let (hw, hd) = (self.width / 2.0 + margin, self.depth / 2.0 + margin);
         let rot = glam::Mat2::from_angle(-self.yaw);
         [(-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)].map(|(x, z)| {
@@ -90,6 +132,8 @@ pub enum PropKind {
 #[derive(Debug, Clone)]
 pub struct TownProp {
     pub kind: PropKind,
+    /// Which of the kind's looks (a stall's cloth, for example).
+    pub variant: u32,
     pub pos: DVec3,
     pub yaw: f32,
 }
@@ -98,6 +142,50 @@ pub struct TownProp {
 pub struct Road {
     pub a: DVec2,
     pub b: DVec2,
+    /// Cobbled inside the town walls, dirt outside.
+    pub paved: bool,
+}
+
+/// Big pieces built around a town: its wall, towers and gates, a bridge over the nearest river and a mine.
+/// Like buildings, the local frame is placed at `pos` and turned by `yaw`.
+#[derive(Debug, Clone)]
+pub struct Structure {
+    pub kind: StructureKind,
+    pub pos: DVec3,
+    pub yaw: f32,
+    pub seed: u64,
+}
+
+#[derive(Debug, Clone)]
+pub enum StructureKind {
+    /// A stretch of town wall from x = 0 to `length`, with +z facing out of town. Each piece covers an equal share
+    /// of the length and holds the lowest and the average ground under it (relative to `pos`), or nothing where
+    /// the wall stops for water.
+    Wall { length: f32, pieces: Vec<Option<(f32, f32)>> },
+    /// A round tower in the wall. `low` is the lowest ground around it, relative to `pos`.
+    Tower { low: f32, roofed: bool },
+    /// A gatehouse with the road passing through along z, +z facing out of town.
+    Gate { low: f32 },
+    /// A stone bridge along z from -length/2 to length/2, its origin on the water surface. `ground` is the bed or
+    /// bank under it every meter from the start, and `wet` where the water is.
+    Bridge { length: f32, ground: Vec<f32>, wet: (f32, f32) },
+    /// A mine entrance dug into a hillside that rises towards -z.
+    Mine,
+}
+
+impl Structure {
+    pub fn to_world(&self, local: glam::Vec3) -> DVec3 {
+        self.pos + (glam::Quat::from_rotation_y(self.yaw) * local).as_dvec3()
+    }
+
+    /// Trees and rocks keep this far away.
+    fn clearance(&self) -> f64 {
+        match &self.kind {
+            StructureKind::Mine => 16.0,
+            StructureKind::Bridge { length, .. } => *length as f64 / 2.0 + 6.0,
+            _ => 0.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -110,6 +198,9 @@ pub struct Settlement {
     pub buildings: Vec<Building>,
     pub roads: Vec<Road>,
     pub props: Vec<TownProp>,
+    pub structures: Vec<Structure>,
+    /// Radius of the town wall's ring, 0 if there is none.
+    pub wall_radius: f64,
 }
 
 fn seg_dist(p: DVec2, a: DVec2, b: DVec2) -> f64 {
@@ -124,18 +215,40 @@ impl Settlement {
         self.roads.iter().map(|r| seg_dist(p, r.a, r.b)).fold(f64::MAX, f64::min)
     }
 
-    /// 1 in the town core, fading to 0 at the edge.
+    /// 1 in the town core, fading to 0 at the edge, and around the mine.
     pub fn influence(&self, x: f64, z: f64) -> f32 {
-        let d = DVec2::new(x, z).distance(self.center) as f32;
-        1.0 - smoothstep(self.radius as f32 * 0.75, self.radius as f32 + 25.0, d)
+        let p = DVec2::new(x, z);
+        let d = p.distance(self.center) as f32;
+        let town = 1.0 - smoothstep(self.radius as f32 * 0.75, self.radius as f32 + 25.0, d);
+        let mines = self
+            .structures
+            .iter()
+            .filter(|s| matches!(s.kind, StructureKind::Mine))
+            .map(|s| 1.0 - smoothstep(10.0, 24.0, DVec2::new(s.pos.x, s.pos.z).distance(p) as f32))
+            .fold(0.0, f32::max);
+        town.max(mines)
+    }
+
+    /// True where trees and rocks should not grow: the town, its wall, roads, the bridge and the mine.
+    pub fn keeps_clear(&self, x: f64, z: f64) -> bool {
+        let p = DVec2::new(x, z);
+        let d = p.distance(self.center);
+        if d < self.radius + 12.0 || (self.wall_radius > 0.0 && (d - self.wall_radius).abs() < 10.0) {
+            return true;
+        }
+        if d > self.radius + 500.0 {
+            return false;
+        }
+        self.road_distance(x, z) < ROAD_WIDTH as f64 / 2.0 + 1.5
+            || self.structures.iter().any(|s| s.clearance() > 0.0 && DVec2::new(s.pos.x, s.pos.z).distance(p) < s.clearance())
     }
 }
 
-fn height_range(map: &WorldMap, pts: &[DVec2]) -> (f32, f32) {
+pub(crate) fn height_range(map: &WorldMap, pts: &[DVec2]) -> (f32, f32) {
     pts.iter().map(|p| map.height_at(p.x, p.y)).fold((f32::MAX, f32::MIN), |(lo, hi), h| (lo.min(h), hi.max(h)))
 }
 
-fn has_water(map: &WorldMap, p: DVec2) -> bool {
+pub(crate) fn has_water(map: &WorldMap, p: DVec2) -> bool {
     !map.in_bounds(p.x, p.y) || map.water_at(p.x, p.y).is_some()
 }
 
@@ -239,18 +352,19 @@ fn obb_overlap(a: &Building, b: &Building, margin: f32) -> bool {
     true
 }
 
-struct Layout<'a> {
-    map: &'a WorldMap,
-    town: Settlement,
-    rng: Rng,
+pub(crate) struct Layout<'a> {
+    pub map: &'a WorldMap,
+    pub town: Settlement,
+    pub rng: Rng,
     next_id: u32,
 }
 
 impl Layout<'_> {
-    fn try_place(&mut self, kind: BuildingKind, center: DVec2, yaw: f32, size: (f32, f32)) -> bool {
+    fn try_place(&mut self, kind: BuildingKind, style: HouseStyle, center: DVec2, yaw: f32, size: (f32, f32)) -> bool {
         let mut b = Building {
             id: self.next_id,
             kind,
+            style,
             pos: DVec3::new(center.x, 0.0, center.y),
             yaw,
             width: size.0,
@@ -305,6 +419,8 @@ pub fn generate(map: &mut WorldMap) {
         buildings: Vec::new(),
         roads: Vec::new(),
         props: Vec::new(),
+        structures: Vec::new(),
+        wall_radius: 0.0,
     };
     map.settlements.push(town.clone());
 
@@ -329,7 +445,7 @@ pub fn generate(map: &mut WorldMap) {
             p = q;
         }
         for w in line.windows(2).skip(1) {
-            lay.town.roads.push(Road { a: w[0], b: w[1] });
+            lay.town.roads.push(Road { a: w[0], b: w[1], paved: true });
         }
         polylines.push(line);
     }
@@ -345,12 +461,12 @@ pub fn generate(map: &mut WorldMap) {
         }
         let mid = (a0 + a1) / 2.0;
         let kind = specials[0];
-        let size = kind.size(&mut lay.rng);
+        let size = kind.size(HouseStyle::Cottage, &mut lay.rng);
         let dir = DVec2::new(mid.cos(), mid.sin());
         let dist = lay.town.plaza_radius + 3.5 + size.1 as f64 / 2.0;
         let yaw = (-dir.x).atan2(-dir.y) as f32;
         for extra in [0.0, 4.0, 8.0] {
-            if lay.try_place(kind, center + dir * (dist + extra), yaw, size) {
+            if lay.try_place(kind, HouseStyle::Cottage, center + dir * (dist + extra), yaw, size) {
                 specials.remove(0);
                 break;
             }
@@ -367,11 +483,12 @@ pub fn generate(map: &mut WorldMap) {
                 let mut s = 3.0;
                 while s < len - 2.0 {
                     let kind = specials.first().copied().unwrap_or(BuildingKind::House);
-                    let size = kind.size(&mut lay.rng);
+                    let style = if kind == BuildingKind::House { HouseStyle::pick(&mut lay.rng) } else { HouseStyle::Cottage };
+                    let size = kind.size(style, &mut lay.rng);
                     let p = a + t * (s + size.0 as f64 / 2.0);
                     let c = p + normal * (ROAD_WIDTH as f64 / 2.0 + 3.0 + size.1 as f64 / 2.0 + 0.5);
                     let yaw = (-normal.x).atan2(-normal.y) as f32;
-                    if lay.try_place(kind, c, yaw, size) {
+                    if lay.try_place(kind, style, c, yaw, size) {
                         if !specials.is_empty() {
                             specials.remove(0);
                         }
@@ -385,22 +502,28 @@ pub fn generate(map: &mut WorldMap) {
     }
 
     place_props(&mut lay, &angles, &polylines);
+    let gates = crate::outskirts::build(&mut lay, &polylines);
 
+    // Spawn on the road outside the first gate, looking at the town.
     let first = &polylines[0];
     let (a, b) = (first[first.len() - 2], first[first.len() - 1]);
-    let out = b + (b - a).normalize() * 14.0;
+    let out = match gates.first() {
+        Some(&(g, dir)) => g + dir * 16.0,
+        None => b + (b - a).normalize() * 14.0,
+    };
     let spawn = if has_water(lay.map, out) { b } else { out };
     let spawn_h = lay.map.height_at(spawn.x, spawn.y);
 
     let town = lay.town;
     map.settlements[0] = town;
     map.spawn = [spawn.x as f32, spawn_h, spawn.y as f32];
+    crate::outskirts::carve(map);
 }
 
 fn place_props(lay: &mut Layout, angles: &[f64], polylines: &[Vec<DVec2>]) {
     let center = lay.town.center;
     let ground = |m: &WorldMap, p: DVec2| DVec3::new(p.x, m.height_at(p.x, p.y) as f64, p.y);
-    let mut props = vec![TownProp { kind: PropKind::Well, pos: ground(lay.map, center), yaw: 0.0 }];
+    let mut props = vec![TownProp { kind: PropKind::Well, variant: 0, pos: ground(lay.map, center), yaw: 0.0 }];
 
     let free_angle = |a: f64| angles.iter().all(|s| {
         let d = (a - s).rem_euclid(std::f64::consts::TAU);
@@ -411,7 +534,7 @@ fn place_props(lay: &mut Layout, angles: &[f64], polylines: &[Vec<DVec2>]) {
         let a = k as f64 / 16.0 * std::f64::consts::TAU + 0.1;
         if stalls < 4 && free_angle(a) && lay.rng.chance(0.6) {
             let p = center + DVec2::new(a.cos(), a.sin()) * (lay.town.plaza_radius - 3.5);
-            props.push(TownProp { kind: PropKind::Stall, pos: ground(lay.map, p), yaw: (-a.cos()).atan2(-a.sin()) as f32 });
+            props.push(TownProp { kind: PropKind::Stall, variant: (lay.rng.next_u64() % 64) as u32, pos: ground(lay.map, p), yaw: (-a.cos()).atan2(-a.sin()) as f32 });
             stalls += 1;
         }
     }
@@ -419,9 +542,9 @@ fn place_props(lay: &mut Layout, angles: &[f64], polylines: &[Vec<DVec2>]) {
         let a = k as f64 / 4.0 * std::f64::consts::TAU + 0.4;
         if free_angle(a) {
             let p = center + DVec2::new(a.cos(), a.sin()) * (lay.town.plaza_radius - 0.8);
-            props.push(TownProp { kind: PropKind::Lamp, pos: ground(lay.map, p), yaw: 0.0 });
+            props.push(TownProp { kind: PropKind::Lamp, variant: 0, pos: ground(lay.map, p), yaw: 0.0 });
             let q = center + DVec2::new((a + 0.25).cos(), (a + 0.25).sin()) * (lay.town.plaza_radius - 1.5);
-            props.push(TownProp { kind: PropKind::Bench, pos: ground(lay.map, q), yaw: (-(a + 0.25).cos()).atan2(-(a + 0.25).sin()) as f32 });
+            props.push(TownProp { kind: PropKind::Bench, variant: 0, pos: ground(lay.map, q), yaw: (-(a + 0.25).cos()).atan2(-(a + 0.25).sin()) as f32 });
         }
     }
 
@@ -437,7 +560,7 @@ fn place_props(lay: &mut Layout, angles: &[f64], polylines: &[Vec<DVec2>]) {
             while s < len {
                 let p = a + t * s + n * side * (ROAD_WIDTH as f64 / 2.0 + 0.6);
                 if !lay.town.buildings.iter().any(|b| b.contains(p.x, p.y, 0.8)) {
-                    props.push(TownProp { kind: PropKind::Lamp, pos: ground(lay.map, p), yaw: 0.0 });
+                    props.push(TownProp { kind: PropKind::Lamp, variant: 0, pos: ground(lay.map, p), yaw: 0.0 });
                 }
                 side = -side;
                 s += 24.0;
@@ -462,7 +585,7 @@ fn place_props(lay: &mut Layout, angles: &[f64], polylines: &[Vec<DVec2>]) {
             let local = glam::Vec3::new(x, 0.0, b.depth / 2.0 + 1.2);
             let w = b.to_world(local);
             let p = DVec2::new(w.x, w.z);
-            props.push(TownProp { kind, pos: ground(lay.map, p), yaw: b.yaw + lay.rng.range(-0.3, 0.3) });
+            props.push(TownProp { kind, variant: (lay.rng.next_u64() % 8) as u32, pos: ground(lay.map, p), yaw: b.yaw + lay.rng.range(-0.3, 0.3) });
         }
     }
     lay.town.props = props;

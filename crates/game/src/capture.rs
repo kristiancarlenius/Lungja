@@ -18,6 +18,18 @@ pub enum Step {
     Begin,
     /// Hold until the world is generated and joined.
     WaitForWorld,
+    /// Stand in front of a row of the art gallery (LUNGJA_GALLERY).
+    Gallery(usize),
+    /// Go and look at a kind of place.
+    Spot(crate::gallery::Spot),
+    /// Set the time of day (0 midnight, 0.5 noon).
+    Time(f32),
+    /// Turn vsync on or off (off to measure frame rate).
+    Vsync(bool),
+    /// Turn the renderer's culling on or off, to compare.
+    Culling(bool),
+    /// Write frame rate and what was drawn to the log, under a name.
+    Perf(&'static str),
     /// Put an item (by id in items.ron, or nothing) in a hand of a weapon set.
     Equip {
         set: u8,
@@ -50,7 +62,15 @@ impl Script {
         }
         Some(Script {
             dir,
-            steps: steps(),
+            steps: if std::env::var_os("LUNGJA_PERF").is_some() {
+                perf_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("town") {
+                town_steps()
+            } else if std::env::var_os("LUNGJA_GALLERY").is_some() {
+                gallery_steps()
+            } else {
+                steps()
+            },
             next: 0,
             wait: 0.0,
         })
@@ -79,6 +99,76 @@ impl Script {
         }
         out
     }
+}
+
+/// Performance: frame rate and draw counts at a few places, with culling off and on.
+fn perf_steps() -> Vec<Step> {
+    use crate::gallery::Spot;
+    use Step::*;
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Vsync(false), Wait(6.0)];
+    for (spot, name) in [(Spot::Town, "town"), (Spot::Forest, "forest"), (Spot::River, "river"), (Spot::Mountain, "mountain")] {
+        v.extend([Spot(spot), Wait(5.0), Culling(false), Wait(2.5), Perf(name), Culling(true), Wait(2.5), Perf(name), Shot(name)]);
+    }
+    v.push(Quit);
+    v
+}
+
+/// Art review: every row of the gallery, then places in the world by day and the town by night.
+/// Town art review: the new gallery rows, then the town's buildings, rooms and what is built around it.
+fn town_steps() -> Vec<Step> {
+    use crate::gallery::Spot;
+    use Step::*;
+    use worldgen::settlement::HouseStyle;
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(5.0)];
+    for (k, name) in [(6, "t_props"), (7, "t_houses"), (8, "t_castle")] {
+        v.extend([Gallery(k), Wait(2.0), Shot(name)]);
+    }
+    let spots = [
+        (Spot::Gate, "t_gate"),
+        (Spot::Market, "t_market"),
+        (Spot::House(HouseStyle::Cottage), "t_cottage"),
+        (Spot::House(HouseStyle::Townhouse), "t_townhouse"),
+        (Spot::House(HouseStyle::Longhouse), "t_longhouse"),
+        (Spot::House(HouseStyle::Manor), "t_manor"),
+        (Spot::Stairs, "t_stairs"),
+        (Spot::Inn, "t_inn"),
+        (Spot::Upstairs, "t_upstairs"),
+        (Spot::Shop, "t_shop"),
+        (Spot::Forge, "t_forge"),
+        (Spot::Bridge, "t_bridge"),
+        (Spot::BridgeSide, "t_bridge_side"),
+        (Spot::Mine, "t_mine"),
+    ];
+    // LUNGJA_ONLY=mine keeps only the spots whose picture name contains "mine".
+    let only = std::env::var("LUNGJA_ONLY").ok();
+    if only.is_some() {
+        v.truncate(5);
+    }
+    for (spot, name) in spots {
+        if only.as_deref().is_none_or(|o| name.contains(o)) {
+            v.extend([Spot(spot), Wait(4.0), Shot(name)]);
+        }
+    }
+    if only.is_some() {
+        v.push(Quit);
+        return v;
+    }
+    v.extend([Time(0.93), Spot(Spot::Gate), Wait(3.0), Shot("t_gate_night"), Spot(Spot::Inn), Wait(2.0), Shot("t_inn_night"), Quit]);
+    v
+}
+
+fn gallery_steps() -> Vec<Step> {
+    use crate::gallery::Spot;
+    use Step::*;
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(5.0)];
+    for (k, name) in ["g0_trees", "g1_nature", "g2_village", "g3_furniture", "g4_ground", "g5_materials"].into_iter().enumerate() {
+        v.extend([Gallery(k), Wait(2.0), Shot(name)]);
+    }
+    for (spot, name) in [(Spot::River, "s_river"), (Spot::Swamp, "s_swamp"), (Spot::Forest, "s_forest"), (Spot::Mountain, "s_mountain"), (Spot::Town, "s_town"), (Spot::Room, "s_room")] {
+        v.extend([Spot(spot), Wait(5.0), Shot(name)]);
+    }
+    v.extend([Time(0.93), Spot(Spot::Town), Wait(3.0), Shot("s_town_night"), Gallery(2), Wait(2.0), Shot("g2_village_night"), Quit]);
+    v
 }
 
 fn steps() -> Vec<Step> {

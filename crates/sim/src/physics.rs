@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use glam::{DVec3, Quat, Vec2, Vec3};
 use worldgen::WorldMap;
-use worldgen::blueprint::{self, Blueprint, RoofSpec, Shape};
+use worldgen::blueprint::{self, Blueprint, RoofSpec};
 use worldgen::settlement::PropKind;
 
 pub const RADIUS: f32 = 0.35;
@@ -209,7 +209,7 @@ impl Colliders {
     pub fn add_blueprint(&mut self, bp: &Blueprint, origin: DVec3, yaw: f32) {
         let rot = Quat::from_rotation_y(yaw);
         for part in bp.parts.iter().filter(|p| p.solid) {
-            if let Shape::Box(half) = part.shape {
+            if let Some(half) = part.shape.collision_half() {
                 let center = origin + (rot * part.pos).as_dvec3();
                 self.add(Obb::from_rot(center, half, rot * part.rot));
             }
@@ -226,9 +226,12 @@ impl Colliders {
             for b in &town.buildings {
                 c.add_blueprint(&blueprint::building(b), b.pos, b.yaw);
             }
-            let mut props: HashMap<PropKind, Blueprint> = HashMap::new();
+            for s in &town.structures {
+                c.add_blueprint(&blueprint::structure(s), s.pos, s.yaw);
+            }
+            let mut props: HashMap<(PropKind, u32), Blueprint> = HashMap::new();
             for p in &town.props {
-                let bp = props.entry(p.kind).or_insert_with(|| blueprint::prop(p.kind));
+                let bp = props.entry((p.kind, p.variant)).or_insert_with(|| blueprint::prop(p.kind, p.variant));
                 let bp = bp.clone();
                 c.add_blueprint(&bp, p.pos, p.yaw);
             }
@@ -426,7 +429,7 @@ mod tests {
 
     #[test]
     fn roof_underside_peaks_at_ridge() {
-        let spec = RoofSpec { ridge_x: true, half_len: 5.0, half_span: 4.0, eave: 3.0, rise: 3.0, overhang: 0.5, thickness: 0.3 };
+        let spec = RoofSpec { ridge_x: true, half_len: 5.0, half_span: 4.0, eave: 3.0, rise: 3.0, overhang: 0.5, thickness: 0.3, hip: false };
         assert_eq!(spec.underside(0.0, 0.0), Some(6.0));
         assert_eq!(spec.underside(0.0, 4.0), Some(3.0));
         assert!(spec.underside(0.0, 5.0).is_none());

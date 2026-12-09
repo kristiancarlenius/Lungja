@@ -1,0 +1,754 @@
+//! The prop library: trees, rocks, logs, barrels, crates, sacks, kegs, market stalls, an anvil and grindstone,
+//! mine carts and ore, lamps, torches, furniture, carpets, windows and walls.
+//!
+//! Everything is generated low poly geometry with a seed for variation. Surfaces carry a material
+//! (`engine::mesh::material`) so the shader can add bark, grain, weave, bricks and so on, and any prop can get
+//! moss or snow on top with `MeshData::with_overlay`. Sizes are in meters, standing on y = 0.
+
+use engine::glam::{Quat, Vec3};
+use engine::mesh::{MeshData, material as mat};
+use worldgen::rng::Rng;
+
+use crate::assets::rgb;
+
+// --- building blocks ----------------------------------------------------------------------------------------
+
+/// Recomputes flat normals after moving vertices.
+fn renormal(m: &mut MeshData) {
+    for tri in m.vertices.chunks_mut(3) {
+        let p: Vec<Vec3> = tri.iter().map(|v| Vec3::from(v.pos)).collect();
+        let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+        for v in tri {
+            v.normal = n.into();
+        }
+    }
+}
+
+/// Pushes every vertex in or out by a noise of its position. Vertices at the same place move together, so the
+/// surface stays closed.
+fn lumpy(mut m: MeshData, amount: f32, seed: u64) -> MeshData {
+    for v in &mut m.vertices {
+        let p = Vec3::from(v.pos);
+        let key = (p * 1000.0).round();
+        let h = worldgen::rng::hash3(seed, key.x as i64 * 31 + key.y as i64, key.z as i64);
+        let k = 1.0 + (worldgen::rng::unit(h) - 0.5) * 2.0 * amount;
+        v.pos = (p * k).into();
+    }
+    renormal(&mut m);
+    m
+}
+
+/// A rounder sphere than the plain icosahedron: one subdivision step.
+fn ball(radius: f32, color: Vec3) -> MeshData {
+    let base = MeshData::icosphere(1.0, color);
+    let mut m = MeshData::default();
+    for tri in base.vertices.chunks(3) {
+        let (a, b, c) = (Vec3::from(tri[0].pos), Vec3::from(tri[1].pos), Vec3::from(tri[2].pos));
+        let (ab, bc, ca) = ((a + b).normalize(), (b + c).normalize(), (c + a).normalize());
+        for (x, y, z) in [(a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)] {
+            m.tri(x * radius, y * radius, z * radius, color);
+        }
+    }
+    m
+}
+
+fn place(m: &mut MeshData, part: MeshData, material: f32, rot: Quat, at: Vec3) {
+    m.append_transformed(&part.with_material(material), rot, 1.0, at, Vec3::ONE);
+}
+
+fn boxed(half: Vec3, color: u32) -> MeshData {
+    MeshData::cuboid(half, rgb(color))
+}
+
+/// A cylinder or cone from `a` to `b`.
+fn limb(m: &mut MeshData, a: Vec3, b: Vec3, r0: f32, r1: f32, sides: u32, color: Vec3, material: f32) {
+    let d = b - a;
+    let rot = Quat::from_rotation_arc(Vec3::Y, d.normalize());
+    place(m, MeshData::frustum(sides, r0, r1, d.length(), color), material, rot, a);
+}
+
+fn vary(c: u32, rng: &mut Rng, amount: f32) -> Vec3 {
+    rgb(c) * (1.0 - amount + rng.f32() * amount * 2.0)
+}
+
+// --- trees ----------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tree {
+    Oak,
+    Pine,
+    SnowyPine,
+    Birch,
+    Willow,
+    Dead,
+    Bush,
+}
+
+impl Tree {
+    pub const ALL: [Tree; 7] = [Tree::Oak, Tree::Pine, Tree::SnowyPine, Tree::Birch, Tree::Willow, Tree::Dead, Tree::Bush];
+}
+
+pub fn tree(kind: Tree, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x7EE);
+    let mut m = MeshData::default();
+    match kind {
+        Tree::Oak => {
+            let h = rng.range(3.0, 4.0);
+            let lean = Vec3::new(rng.range(-0.3, 0.3), 0.0, rng.range(-0.3, 0.3));
+            limb(&mut m, Vec3::ZERO, Vec3::Y * h + lean, 0.38, 0.24, 7, vary(0x5a4030, &mut rng, 0.1), mat::BARK);
+            for k in 0..3 {
+                let a = k as f32 * 2.1 + rng.f32();
+                let from = Vec3::Y * h * 0.75 + lean * 0.75;
+                let to = from + Vec3::new(a.cos() * 1.4, rng.range(0.6, 1.2), a.sin() * 1.4);
+                limb(&mut m, from, to, 0.14, 0.07, 5, rgb(0x5a4030), mat::BARK);
+            }
+            let top = Vec3::Y * (h + 1.0) + lean;
+            for k in 0..6 {
+                let a = k as f32 * 1.1 + rng.f32() * 0.8;
+                let r = if k == 0 { 0.0 } else { rng.range(0.9, 1.5) };
+                let at = top + Vec3::new(a.cos() * r, rng.range(-0.5, 0.8), a.sin() * r);
+                let blob = lumpy(MeshData::icosphere(rng.range(1.3, 2.0), vary(0x4f8a3a, &mut rng, 0.12)), 0.2, seed + k);
+                place(&mut m, blob, mat::LEAVES, Quat::IDENTITY, at);
+            }
+        }
+        Tree::Pine | Tree::SnowyPine => {
+            let tiers = rng.int(4, 6);
+            let trunk = rng.range(1.0, 1.6);
+            limb(&mut m, Vec3::ZERO, Vec3::Y * (trunk + 1.0), 0.24, 0.14, 6, rgb(0x4a3424), mat::BARK);
+            let mut y = trunk;
+            let mut r = rng.range(1.9, 2.4);
+            let start = m.vertices.len();
+            for t in 0..tiers {
+                let hgt = rng.range(1.6, 2.1);
+                let last = t == tiers - 1;
+                let cone = MeshData::frustum(8, r, if last { 0.0 } else { r * 0.28 }, hgt * if last { 1.4 } else { 1.0 }, vary(0x2f5a35, &mut rng, 0.1));
+                let twist = Quat::from_rotation_y(rng.range(0.0, 1.0));
+                place(&mut m, lumpy(cone, 0.08, seed + t as u64), mat::LEAVES, twist, Vec3::Y * y);
+                y += hgt * 0.62;
+                r *= 0.76;
+            }
+            if kind == Tree::SnowyPine {
+                m.set_material_from(start, mat::LEAVES + mat::SNOW);
+            }
+        }
+        Tree::Birch => {
+            let h = rng.range(5.0, 7.0);
+            let lean = Vec3::new(rng.range(-0.4, 0.4), 0.0, rng.range(-0.4, 0.4));
+            limb(&mut m, Vec3::ZERO, Vec3::Y * h + lean, 0.17, 0.08, 6, rgb(0xe9e5dc), mat::BARK);
+            for k in 0..4 {
+                let t = 0.55 + k as f32 * 0.12;
+                let at = (Vec3::Y * h + lean) * t + Vec3::new(rng.range(-0.6, 0.6), 0.6, rng.range(-0.6, 0.6));
+                let blob = lumpy(MeshData::icosphere(1.05, vary(0x7fb04a, &mut rng, 0.12)), 0.2, seed + k).scaled(Vec3::new(rng.range(0.8, 1.1), 1.35, rng.range(0.8, 1.1)));
+                place(&mut m, blob, mat::LEAVES, Quat::IDENTITY, at);
+            }
+        }
+        Tree::Willow => {
+            let h = rng.range(2.2, 2.8);
+            limb(&mut m, Vec3::ZERO, Vec3::Y * h, 0.45, 0.32, 7, rgb(0x4e4030), mat::BARK);
+            let crown = Vec3::Y * (h + 0.8);
+            let dome = lumpy(ball(2.6, rgb(0x6f8f3a)), 0.12, seed).scaled(Vec3::new(1.0, 0.55, 1.0));
+            place(&mut m, dome, mat::LEAVES, Quat::IDENTITY, crown);
+            // Hanging curtains of thin branches around the rim.
+            for k in 0..14 {
+                let a = k as f32 / 14.0 * std::f32::consts::TAU + rng.f32() * 0.2;
+                let rim = crown + Vec3::new(a.cos() * 2.35, -0.2, a.sin() * 2.35);
+                let len = rng.range(1.6, 2.6);
+                let strand = boxed(Vec3::new(0.16, len / 2.0, 0.05), 0x7a9a42);
+                place(&mut m, strand, mat::LEAVES, Quat::from_rotation_y(-a), rim - Vec3::Y * len / 2.0);
+            }
+        }
+        Tree::Dead => {
+            let h = rng.range(3.5, 5.0);
+            let color = rgb(0x6a5a48);
+            limb(&mut m, Vec3::ZERO, Vec3::Y * h, 0.28, 0.1, 6, color, mat::BARK);
+            for k in 0..5 {
+                let a = k as f32 * 1.3 + rng.f32();
+                let from = Vec3::Y * h * rng.range(0.45, 0.9);
+                let to = from + Vec3::new(a.cos() * rng.range(1.0, 1.8), rng.range(0.4, 1.4), a.sin() * rng.range(1.0, 1.8));
+                limb(&mut m, from, to, 0.1, 0.03, 4, color, mat::BARK);
+                let tip = to + Vec3::new(rng.range(-0.6, 0.6), rng.range(0.3, 0.8), rng.range(-0.6, 0.6));
+                limb(&mut m, (from + to) / 2.0, tip, 0.05, 0.015, 4, color, mat::BARK);
+            }
+        }
+        Tree::Bush => {
+            for k in 0..3 {
+                let at = Vec3::new(rng.range(-0.5, 0.5), 0.45, rng.range(-0.5, 0.5));
+                let blob = lumpy(MeshData::icosphere(rng.range(0.6, 0.85), vary(0x4a7a35, &mut rng, 0.12)), 0.2, seed + k).scaled(Vec3::new(1.0, 0.75, 1.0));
+                place(&mut m, blob, mat::LEAVES, Quat::IDENTITY, at);
+            }
+        }
+    }
+    m.without_bottoms()
+}
+
+// --- rocks and wood ---------------------------------------------------------------------------------------
+
+/// A boulder about `size` meters across. Add moss or snow with `with_overlay`.
+pub fn rock(size: f32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x40C);
+    let squash = Vec3::new(rng.range(0.85, 1.2), rng.range(0.55, 0.8), rng.range(0.85, 1.2));
+    let m = lumpy(ball(size / 2.0, vary(0x7d776f, &mut rng, 0.08)), 0.22, seed).scaled(squash);
+    m.with_material(mat::ROCK).translated(Vec3::Y * size * 0.25)
+}
+
+/// Fallen log lying along x, with broken branch stubs.
+pub fn log(length: f32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x106);
+    let r = rng.range(0.22, 0.34);
+    let mut m = MeshData::default();
+    let bark = vary(0x5e4632, &mut rng, 0.1);
+    limb(&mut m, Vec3::new(-length / 2.0, r, 0.0), Vec3::new(length / 2.0, r, 0.0), r, r * 0.85, 8, bark, mat::BARK);
+    // Cut ends show the lighter wood.
+    for (x, side) in [(-length / 2.0, -1.0f32), (length / 2.0, 1.0)] {
+        let cap = MeshData::frustum(8, r * if side > 0.0 { 0.85 } else { 1.0 } * 0.92, 0.0, 0.02, rgb(0xb08a5a));
+        place(&mut m, cap, mat::WOOD, Quat::from_rotation_z(-side * std::f32::consts::FRAC_PI_2), Vec3::new(x, r, 0.0));
+    }
+    for k in 0..2 {
+        let x = rng.range(-length / 3.0, length / 3.0);
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        let from = Vec3::new(x, r, 0.0) + Vec3::new(0.0, a.sin() * r, a.cos() * r) * 0.8;
+        let to = from + Vec3::new(rng.range(-0.2, 0.2), a.sin() * 0.5, a.cos() * 0.5);
+        limb(&mut m, from, to, 0.07, 0.04, 4, bark, mat::BARK);
+        let _ = k;
+    }
+    m
+}
+
+/// Six logs stacked 3, 2, 1.
+pub fn log_pile(seed: u64) -> MeshData {
+    let mut m = MeshData::default();
+    let mut k = 0;
+    for (row, count) in [3, 2, 1].into_iter().enumerate() {
+        for i in 0..count {
+            let z = (i as f32 - (count - 1) as f32 / 2.0) * 0.56;
+            m.append(&log(2.2, seed + k).translated(Vec3::new(0.0, row as f32 * 0.46, z)));
+            k += 1;
+        }
+    }
+    m
+}
+
+/// A barrel with bulging staves and iron hoops.
+pub fn barrel(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xBA2);
+    let wood = vary(0x8a6440, &mut rng, 0.1);
+    let mut m = MeshData::default();
+    let profile = [(0.0, 0.3), (0.25, 0.36), (0.6, 0.36), (0.85, 0.3)];
+    for w in profile.windows(2) {
+        let ((y0, r0), (y1, r1)) = (w[0], w[1]);
+        place(&mut m, MeshData::frustum(12, r0, r1, y1 - y0, wood), mat::WOOD, Quat::IDENTITY, Vec3::Y * y0);
+    }
+    place(&mut m, MeshData::frustum(12, 0.28, 0.28, 0.01, rgb(0x6a4a2c)), mat::WOOD, Quat::IDENTITY, Vec3::Y * 0.85);
+    for y in [0.06, 0.3, 0.55, 0.78] {
+        let r = if (0.2..0.65).contains(&y) { 0.37 } else { 0.32 };
+        place(&mut m, MeshData::frustum(12, r, r, 0.035, rgb(0x3c3c40)), mat::METAL, Quat::IDENTITY, Vec3::Y * y);
+    }
+    m.without_bottoms()
+}
+
+// --- trade and craft ----------------------------------------------------------------------------------------------
+
+/// A plank crate 0.7 m on a side: board faces, darker battens on every edge and a cross brace on each side.
+pub fn crate_box(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xC2A7);
+    let wood = vary(0x9a7040, &mut rng, 0.1);
+    let dark = wood * 0.7;
+    let (h, e) = (0.35f32, 0.04f32);
+    let mut m = MeshData::default();
+    place(&mut m, MeshData::cuboid(Vec3::splat(h - 0.01), wood), mat::WOOD, Quat::IDENTITY, Vec3::Y * h);
+    let o = h - e + 0.012;
+    for sx in [-1.0f32, 1.0] {
+        for sz in [-1.0f32, 1.0] {
+            place(&mut m, MeshData::cuboid(Vec3::new(e, h, e), dark), mat::WOOD, Quat::IDENTITY, Vec3::new(sx * o, h, sz * o));
+        }
+    }
+    for y in [e, 2.0 * h - e] {
+        for s in [-1.0f32, 1.0] {
+            place(&mut m, MeshData::cuboid(Vec3::new(h, e, e), dark), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, y, s * o));
+            place(&mut m, MeshData::cuboid(Vec3::new(e, e, h), dark), mat::WOOD, Quat::IDENTITY, Vec3::new(s * o, y, 0.0));
+        }
+    }
+    let diag = (h - 2.0 * e) * std::f32::consts::SQRT_2;
+    for s in [-1.0f32, 1.0] {
+        let tilt = s * std::f32::consts::FRAC_PI_4;
+        place(&mut m, MeshData::cuboid(Vec3::new(diag, 0.035, 0.015), dark), mat::WOOD, Quat::from_rotation_z(tilt), Vec3::new(0.0, h, s * (h + 0.006)));
+        place(&mut m, MeshData::cuboid(Vec3::new(0.015, 0.035, diag), dark), mat::WOOD, Quat::from_rotation_x(tilt), Vec3::new(s * (h + 0.006), h, 0.0));
+    }
+    m
+}
+
+/// A smith's anvil on a tree stump, the horn along +x and a hammer lying on the face. About 0.87 m tall.
+pub fn anvil() -> MeshData {
+    let mut m = MeshData::default();
+    place(&mut m, MeshData::frustum(9, 0.3, 0.26, 0.45, rgb(0x6a4a2c)), mat::BARK, Quat::IDENTITY, Vec3::ZERO);
+    place(&mut m, MeshData::frustum(9, 0.255, 0.255, 0.012, rgb(0xa08058)), mat::WOOD, Quat::IDENTITY, Vec3::Y * 0.45);
+    let (iron, face) = (rgb(0x34343a), rgb(0x5a5a62));
+    let y = 0.46;
+    for (half, at, color) in [
+        (Vec3::new(0.2, 0.05, 0.14), 0.05, iron),
+        (Vec3::new(0.1, 0.07, 0.08), 0.17, iron),
+        (Vec3::new(0.24, 0.05, 0.11), 0.29, iron),
+        (Vec3::new(0.26, 0.035, 0.11), 0.375, face),
+    ] {
+        place(&mut m, MeshData::cuboid(half, color), mat::METAL, Quat::IDENTITY, Vec3::Y * (y + at));
+    }
+    limb(&mut m, Vec3::new(0.25, y + 0.37, 0.0), Vec3::new(0.54, y + 0.39, 0.0), 0.085, 0.0, 6, iron, mat::METAL);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.08, 0.035, 0.07), iron), mat::METAL, Quat::IDENTITY, Vec3::new(-0.32, y + 0.375, 0.0));
+    limb(&mut m, Vec3::new(-0.16, y + 0.425, 0.04), Vec3::new(0.12, y + 0.43, 0.08), 0.015, 0.015, 5, rgb(0x7a5634), mat::WOOD);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.035, 0.03, 0.065), face), mat::METAL, Quat::from_rotation_y(-0.14), Vec3::new(0.14, y + 0.44, 0.08));
+    m
+}
+
+/// A grindstone in a wooden frame with a crank, over a little water trough.
+pub fn grindstone() -> MeshData {
+    let mut m = MeshData::default();
+    let wood = rgb(0x6e4a2c);
+    for z in [-0.18f32, 0.18] {
+        for x in [-0.3f32, 0.3] {
+            limb(&mut m, Vec3::new(x, 0.0, z), Vec3::new(x * 0.2, 0.62, z), 0.03, 0.03, 4, wood, mat::WOOD);
+        }
+    }
+    place(&mut m, MeshData::cuboid(Vec3::new(0.3, 0.07, 0.12), rgb(0x5e4028)), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 0.2, 0.0));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.26, 0.02, 0.09), rgb(0x2a3a44)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, 0.27, 0.0));
+    let wheel = MeshData::frustum(14, 0.33, 0.33, 0.1, rgb(0x9a948a));
+    place(&mut m, wheel, mat::ROCK, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), Vec3::new(0.0, 0.58, -0.05));
+    limb(&mut m, Vec3::new(0.0, 0.58, -0.25), Vec3::new(0.0, 0.58, 0.25), 0.025, 0.025, 5, rgb(0x34343a), mat::METAL);
+    limb(&mut m, Vec3::new(0.0, 0.58, 0.25), Vec3::new(0.0, 0.42, 0.27), 0.02, 0.02, 4, rgb(0x34343a), mat::METAL);
+    limb(&mut m, Vec3::new(0.0, 0.42, 0.27), Vec3::new(0.0, 0.42, 0.38), 0.025, 0.025, 5, wood, mat::WOOD);
+    m
+}
+
+/// A market stall facing +z: posts, a counter with a paneled front, goods on it and a striped awning with a
+/// scalloped edge. `goods`: 0 produce, 1 bread, 2 cloth, 3 pottery.
+pub fn stall(cloth: u32, goods: u8, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x57A1);
+    let wood = vary(0x7a5634, &mut rng, 0.08);
+    let mut m = MeshData::default();
+    let (hx, hz) = (1.3f32, 0.95f32);
+    for (x, z, h) in [(-hx, hz, 2.15f32), (hx, hz, 2.15), (-hx, -hz, 2.55), (hx, -hz, 2.55)] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.05, h / 2.0, 0.05), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(x, h / 2.0, z));
+    }
+    let top = 0.92;
+    place(&mut m, MeshData::cuboid(Vec3::new(hx + 0.06, 0.03, 0.4), wood * 1.08), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, top, hz - 0.38));
+    place(&mut m, MeshData::cuboid(Vec3::new(hx, top / 2.0 - 0.02, 0.02), wood * 0.85), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, top / 2.0, hz));
+    for s in [-1.0f32, 1.0] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.02, top / 2.0 - 0.02, 0.38), wood * 0.85), mat::WOOD, Quat::IDENTITY, Vec3::new(s * hx, top / 2.0, hz - 0.38));
+    }
+    place(&mut m, MeshData::cuboid(Vec3::new(hx - 0.05, 0.02, 0.2), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 1.35, -hz + 0.22));
+
+    // Awning: stripes sloping down to the front, then a scalloped valance.
+    let cream = rgb(0xeee4cc);
+    let color = rgb(cloth);
+    let (yb, yf, zb, zf) = (2.6f32, 2.2f32, -hz - 0.1, hz + 0.5);
+    let len = ((zf - zb).powi(2) + (yb - yf).powi(2)).sqrt();
+    let angle = (yb - yf).atan2(zf - zb);
+    let n = 7;
+    let w = 2.0 * (hx + 0.15) / n as f32;
+    for i in 0..n {
+        let x = -(hx + 0.15) + (i as f32 + 0.5) * w;
+        let c = if i % 2 == 0 { color } else { cream };
+        place(&mut m, MeshData::cuboid(Vec3::new(w / 2.0, 0.015, len / 2.0), c), mat::CLOTH, Quat::from_rotation_x(angle), Vec3::new(x, (yb + yf) / 2.0 + 0.04, (zb + zf) / 2.0));
+    }
+    place(&mut m, MeshData::cuboid(Vec3::new(hx + 0.15, 0.06, 0.012), color), mat::CLOTH, Quat::IDENTITY, Vec3::new(0.0, yf - 0.02, zf));
+    let from = m.vertices.len();
+    for i in 0..n * 2 {
+        let (xa, xb) = (-(hx + 0.15) + i as f32 * w / 2.0, -(hx + 0.15) + (i + 1) as f32 * w / 2.0);
+        let c = if (i / 2) % 2 == 0 { color } else { cream };
+        let (a, b, t) = (Vec3::new(xa, yf - 0.07, zf), Vec3::new(xb, yf - 0.07, zf), Vec3::new((xa + xb) / 2.0, yf - 0.22, zf));
+        m.tri(a, t, b, c);
+        m.tri(a, b, t, c);
+    }
+    m.set_material_from(from, mat::CLOTH);
+
+    // Goods on the counter.
+    let on = |x: f32, z: f32| Vec3::new(x, top + 0.03, hz - 0.38 + z);
+    match goods {
+        0 => {
+            for (k, x) in [-0.8f32, 0.0, 0.8].into_iter().enumerate() {
+                place(&mut m, MeshData::frustum(8, 0.2, 0.24, 0.12, rgb(0xa08050)), mat::WOOD, Quat::IDENTITY, on(x, 0.0));
+                let fruit = [0xb8302a, 0x7aa83a, 0xe08a2a][k];
+                for j in 0..7 {
+                    let a = j as f32 * 0.9 + k as f32;
+                    let r = if j == 0 { 0.0 } else { 0.12 };
+                    place(&mut m, ball(0.055, rgb(fruit) * rng.range(0.85, 1.1)), mat::PLAIN, Quat::IDENTITY, on(x + a.cos() * r, a.sin() * r) + Vec3::Y * if j == 0 { 0.17 } else { 0.12 });
+                }
+            }
+        }
+        1 => {
+            for k in 0..9 {
+                let p = on(-1.0 + k as f32 * 0.25, if k % 2 == 0 { -0.1 } else { 0.12 });
+                let loaf = lumpy(ball(1.0, rgb(0xc89a58) * rng.range(0.85, 1.05)), 0.08, seed + k).scaled(Vec3::new(0.12, 0.07, 0.08));
+                place(&mut m, loaf, mat::PLAIN, Quat::from_rotation_y(rng.range(-0.4, 0.4)), p + Vec3::Y * 0.06);
+            }
+        }
+        2 => {
+            let colors = [0x8a2a24, 0x2a4a8a, 0xd8c890, 0x3a6a3a, 0x6a3a6a, 0xc08a3a];
+            for k in 0..6 {
+                let bolt = MeshData::frustum(8, 0.075, 0.075, 0.55, rgb(colors[k]));
+                place(&mut m, bolt, mat::CLOTH, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), on(-1.0 + k as f32 * 0.4, -0.27) + Vec3::Y * 0.075);
+            }
+        }
+        _ => {
+            for k in 0..6 {
+                let c = rgb([0xa0583a, 0x7a6a5a, 0x8a4a2a][k % 3]) * rng.range(0.9, 1.1);
+                let p = on(-1.0 + k as f32 * 0.4, 0.0);
+                place(&mut m, MeshData::frustum(8, 0.07, 0.12, 0.12, c), mat::PLAIN, Quat::IDENTITY, p);
+                place(&mut m, MeshData::frustum(8, 0.12, 0.05, 0.14, c), mat::PLAIN, Quat::IDENTITY, p + Vec3::Y * 0.12);
+                place(&mut m, MeshData::frustum(8, 0.05, 0.06, 0.06, c), mat::PLAIN, Quat::IDENTITY, p + Vec3::Y * 0.26);
+            }
+        }
+    }
+    m.append(&crate_box(seed).scaled(Vec3::splat(0.75)).translated(Vec3::new(-0.6, 0.0, -0.45)));
+    m.append(&sack(seed + 1).translated(Vec3::new(0.5, 0.0, -0.5)));
+    m
+}
+
+/// A barrel on its side in a cradle, its tap towards +z.
+pub fn keg(seed: u64) -> MeshData {
+    let mut m = MeshData::default();
+    m.append_transformed(&barrel(seed), Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), 1.0, Vec3::new(0.0, 0.42, -0.425), Vec3::ONE);
+    let wood = rgb(0x5e4028);
+    for z in [-0.25f32, 0.25] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.4, 0.06, 0.06), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 0.06, z));
+        for x in [-0.3f32, 0.3] {
+            place(&mut m, MeshData::cuboid(Vec3::new(0.06, 0.08, 0.06), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(x, 0.18, z));
+        }
+    }
+    let brass = rgb(0xb08a3a);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.03, 0.03, 0.06), brass), mat::METAL, Quat::IDENTITY, Vec3::new(0.0, 0.25, 0.47));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.02, 0.05, 0.02), brass), mat::METAL, Quat::IDENTITY, Vec3::new(0.0, 0.21, 0.52));
+    m
+}
+
+/// A tied burlap sack, about 0.65 m tall.
+pub fn sack(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x5AC);
+    let cloth = vary(0xb09a70, &mut rng, 0.08);
+    let mut body = lumpy(ball(1.0, cloth), 0.1, seed).scaled(Vec3::new(0.24, 0.3, 0.2));
+    renormal(&mut body);
+    let mut m = MeshData::default();
+    place(&mut m, body, mat::CLOTH, Quat::from_rotation_y(rng.range(0.0, std::f32::consts::TAU)), Vec3::Y * 0.27);
+    place(&mut m, MeshData::frustum(6, 0.08, 0.05, 0.1, cloth * 0.92), mat::CLOTH, Quat::IDENTITY, Vec3::Y * 0.52);
+    place(&mut m, MeshData::frustum(6, 0.056, 0.056, 0.025, rgb(0x6a5a3a)), mat::PLAIN, Quat::IDENTITY, Vec3::Y * 0.56);
+    place(&mut m, MeshData::frustum(6, 0.05, 0.08, 0.06, cloth * 0.92), mat::CLOTH, Quat::IDENTITY, Vec3::Y * 0.6);
+    m
+}
+
+/// Lumps of ore with bits of metal glinting in them, for carts and piles.
+fn ore_lumps(m: &mut MeshData, half: Vec3, at: Vec3, seed: u64) {
+    let mut rng = Rng::new(seed ^ 0x04E);
+    let mut heap = lumpy(ball(1.0, rgb(0x4a4642)), 0.25, seed).scaled(half);
+    renormal(&mut heap);
+    place(m, heap, mat::ROCK, Quat::IDENTITY, at);
+    let metals = [0xd0a040, 0xc06a3a, 0x9ab0c0];
+    for k in 0..(half.x * half.z * 40.0) as usize + 4 {
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        let r = rng.range(0.0, 0.85);
+        let y = half.y * (1.0 - r * r).max(0.0).sqrt();
+        let p = at + Vec3::new(a.cos() * r * half.x, y, a.sin() * r * half.z);
+        let nugget = MeshData::cuboid(Vec3::splat(rng.range(0.025, 0.05)), rgb(metals[k % 3]));
+        place(m, nugget, mat::METAL, Quat::from_rotation_y(a), p);
+    }
+}
+
+/// A mine cart full of ore on four iron wheels, for rails 1 m apart along z.
+pub fn ore_cart(seed: u64) -> MeshData {
+    let mut m = MeshData::default();
+    let (wood, iron) = (rgb(0x5e4028), rgb(0x34343a));
+    for x in [-0.5f32, 0.5] {
+        for z in [-0.42f32, 0.42] {
+            let wheel = MeshData::frustum(10, 0.2, 0.2, 0.06, iron);
+            place(&mut m, wheel, mat::METAL, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(x + x.signum() * 0.03, 0.2, z));
+        }
+    }
+    for z in [-0.42f32, 0.42] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.5, 0.025, 0.025), iron), mat::METAL, Quat::IDENTITY, Vec3::new(0.0, 0.2, z));
+    }
+    let shape = |r0: f32, r1: f32, h: f32, c: Vec3| MeshData::frustum(4, r0, r1, h, c).scaled(Vec3::new(0.85, 1.0, 1.15));
+    let turn = Quat::from_rotation_y(std::f32::consts::FRAC_PI_4);
+    place(&mut m, shape(0.6, 0.75, 0.5, wood), mat::WOOD, turn, Vec3::Y * 0.28);
+    for (y, r) in [(0.3f32, 0.625f32), (0.7, 0.735)] {
+        place(&mut m, shape(r + 0.02, r + 0.02, 0.05, iron), mat::METAL, turn, Vec3::Y * y);
+    }
+    ore_lumps(&mut m, Vec3::new(0.38, 0.17, 0.5), Vec3::Y * 0.76, seed);
+    m
+}
+
+/// A heap of ore beside a mine.
+pub fn ore_pile(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x9E);
+    let mut m = MeshData::default();
+    ore_lumps(&mut m, Vec3::new(1.0, 0.55, 0.95), Vec3::Y * 0.05, seed);
+    for k in 0..8 {
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        let r = rng.range(0.9, 1.25);
+        let size = rng.range(0.15, 0.3);
+        let mut lump = lumpy(ball(size, rgb(0x55504a)), 0.25, seed + k);
+        renormal(&mut lump);
+        place(&mut m, lump, mat::ROCK, Quat::IDENTITY, Vec3::new(a.cos() * r, size * 0.6, a.sin() * r));
+    }
+    m
+}
+
+// --- lights ---------------------------------------------------------------------------------------------------
+
+/// A street lamp: stone foot, iron post and arm, and a glass lantern. The light itself is placed separately.
+pub fn lamp_post() -> MeshData {
+    let mut m = MeshData::default();
+    place(&mut m, boxed(Vec3::new(0.22, 0.2, 0.22), 0x8e8a82), mat::STONE_WALL, Quat::IDENTITY, Vec3::Y * 0.2);
+    place(&mut m, boxed(Vec3::new(0.06, 1.4, 0.06), 0x2e2e32), mat::METAL, Quat::IDENTITY, Vec3::Y * 1.8);
+    place(&mut m, boxed(Vec3::new(0.35, 0.04, 0.04), 0x2e2e32), mat::METAL, Quat::IDENTITY, Vec3::new(0.3, 3.1, 0.0));
+    m.append(&lantern().translated(Vec3::new(0.6, 2.62, 0.0)));
+    m
+}
+
+/// A hanging lantern: iron cap and frame, glass sides, a glowing core. About 0.45 m tall, top at y = 0.45.
+pub fn lantern() -> MeshData {
+    let mut m = MeshData::default();
+    let iron = 0x2e2e32;
+    place(&mut m, MeshData::frustum(4, 0.2, 0.05, 0.12, rgb(iron)), mat::METAL, Quat::from_rotation_y(std::f32::consts::FRAC_PI_4), Vec3::Y * 0.33);
+    place(&mut m, boxed(Vec3::new(0.15, 0.02, 0.15), iron), mat::METAL, Quat::IDENTITY, Vec3::Y * 0.02);
+    for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        place(&mut m, boxed(Vec3::new(0.015, 0.15, 0.015), iron), mat::METAL, Quat::IDENTITY, Vec3::new(x * 0.13, 0.18, z * 0.13));
+    }
+    place(&mut m, boxed(Vec3::new(0.12, 0.14, 0.12), 0xd8c89a), mat::GLASS, Quat::IDENTITY, Vec3::Y * 0.18);
+    m.append(&boxed(Vec3::new(0.05, 0.08, 0.05), 0xffd27a).glowing().translated(Vec3::Y * 0.16));
+    m
+}
+
+/// A wall torch: iron bracket against the wall (at -z), wooden shaft, pitch-soaked wrap and a flame.
+pub fn torch() -> MeshData {
+    let mut m = MeshData::default();
+    let iron = 0x2e2e32;
+    place(&mut m, boxed(Vec3::new(0.06, 0.1, 0.02), iron), mat::METAL, Quat::IDENTITY, Vec3::new(0.0, 0.0, -0.18));
+    place(&mut m, boxed(Vec3::new(0.02, 0.02, 0.1), iron), mat::METAL, Quat::IDENTITY, Vec3::new(0.0, 0.0, -0.08));
+    let tilt = Quat::from_rotation_x(0.35);
+    place(&mut m, MeshData::frustum(6, 0.025, 0.035, 0.45, rgb(0x6a4a2c)), mat::WOOD, tilt, Vec3::new(0.0, -0.22, -0.02));
+    place(&mut m, MeshData::frustum(6, 0.05, 0.045, 0.1, rgb(0x2a2018)), mat::CLOTH, tilt, tilt * Vec3::new(0.0, 0.42, 0.0) + Vec3::new(0.0, -0.22, -0.02));
+    flame(&mut m, tilt * Vec3::new(0.0, 0.52, 0.0) + Vec3::new(0.0, -0.22, -0.02), 1.0);
+    m
+}
+
+/// A flickering-looking flame: nested glowing cones.
+pub fn flame(m: &mut MeshData, at: Vec3, size: f32) {
+    for (r, h, c, turn) in [(0.07, 0.26, 0xff6a1a, 0.0), (0.05, 0.2, 0xffa53a, 0.4), (0.03, 0.13, 0xfff0a0, 0.9)] {
+        let cone = MeshData::frustum(5, r * size, 0.0, h * size, rgb(c)).glowing();
+        m.append_transformed(&cone, Quat::from_rotation_y(turn), 1.0, at, Vec3::ONE);
+    }
+}
+
+/// Where a torch's flame is, for placing its light.
+pub const TORCH_FLAME: Vec3 = Vec3::new(0.0, 0.32, 0.17);
+
+// --- furniture -------------------------------------------------------------------------------------------------
+
+/// A plank table with legs and rails. `half` is half the top's size.
+pub fn table(half_x: f32, half_z: f32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x7AB);
+    let wood = vary(0x8a6440, &mut rng, 0.08);
+    let mut m = MeshData::default();
+    let top_y = 0.76;
+    let planks = 3;
+    for p in 0..planks {
+        let w = half_z * 2.0 / planks as f32;
+        let z = -half_z + w * (p as f32 + 0.5);
+        place(&mut m, MeshData::cuboid(Vec3::new(half_x, 0.025, w / 2.0 - 0.006), wood * (0.95 + 0.1 * rng.f32())), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, top_y, z));
+    }
+    for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.04, top_y / 2.0, 0.04), wood * 0.85), mat::WOOD, Quat::IDENTITY, Vec3::new(x * (half_x - 0.08), top_y / 2.0, z * (half_z - 0.08)));
+    }
+    for z in [-1.0, 1.0] {
+        place(&mut m, MeshData::cuboid(Vec3::new(half_x - 0.1, 0.05, 0.02), wood * 0.8), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, top_y - 0.08, z * (half_z - 0.08)));
+    }
+    m
+}
+
+/// A wooden bed along z with the head at -z: frame, headboard, mattress, pillow and a blanket.
+pub fn bed(blanket: u32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xBED);
+    let wood = vary(0x6e4a2c, &mut rng, 0.08);
+    let (hx, hz) = (0.5, 1.05);
+    let mut m = MeshData::default();
+    for (x, z, h) in [(-hx, -hz, 0.95), (hx, -hz, 0.95), (-hx, hz, 0.55), (hx, hz, 0.55)] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.05, h / 2.0, 0.05), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(x, h / 2.0, z));
+    }
+    place(&mut m, MeshData::cuboid(Vec3::new(hx, 0.18, 0.03), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 0.68, -hz));
+    place(&mut m, MeshData::cuboid(Vec3::new(hx, 0.1, 0.03), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 0.4, hz));
+    for x in [-hx, hx] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.03, 0.08, hz), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(x, 0.32, 0.0));
+    }
+    place(&mut m, MeshData::cuboid(Vec3::new(hx - 0.04, 0.09, hz - 0.04), rgb(0xd8ccb0)), mat::CLOTH, Quat::IDENTITY, Vec3::Y * 0.47);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.3, 0.06, 0.16), rgb(0xf0ebe0)), mat::CLOTH, Quat::from_rotation_x(-0.15), Vec3::new(0.0, 0.62, -hz + 0.25));
+    // Blanket over the lower two thirds, hanging over the sides, with a folded band at the top.
+    let b = rgb(blanket);
+    place(&mut m, MeshData::cuboid(Vec3::new(hx + 0.02, 0.025, hz * 0.62), b), mat::CLOTH, Quat::IDENTITY, Vec3::new(0.0, 0.575, hz * 0.36));
+    for x in [-1.0f32, 1.0] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.015, 0.16, hz * 0.62), b * 0.9), mat::CLOTH, Quat::IDENTITY, Vec3::new(x * (hx + 0.04), 0.44, hz * 0.36));
+    }
+    place(&mut m, MeshData::cuboid(Vec3::new(hx + 0.025, 0.03, 0.09), rgb(0xf0ebe0)), mat::CLOTH, Quat::IDENTITY, Vec3::new(0.0, 0.6, -hz * 0.22));
+    m
+}
+
+pub use worldgen::blueprint::CarpetPrint as Print;
+#[cfg(test)]
+use worldgen::blueprint::CARPET_COLORS;
+
+/// A carpet lying on y = 0, `half_x` by `half_z`, in three colors (field, border, accent) with a print and fringes.
+pub fn carpet(half_x: f32, half_z: f32, colors: [u32; 3], print: Print) -> MeshData {
+    let [field, border, accent] = colors.map(rgb);
+    let mut m = MeshData::default();
+    let mut layer = 0.0;
+    let mut quad = |m: &mut MeshData, x0: f32, z0: f32, x1: f32, z1: f32, c: Vec3| {
+        layer += 0.0015;
+        let y = 0.012 + layer;
+        m.quad(Vec3::new(x0, y, z1), Vec3::new(x1, y, z1), Vec3::new(x1, y, z0), Vec3::new(x0, y, z0), c);
+    };
+    // Base with a little thickness.
+    m.append(&MeshData::cuboid(Vec3::new(half_x, 0.006, half_z), field * 0.8).translated(Vec3::Y * 0.006));
+    quad(&mut m, -half_x, -half_z, half_x, half_z, border);
+    let b = half_x.min(half_z) * 0.16;
+    quad(&mut m, -half_x + b, -half_z + b, half_x - b, half_z - b, accent);
+    let b2 = b + 0.04;
+    let (fx, fz) = (half_x - b2, half_z - b2);
+    quad(&mut m, -fx, -fz, fx, fz, field);
+    let diamond = |m: &mut MeshData, cx: f32, cz: f32, rx: f32, rz: f32, c: Vec3, y: f32| {
+        let p = |x: f32, z: f32| Vec3::new(cx + x, y, cz + z);
+        m.quad(p(-rx, 0.0), p(0.0, rz), p(rx, 0.0), p(0.0, -rz), c);
+    };
+    match print {
+        Print::Plain => {}
+        Print::Stripes => {
+            let n = 7;
+            for k in 0..n {
+                if k % 2 == 1 {
+                    let z0 = -fz + 2.0 * fz * k as f32 / n as f32;
+                    quad(&mut m, -fx, z0, fx, z0 + 2.0 * fz / n as f32, if k % 4 == 1 { border } else { accent });
+                }
+            }
+        }
+        Print::Diamonds => {
+            let n = ((fz * 2.0) / (fx * 0.9)).round().max(1.0) as i32;
+            for k in 0..n {
+                let cz = -fz + (k as f32 + 0.5) * 2.0 * fz / n as f32;
+                diamond(&mut m, 0.0, cz, fx * 0.75, fz / n as f32 * 0.85, border, 0.03);
+                diamond(&mut m, 0.0, cz, fx * 0.35, fz / n as f32 * 0.42, accent, 0.032);
+            }
+        }
+        Print::Medallion => {
+            for (k, c) in [(1.0, accent), (0.7, border), (0.42, field), (0.2, accent)].into_iter().enumerate() {
+                diamond(&mut m, 0.0, 0.0, fx * 0.85 * c.0, fz * 0.6 * c.0, c.1, 0.03 + k as f32 * 0.002);
+            }
+            for (cx, cz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                diamond(&mut m, cx * fx * 0.75, cz * fz * 0.82, fx * 0.14, fx * 0.14, border, 0.03);
+            }
+        }
+        Print::Checker => {
+            let s = fx * 2.0 / 5.0;
+            let rows = (fz * 2.0 / s).floor() as i32;
+            for r in 0..rows {
+                for c in 0..5 {
+                    if (r + c) % 2 == 0 {
+                        let (x0, z0) = (-fx + c as f32 * s, -fz + r as f32 * s);
+                        quad(&mut m, x0, z0, x0 + s, z0 + s, accent);
+                    }
+                }
+            }
+        }
+    }
+    // Fringes along the short ends.
+    let along_x = half_x > half_z;
+    let (len, across) = if along_x { (half_x, half_z) } else { (half_z, half_x) };
+    let count = (across * 2.0 / 0.05) as i32;
+    for side in [-1.0f32, 1.0] {
+        for k in 0..count {
+            let t = -across + (k as f32 + 0.5) * across * 2.0 / count as f32;
+            let p = if along_x { Vec3::new(side * (len + 0.05), 0.004, t) } else { Vec3::new(t, 0.004, side * (len + 0.05)) };
+            let half = if along_x { Vec3::new(0.05, 0.003, 0.007) } else { Vec3::new(0.007, 0.003, 0.05) };
+            m.append(&MeshData::cuboid(half, rgb(0xe8dcc0)).translated(p));
+        }
+    }
+    m.with_material(mat::CLOTH)
+}
+
+// --- building parts -------------------------------------------------------------------------------------------
+
+/// A window centered on the origin facing +z: frame, cross mullions, four glass panes and a sill.
+pub fn window(width: f32, height: f32, frame: u32) -> MeshData {
+    let mut m = MeshData::default();
+    let (hw, hh) = (width / 2.0, height / 2.0);
+    let t = 0.05;
+    let wood = rgb(frame);
+    for y in [-hh, hh] {
+        place(&mut m, MeshData::cuboid(Vec3::new(hw + t, t, 0.06), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, y, 0.0));
+    }
+    for x in [-hw, hw] {
+        place(&mut m, MeshData::cuboid(Vec3::new(t, hh, 0.06), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(x, 0.0, 0.0));
+    }
+    place(&mut m, MeshData::cuboid(Vec3::new(0.025, hh, 0.04), wood), mat::WOOD, Quat::IDENTITY, Vec3::ZERO);
+    place(&mut m, MeshData::cuboid(Vec3::new(hw, 0.025, 0.04), wood), mat::WOOD, Quat::IDENTITY, Vec3::ZERO);
+    place(&mut m, MeshData::cuboid(Vec3::new(hw, hh, 0.01), rgb(0x8fb4c8)), mat::GLASS, Quat::IDENTITY, Vec3::ZERO);
+    place(&mut m, MeshData::cuboid(Vec3::new(hw + 0.1, 0.035, 0.12), rgb(0x9a9184)), mat::STONE_WALL, Quat::IDENTITY, Vec3::new(0.0, -hh - 0.07, 0.06));
+    m
+}
+
+/// A dry stone field wall along x: a body of fitted stones with a row of capstones.
+pub fn stone_wall(length: f32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x5A11);
+    let mut m = MeshData::default();
+    place(&mut m, boxed(Vec3::new(length / 2.0, 0.42, 0.28), 0x9a9488), mat::STONE_WALL, Quat::IDENTITY, Vec3::Y * 0.42);
+    let mut x = -length / 2.0;
+    while x < length / 2.0 {
+        let w = rng.range(0.3, 0.55).min(length / 2.0 - x);
+        let cap = lumpy(MeshData::cuboid(Vec3::new(w / 2.0, 0.08, 0.3), vary(0x8e887c, &mut rng, 0.1)), 0.1, seed + (x * 100.0) as u64);
+        place(&mut m, cap, mat::ROCK + mat::MOSS, Quat::from_rotation_y(rng.range(-0.1, 0.1)), Vec3::new(x + w / 2.0, 0.9, 0.0));
+        x += w + 0.02;
+    }
+    m
+}
+
+/// A free standing piece of brick wall, to show the material.
+pub fn brick_wall(length: f32, height: f32) -> MeshData {
+    let mut m = MeshData::default();
+    place(&mut m, boxed(Vec3::new(length / 2.0, height / 2.0, 0.15), 0xa0523c), mat::BRICKS, Quat::IDENTITY, Vec3::Y * height / 2.0);
+    place(&mut m, boxed(Vec3::new(length / 2.0 + 0.04, 0.05, 0.19), 0x9a9184), mat::STONE_WALL, Quat::IDENTITY, Vec3::Y * (height + 0.05));
+    m
+}
+
+/// A flat square of ground in a material, for the gallery.
+pub fn ground_patch(half: f32, color: u32, material: f32) -> MeshData {
+    let mut m = MeshData::default();
+    let p = |x: f32, z: f32| Vec3::new(x, 0.02, z);
+    m.quad(p(-half, half), p(half, half), p(half, -half), p(-half, -half), rgb(color));
+    m.with_material(material)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn props_are_built_and_closed() {
+        for t in Tree::ALL {
+            let m = tree(t, 3);
+            assert!(!m.is_empty(), "{t:?}");
+            assert!(m.vertices.iter().all(|v| v.pos.iter().all(|c| c.is_finite())));
+        }
+        for p in Print::ALL {
+            assert!(!carpet(1.0, 1.6, CARPET_COLORS[0], p).is_empty());
+        }
+        assert!(!barrel(1).is_empty() && !bed(0x8a2a24, 1).is_empty() && !table(0.8, 0.5, 1).is_empty());
+        assert!(!window(1.0, 1.2, 0x4a3020).is_empty() && !torch().is_empty() && !lamp_post().is_empty());
+        assert!(!log_pile(1).is_empty() && !stone_wall(4.0, 1).is_empty() && !rock(1.5, 2).is_empty());
+    }
+
+    #[test]
+    fn lumpy_keeps_shared_corners_together() {
+        let m = lumpy(ball(1.0, Vec3::ONE), 0.3, 7);
+        // Every position that appears should appear in at least two triangles (no cracks).
+        let mut seen = std::collections::HashMap::new();
+        for v in &m.vertices {
+            *seen.entry(v.pos.map(|c| (c * 1e4).round() as i64)).or_insert(0) += 1;
+        }
+        assert!(seen.values().all(|n| *n >= 2));
+    }
+}
