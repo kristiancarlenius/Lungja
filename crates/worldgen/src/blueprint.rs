@@ -38,6 +38,8 @@ pub enum PartKind {
     Glow,
     /// Underground: no sun or sky light at all.
     Cave,
+    /// Only collides, never drawn: a fence of stakes or rails that should stay see-through.
+    Collider,
 }
 
 #[derive(Debug, Clone)]
@@ -102,6 +104,36 @@ pub enum PropShape {
     Target,
     /// A tall carved seat with a leaf-shaped back, facing +z.
     ElvenSeat,
+    /// A carved and painted orc totem pole with horns and a skull on top, about 5.5 m.
+    OrcTotem,
+    /// A sharpened stake `height` tall with a skull on its point.
+    SkullPike { height: f32 },
+    /// The warchief's seat: logs and furs under a back of bones and tusks, facing +z.
+    BoneThrone,
+    /// A frame of poles with hides stretched to dry, along x.
+    HideRack,
+    /// Sharpened stakes crossed through a log, along x.
+    SpikeBarricade,
+    /// A cage of lashed poles.
+    Cage,
+    /// A great hide drum on a log stand, with beaters.
+    WarDrum,
+    /// Gnawed bones, a rib cage and a skull or two.
+    BonePile,
+    /// A tall pole with a crossbar and a ragged painted banner in this color, a skull on top.
+    WarBanner { color: u32 },
+    /// Two giant curved tusks rising from either side of a way along z, meeting overhead, `span` apart.
+    TuskArch { span: f32 },
+    /// A great fire of stacked logs in a ring of stones.
+    Bonfire,
+    /// A beast roasting on a spit over a small fire, the spit along x.
+    RoastSpit,
+    /// An iron fire basket on a log tripod.
+    FireBasket,
+    /// A long fire trench lined with stones, `length` along z.
+    FirePit { length: f32 },
+    /// A heap of furs on straw to sleep on, along z.
+    FurBed,
 }
 
 /// What is woven into a carpet.
@@ -149,6 +181,12 @@ pub enum Surface {
     Rock,
     Marble,
     Leaves,
+    /// Stretched hides sewn together.
+    Hide,
+    /// Rough round logs with the bark on.
+    Logs,
+    Dirt,
+    Sand,
 }
 
 impl Part {
@@ -157,6 +195,7 @@ impl Part {
             (PartKind::Glow, _) => Surface::Plain,
             (PartKind::Roof, THATCH) => Surface::Thatch,
             (PartKind::Roof, crate::grove::LEAF_ROOF | crate::grove::GOLD_ROOF) => Surface::Leaves,
+            (_, crate::warcamp::HIDE | crate::warcamp::HIDE_DARK) => Surface::Hide,
             (PartKind::Roof, _) => Surface::Tiles,
             (_, PLASTER | 0xefe6d2 | 0xd9c49a | 0xe0c8b8 | 0xd8d2bc) => Surface::Plaster,
             (_, TIMBER | PLANKS | DARK_WOOD | BOARDS | 0x7a5230) => Surface::Wood,
@@ -167,6 +206,10 @@ impl Part {
             (_, GOLD | crate::grove::SILVER) => Surface::Metal,
             (_, crate::grove::MARBLE) => Surface::Marble,
             (_, crate::grove::ELF_WOOD | crate::grove::ELF_DARK) => Surface::Wood,
+            (_, crate::warcamp::LOG | crate::warcamp::LOG_DARK) => Surface::Logs,
+            (_, crate::warcamp::EARTH) => Surface::Dirt,
+            (_, crate::warcamp::SAND) => Surface::Sand,
+            (_, crate::warcamp::WAR_RED) => Surface::Cloth,
             (_, BANNER_RED | BANNER_BLUE | BANNER_GREEN) => Surface::Cloth,
             (_, STONE | STONE_WALL | 0x55504a) => Surface::Stone,
             (_, BRICK) => Surface::Bricks,

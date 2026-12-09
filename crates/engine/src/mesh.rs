@@ -43,6 +43,10 @@ pub mod material {
     pub const LAVA: f32 = 21.0;
     /// White polished stone with grey veins.
     pub const MARBLE: f32 = 22.0;
+    /// Stretched skins sewn together.
+    pub const HIDE: f32 = 23.0;
+    /// Rough round logs with the bark on, furrowed along their length.
+    pub const LOGS: f32 = 24.0;
     /// Overlay: moss on top of the base material.
     pub const MOSS: f32 = 32.0;
     /// Overlay: snow on top of the base material.

@@ -442,6 +442,18 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
             s.color = base * (0.95 + 0.06 * fbm(q * 3.0)) * (1.0 - 0.22 * vein);
             s.spec = 0.25;
         }
+        case 23u: { // hide: skins of different tones sewn together, dark stitched seams
+            let c = cells(uv * 0.8);
+            s.color = base * (0.82 + 0.3 * c.y) * (0.86 + 0.22 * fbm(uv * 3.5 + c.y * 9.0));
+            let seam = 1.0 - smoothstep(0.02, 0.07, c.x);
+            let stitch = step(0.5, fract((uv.x + uv.y) * 10.0));
+            s.color *= 1.0 - seam * (0.3 + 0.3 * stitch);
+            s.spec = 0.06;
+        }
+        case 24u: { // logs: rough bark furrowed along the log, paler where it is worn
+            let furrow = fbm(vec2<f32>(uv.x * 7.0, uv.y * 0.7));
+            s.color = base * (0.6 + 0.55 * furrow) * (0.92 + 0.12 * vnoise(uv * 2.0));
+        }
         case 19u: { // cobblestones: rounded setts of varied tone with dark, dirty joints
             var p = uv;
             if (abs(n.y) > 0.7) {

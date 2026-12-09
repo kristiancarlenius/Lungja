@@ -46,6 +46,8 @@ pub struct WorldMap {
     pub strongholds: Vec<crate::hold::Stronghold>,
     /// Elven forest cities, one per elven realm's capital.
     pub cities: Vec<crate::grove::ElvenCity>,
+    /// Orc strongholds, one at each orc warband's seat.
+    pub warcamps: Vec<crate::warcamp::Warcamp>,
     /// Factions, organizations, characters, camps, relations and history. See `society`.
     pub society: Society,
     pub(crate) detail: Perlin,
@@ -123,7 +125,8 @@ impl WorldMap {
         let towns = self.settlements.iter().map(|s| s.influence(x, z)).fold(0.0, f32::max);
         let dungeons = self.dungeons.iter().map(|d| d.flat_influence(x, z)).fold(towns, f32::max);
         let holds = self.strongholds.iter().map(|h| h.flat_influence(x, z)).fold(dungeons, f32::max);
-        self.cities.iter().map(|c| c.flat_influence(x, z)).fold(holds, f32::max)
+        let cities = self.cities.iter().map(|c| c.flat_influence(x, z)).fold(holds, f32::max);
+        self.warcamps.iter().map(|w| w.flat_influence(x, z)).fold(cities, f32::max)
     }
 
     /// True where a dungeon entrance replaces the terrain surface.
@@ -140,6 +143,7 @@ impl WorldMap {
     /// True where trees and rocks should not grow because of a town, its roads or what is built around it.
     pub fn keeps_clear(&self, x: f64, z: f64) -> bool {
         self.settlements.iter().any(|s| s.keeps_clear(x, z)) || self.strongholds.iter().any(|h| h.keeps_clear(x, z)) || self.cities.iter().any(|c| c.keeps_clear(x, z))
+            || self.warcamps.iter().any(|w| w.keeps_clear(x, z))
     }
 
     pub fn town_at(&self, x: f64, z: f64, margin: f64) -> Option<&Settlement> {

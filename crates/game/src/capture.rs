@@ -66,6 +66,8 @@ impl Script {
                 perf_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("characters") {
                 character_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("orcs") {
+                orc_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("city") {
                 city_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("hold") {
@@ -133,7 +135,41 @@ fn character_steps() -> Vec<Step> {
         return v;
     }
     for t in [0.0f32, 0.7, 1.4] {
-        v.extend([Gallery(11), Wait(if t == 0.0 { 2.0 } else { 0.7 }), Shot(["c_row_a", "c_row_b", "c_row_c"][(t / 0.7) as usize])]);
+        v.extend([Gallery(13), Wait(if t == 0.0 { 2.0 } else { 0.7 }), Shot(["c_row_a", "c_row_b", "c_row_c"][(t / 0.7) as usize])]);
+    }
+    v.push(Quit);
+    v
+}
+
+/// Orc stronghold review: the two prop rows, then outside, on the walls and through the first stronghold.
+fn orc_steps() -> Vec<Step> {
+    use crate::gallery::{CampSpot, Spot};
+    use Step::*;
+    let only = std::env::var("LUNGJA_ONLY").ok();
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(5.0)];
+    if only.is_none() {
+        v.extend([Gallery(11), Wait(2.0), Shot("o_props_a"), Gallery(12), Wait(1.0), Shot("o_props_b")]);
+    }
+    let spots = [
+        (CampSpot::Gate, "o_gate"),
+        (CampSpot::GateTower, "o_gate_tower"),
+        (CampSpot::Wall, "o_wall"),
+        (CampSpot::Fire, "o_fire"),
+        (CampSpot::Hall, "o_hall"),
+        (CampSpot::Throne, "o_throne"),
+        (CampSpot::Hut, "o_hut"),
+        (CampSpot::HutInside, "o_hut_inside"),
+        (CampSpot::Pit, "o_pit"),
+        (CampSpot::Forge, "o_forge"),
+        (CampSpot::Pen, "o_pen"),
+    ];
+    for (spot, name) in spots {
+        if only.as_deref().is_none_or(|o| name.contains(o)) {
+            v.extend([Spot(Spot::Camp(spot)), Wait(4.0), Shot(name)]);
+        }
+    }
+    if only.is_none() {
+        v.extend([Time(0.93), Spot(Spot::Camp(CampSpot::Fire)), Wait(3.0), Shot("o_fire_night"), Spot(Spot::Camp(CampSpot::Gate)), Wait(2.0), Shot("o_gate_night")]);
     }
     v.push(Quit);
     v

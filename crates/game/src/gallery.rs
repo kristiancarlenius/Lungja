@@ -183,6 +183,20 @@ impl Gallery {
                 3.0,
                 vec![props::elven_lamp(), props::seraph_statue(4.6), props::flowers(1), props::flowers(2), props::target(), props::elven_seat()],
             ),
+            (
+                270.0,
+                13.0,
+                0.12,
+                3.0,
+                vec![props::orc_totem(1), props::skull_pike(2.3, 1), props::skull_pike(2.3, 4), props::bone_throne(), props::war_banner(0x8e2a1c, 2), props::war_drum(), props::cage(3)],
+            ),
+            (
+                300.0,
+                13.5,
+                -0.2,
+                3.6,
+                vec![props::hide_rack(1), props::spike_barricade(), props::bone_pile(2), props::bonfire(3), props::roast_spit(4), props::fire_basket(), props::fire_pit(3.0, 5), props::fur_bed(6)],
+            ),
         ];
 
         let mut items = Vec::new();
@@ -268,6 +282,8 @@ pub enum Spot {
     Forge,
     /// Places in the first dwarven stronghold, see `hold_spot`.
     Hold(HoldSpot),
+    /// Places in the first orc stronghold, see `camp_spot`.
+    Camp(CampSpot),
     /// Places in the first elven city, see `city_spot`.
     City(CitySpot),
 }
@@ -394,6 +410,79 @@ fn hold_spot(map: &WorldMap, which: HoldSpot) -> Option<(DVec3, f32, f32)> {
 }
 
 /// Where to stand to look from `feet` at `target` with the eyes at standing height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CampSpot {
+    Gate,
+    GateTower,
+    Wall,
+    Fire,
+    Hall,
+    Throne,
+    Hut,
+    HutInside,
+    Pit,
+    Forge,
+    Pen,
+}
+
+fn camp_spot(map: &WorldMap, which: CampSpot) -> Option<(DVec3, f32, f32)> {
+    use worldgen::warcamp::{CampKind, GATE_FLOOR, WALKWAY};
+    let c = map.warcamps.first()?;
+    let piece = |kind: CampKind| c.pieces.iter().find(|g| g.kind == kind);
+    let local = |pos: DVec3, yaw: f32, l: Vec3| pos + (Quat::from_rotation_y(yaw) * l).as_dvec3();
+    let on_ground = |p: DVec3| DVec3::new(p.x, map.height_at(p.x, p.z) as f64, p.z);
+    let up = |p: DVec3, h: f64| p + DVec3::Y * h;
+    let (feet, at) = match which {
+        CampSpot::Gate => {
+            let g = piece(CampKind::Gate)?;
+            (on_ground(local(g.pos, g.yaw, Vec3::new(3.0, 0.0, 22.0))), up(g.pos, 4.0))
+        }
+        CampSpot::GateTower => {
+            let g = piece(CampKind::Gate)?;
+            (local(g.pos, g.yaw, Vec3::new(5.2, GATE_FLOOR, 0.0)), up(c.center, 1.0))
+        }
+        CampSpot::Wall => {
+            let t = piece(CampKind::Tower)?;
+            (local(t.pos, t.yaw, Vec3::new(0.0, WALKWAY, -0.5)), up(local(t.pos, t.yaw, Vec3::new(-14.0, 0.0, -8.0)), 3.0))
+        }
+        CampSpot::Fire => {
+            let g = piece(CampKind::Gate)?;
+            let toward = (DVec2::new(g.pos.x, g.pos.z) - DVec2::new(c.center.x, c.center.z)).normalize();
+            let p = DVec2::new(c.center.x, c.center.z) + toward * 14.0 + toward.perp() * 3.0;
+            (on_ground(DVec3::new(p.x, 0.0, p.y)), up(c.center, 1.5))
+        }
+        CampSpot::Hall => {
+            let h = piece(CampKind::Hall)?;
+            (on_ground(local(h.pos, h.yaw, Vec3::new(3.0, 0.0, 24.0))), up(h.pos, 4.5))
+        }
+        CampSpot::Throne => {
+            let h = piece(CampKind::Hall)?;
+            (local(h.pos, h.yaw, Vec3::new(1.2, 0.25, 4.0)), local(h.pos, h.yaw, Vec3::new(0.0, 1.6, -8.6)))
+        }
+        CampSpot::Hut => {
+            let h = piece(CampKind::Hut)?;
+            (on_ground(local(h.pos, h.yaw, Vec3::new(1.5, 0.0, 8.5))), up(h.pos, 1.8))
+        }
+        CampSpot::HutInside => {
+            let h = piece(CampKind::Hut)?;
+            (local(h.pos, h.yaw, Vec3::new(0.0, 0.0, 1.8)), local(h.pos, h.yaw, Vec3::new(0.0, 0.4, -3.0)))
+        }
+        CampSpot::Pit => {
+            let p = piece(CampKind::Pit)?;
+            (on_ground(local(p.pos, p.yaw, Vec3::new(0.4, 0.0, 10.2))), up(local(p.pos, p.yaw, Vec3::new(0.0, 0.0, -3.0)), 0.2))
+        }
+        CampSpot::Forge => {
+            let f = piece(CampKind::Forge)?;
+            (on_ground(local(f.pos, f.yaw, Vec3::new(1.5, 0.0, 7.5))), up(f.pos, 1.2))
+        }
+        CampSpot::Pen => {
+            let p = piece(CampKind::Pen)?;
+            (on_ground(local(p.pos, p.yaw, Vec3::new(2.0, 0.0, 10.0))), up(p.pos, 0.3))
+        }
+    };
+    Some(look(feet, at))
+}
+
 fn look(feet: DVec3, target: DVec3) -> (DVec3, f32, f32) {
     let d = target - (feet + DVec3::Y * 1.6);
     let flat = DVec2::new(d.x, d.z);
@@ -482,6 +571,9 @@ pub fn spot(map: &WorldMap, which: Spot) -> Option<(DVec3, f32, f32)> {
     }
     if let Spot::City(s) = which {
         return city_spot(map, s);
+    }
+    if let Spot::Camp(s) = which {
+        return camp_spot(map, s);
     }
     if let Some(v) = town_spot(map, which) {
         return Some(v);

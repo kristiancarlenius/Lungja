@@ -3,6 +3,7 @@ pub mod blueprint;
 pub mod dungeon;
 pub mod grove;
 pub mod hold;
+pub mod warcamp;
 mod generate;
 pub mod map;
 mod names;
@@ -44,6 +45,9 @@ impl WorldMap {
         }
         for c in &self.cities {
             parts.push(format!("elven city {} at ({:.0}, {:.0}) with {} great trees", c.name, c.center.x, c.center.z, c.trees.len()));
+        }
+        for w in &self.warcamps {
+            parts.push(format!("orc stronghold {} at ({:.0}, {:.0})", w.name, w.center.x, w.center.z));
         }
         for h in &self.strongholds {
             parts.push(format!("stronghold {} at ({:.0}, {:.0})", h.name, h.origin.x, h.origin.z));

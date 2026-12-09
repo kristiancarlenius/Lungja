@@ -1,6 +1,8 @@
 //! The prop library: trees, rocks, logs, barrels, crates, sacks, kegs, market stalls, an anvil and grindstone,
 //! mine carts and ore, dwarven statues, braziers, a throne, armour stands, weapon racks and crystals, elven great trees,
-//! lamps, a Seraph statue, flowers, archery targets and a seat, lamps, torches, furniture, carpets, windows and walls.
+//! lamps, a Seraph statue, flowers, archery targets and a seat, orc totems, skull pikes, a bone throne, war banners and
+//! drums, tusk arches, cages, barricades, hide racks, bonfires and fire baskets, lamps, torches, furniture, carpets,
+//! windows and walls.
 //!
 //! Everything is generated low poly geometry with a seed for variation. Surfaces carry a material
 //! (`engine::mesh::material`) so the shader can add bark, grain, weave, bricks and so on, and any prop can get
@@ -840,6 +842,485 @@ pub fn elven_seat() -> MeshData {
         limb(&mut m, Vec3::new(s * 0.5, 0.56, 0.35), Vec3::new(s * 0.52, 0.8, -0.3), 0.05, 0.04, 5, wood, mat::WOOD);
         place(&mut m, ball(0.07, silver), mat::METAL, Quat::IDENTITY, Vec3::new(s * 0.5, 0.85, 0.38));
     }
+    m
+}
+
+// --- orcish ------------------------------------------------------------------------------------------------------
+
+const LOG: u32 = 0x7a6046;
+const LOG_DARK: u32 = 0x5e4a36;
+const HIDE: u32 = 0x9c7a56;
+const HIDE_DARK: u32 = 0x6c4e36;
+const BONE: u32 = 0xd6cbb0;
+const WAR_RED: u32 = 0x8e2a1c;
+const PAINT_BLACK: u32 = 0x1e1a18;
+const ORC_IRON: u32 = 0x2e2e32;
+
+/// A skull with its face towards `yaw`, its bottom at `at`, about 0.25 m tall times `size`.
+fn skull(m: &mut MeshData, at: Vec3, size: f32, yaw: f32) {
+    let rot = Quat::from_rotation_y(yaw);
+    let bone = rgb(BONE);
+    let dark = rgb(0x2a2420);
+    let mut put = |part: MeshData, off: Vec3, material: f32| place(m, part, material, rot, at + rot * (off * size));
+    put(ball(0.12 * size, bone).scaled(Vec3::new(0.9, 0.85, 1.05)), Vec3::new(0.0, 0.14, 0.0), mat::PLASTER);
+    put(MeshData::cuboid(Vec3::new(0.075, 0.05, 0.06) * size, bone * 0.95), Vec3::new(0.0, 0.05, 0.05), mat::PLASTER);
+    for x in [-0.045f32, 0.045] {
+        put(MeshData::cuboid(Vec3::new(0.028, 0.024, 0.012) * size, dark), Vec3::new(x, 0.13, 0.115), mat::PLAIN);
+    }
+    put(MeshData::cuboid(Vec3::new(0.012, 0.018, 0.012) * size, dark), Vec3::new(0.0, 0.085, 0.118), mat::PLAIN);
+    put(MeshData::cuboid(Vec3::new(0.06, 0.008, 0.01) * size, dark), Vec3::new(0.0, 0.035, 0.112), mat::PLAIN);
+}
+
+/// A horn or tusk along a curve through `pts`, tapering from `r0` to a point.
+fn horn(m: &mut MeshData, pts: &[Vec3], r0: f32, color: Vec3) {
+    let n = pts.len() - 1;
+    for (k, w) in pts.windows(2).enumerate() {
+        let (ra, rb) = (r0 * (1.0 - k as f32 / n as f32), r0 * (1.0 - (k + 1) as f32 / n as f32).max(0.0));
+        limb(m, w[0], w[1] + (w[1] - w[0]).normalize() * ra * 0.3, ra, rb, 6, color, mat::PLASTER);
+    }
+}
+
+/// Points along a quadratic curve.
+fn curve(a: Vec3, b: Vec3, c: Vec3, n: usize) -> Vec<Vec3> {
+    (0..=n)
+        .map(|k| {
+            let t = k as f32 / n as f32;
+            a * (1.0 - t) * (1.0 - t) + b * 2.0 * t * (1.0 - t) + c * t * t
+        })
+        .collect()
+}
+
+fn bone(m: &mut MeshData, a: Vec3, b: Vec3, r: f32, color: Vec3) {
+    limb(m, a, b, r, r * 0.8, 5, color, mat::PLASTER);
+    place(m, ball(r * 1.6, color), mat::PLASTER, Quat::IDENTITY, a);
+    place(m, ball(r * 1.5, color), mat::PLASTER, Quat::IDENTITY, b);
+}
+
+/// A sharpened stake `height` tall with a skull on its point, sometimes horned, a red rag tied below.
+pub fn skull_pike(height: f32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x5C);
+    let mut m = MeshData::default();
+    let wood = vary(LOG, &mut rng, 0.1);
+    limb(&mut m, Vec3::Y * -0.3, Vec3::Y * height, 0.05, 0.035, 5, wood, mat::LOGS);
+    limb(&mut m, Vec3::Y * height, Vec3::Y * (height + 0.16), 0.035, 0.0, 5, wood, mat::LOGS);
+    let yaw = rng.range(-0.3, 0.3);
+    skull(&mut m, Vec3::Y * (height - 0.12), 1.0, yaw);
+    if rng.chance(0.35) {
+        let bone = rgb(BONE) * 0.92;
+        for s in [-1.0f32, 1.0] {
+            let base = Vec3::new(s * 0.09, height + 0.05, -0.02);
+            horn(&mut m, &curve(base, base + Vec3::new(s * 0.18, 0.08, 0.0), base + Vec3::new(s * 0.2, 0.28, 0.08), 4), 0.035, bone);
+        }
+    }
+    if height > 1.5 && rng.chance(0.6) {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.07, 0.04, 0.07), rgb(WAR_RED)), mat::CLOTH, Quat::from_rotation_y(0.4), Vec3::Y * height * 0.72);
+        place(&mut m, MeshData::cuboid(Vec3::new(0.04, 0.18, 0.01), rgb(WAR_RED)), mat::CLOTH, Quat::from_rotation_z(0.15), Vec3::new(0.06, height * 0.72 - 0.17, 0.05));
+    }
+    m
+}
+
+/// A carved totem pole: three grim faces with tusks one over another, painted bands, a crossbar hung with bones,
+/// great horns and a skull at the top. About 5.5 m.
+pub fn orc_totem(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x707);
+    let mut m = MeshData::default();
+    let wood = vary(LOG, &mut rng, 0.08);
+    let (red, black, ivory) = (rgb(WAR_RED), rgb(PAINT_BLACK), rgb(BONE));
+    limb(&mut m, Vec3::Y * -0.3, Vec3::Y * 5.0, 0.3, 0.24, 8, wood, mat::LOGS);
+    for (k, y) in [1.0f32, 2.4, 3.8].into_iter().enumerate() {
+        let w = 0.42 - k as f32 * 0.04;
+        place(&mut m, MeshData::cuboid(Vec3::new(w, 0.55, w * 0.9), wood * 1.05), mat::WOOD, Quat::IDENTITY, Vec3::Y * y);
+        let front = w * 0.9;
+        // Brow, eyes, a broad nose, a grimacing mouth and tusks.
+        place(&mut m, MeshData::cuboid(Vec3::new(w + 0.03, 0.07, 0.08), wood * 0.85), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, y + 0.25, front));
+        for x in [-0.15f32, 0.15] {
+            place(&mut m, MeshData::cuboid(Vec3::new(0.08, 0.05, 0.02), if k == 1 { red } else { black }), mat::PLAIN, Quat::IDENTITY, Vec3::new(x, y + 0.13, front + 0.01));
+        }
+        place(&mut m, MeshData::frustum(4, 0.1, 0.05, 0.2, wood * 0.9), mat::WOOD, Quat::from_rotation_x(0.3), Vec3::new(0.0, y - 0.05, front));
+        place(&mut m, MeshData::cuboid(Vec3::new(0.22, 0.06, 0.03), black), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, y - 0.25, front + 0.01));
+        for x in [-0.16f32, 0.16] {
+            limb(&mut m, Vec3::new(x, y - 0.3, front + 0.02), Vec3::new(x * 1.25, y - 0.02, front + 0.1), 0.045, 0.0, 5, ivory, mat::PLASTER);
+        }
+        place(&mut m, MeshData::frustum(8, w + 0.03, w + 0.03, 0.08, if k % 2 == 0 { red } else { black }), mat::PLAIN, Quat::from_rotation_y(std::f32::consts::FRAC_PI_8), Vec3::Y * (y - 0.6));
+    }
+    // Crossbar with bones and feathers hanging from it.
+    limb(&mut m, Vec3::new(-1.0, 4.55, 0.0), Vec3::new(1.0, 4.55, 0.0), 0.07, 0.07, 5, wood * 0.9, mat::LOGS);
+    for k in 0..6 {
+        let x = -0.9 + k as f32 * 0.36;
+        if x.abs() < 0.3 {
+            continue;
+        }
+        let len = rng.range(0.4, 0.8);
+        limb(&mut m, Vec3::new(x, 4.5, 0.0), Vec3::new(x, 4.5 - len, 0.0), 0.006, 0.006, 3, rgb(0x2a2018), mat::PLAIN);
+        if k % 2 == 0 {
+            bone(&mut m, Vec3::new(x, 4.45 - len, 0.0), Vec3::new(x, 4.2 - len, 0.02), 0.02, bone_tint(&mut rng));
+        } else {
+            place(&mut m, MeshData::cuboid(Vec3::new(0.04, 0.14, 0.01), if k == 3 { red } else { black }), mat::CLOTH, Quat::IDENTITY, Vec3::new(x, 4.36 - len, 0.0));
+        }
+    }
+    for s in [-1.0f32, 1.0] {
+        let base = Vec3::new(s * 0.22, 5.0, 0.0);
+        horn(&mut m, &curve(base, base + Vec3::new(s * 0.9, 0.2, 0.1), base + Vec3::new(s * 0.9, 1.1, 0.3), 6), 0.13, ivory * 0.95);
+    }
+    skull(&mut m, Vec3::new(0.0, 4.98, 0.04), 1.6, 0.0);
+    m
+}
+
+fn bone_tint(rng: &mut Rng) -> Vec3 {
+    vary(BONE, rng, 0.08)
+}
+
+/// The warchief's seat: a block of logs under furs, armrests ending in skulls, and a back of great tusks fanning out
+/// behind a slab, a horned skull at the top. Faces +z, about 2.8 m tall.
+pub fn bone_throne() -> MeshData {
+    let mut m = MeshData::default();
+    let (wood, dark, ivory) = (rgb(LOG), rgb(LOG_DARK), rgb(BONE));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.8, 0.28, 0.62), dark), mat::LOGS, Quat::IDENTITY, Vec3::Y * 0.28);
+    place(&mut m, lumpy(MeshData::cuboid(Vec3::new(0.66, 0.09, 0.52), rgb(0x8a7a66)), 0.08, 3), mat::CLOTH, Quat::IDENTITY, Vec3::Y * 0.62);
+    place(&mut m, lumpy(MeshData::cuboid(Vec3::new(0.5, 0.05, 0.3), rgb(0x4a3a2e)), 0.1, 4), mat::CLOTH, Quat::from_rotation_x(0.6), Vec3::new(0.0, 0.5, 0.62));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.72, 0.95, 0.14), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 1.5, -0.5));
+    place(&mut m, lumpy(MeshData::cuboid(Vec3::new(0.62, 0.7, 0.06), rgb(0x5a4a3a)), 0.08, 5), mat::CLOTH, Quat::IDENTITY, Vec3::new(0.0, 1.35, -0.34));
+    for s in [-1.0f32, 1.0] {
+        limb(&mut m, Vec3::new(s * 0.72, 0.85, -0.45), Vec3::new(s * 0.72, 0.85, 0.5), 0.12, 0.11, 6, wood, mat::LOGS);
+        limb(&mut m, Vec3::new(s * 0.72, 0.55, -0.4), Vec3::new(s * 0.72, 0.85, -0.4), 0.1, 0.1, 6, dark, mat::LOGS);
+        skull(&mut m, Vec3::new(s * 0.72, 0.93, 0.46), 0.85, 0.0);
+    }
+    for (k, (x, lean)) in [(-0.55f32, -0.55f32), (-0.25, -0.2), (0.25, 0.2), (0.55, 0.55)].into_iter().enumerate() {
+        let base = Vec3::new(x, 0.9, -0.66);
+        let tall = if k == 1 || k == 2 { 2.0 } else { 1.6 };
+        horn(&mut m, &curve(base, base + Vec3::new(lean * 0.9, tall * 0.6, -0.15), base + Vec3::new(lean * 0.4, tall, 0.25), 6), 0.1, ivory * (0.94 + k as f32 * 0.02));
+    }
+    skull(&mut m, Vec3::new(0.0, 2.42, -0.52), 1.9, 0.0);
+    for s in [-1.0f32, 1.0] {
+        let base = Vec3::new(s * 0.2, 2.75, -0.55);
+        horn(&mut m, &curve(base, base + Vec3::new(s * 0.45, 0.1, 0.0), base + Vec3::new(s * 0.5, 0.5, 0.2), 5), 0.06, ivory);
+    }
+    m
+}
+
+/// Two A frames joined by a pole along x, two hides stretched on frames of sticks and lashed to it.
+pub fn hide_rack(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x41DE);
+    let mut m = MeshData::default();
+    let wood = rgb(LOG_DARK);
+    for x in [-1.3f32, 1.3] {
+        for z in [-0.45f32, 0.45] {
+            limb(&mut m, Vec3::new(x, -0.1, z), Vec3::new(x, 2.05, 0.0), 0.04, 0.035, 5, wood, mat::LOGS);
+        }
+    }
+    limb(&mut m, Vec3::new(-1.45, 2.0, 0.0), Vec3::new(1.45, 2.0, 0.0), 0.045, 0.045, 5, wood, mat::LOGS);
+    for x in [-0.62f32, 0.62] {
+        let tint = [HIDE, HIDE_DARK, 0xb09070][rng.below(3)];
+        let (hw, hh) = (0.5f32, 0.75f32);
+        let c = Vec3::new(x, 1.12, 0.02);
+        for (a, b) in [(Vec3::new(-hw, hh, 0.0), Vec3::new(hw, hh, 0.0)), (Vec3::new(-hw, -hh, 0.0), Vec3::new(hw, -hh, 0.0)), (Vec3::new(-hw, -hh, 0.0), Vec3::new(-hw, hh, 0.0)), (Vec3::new(hw, -hh, 0.0), Vec3::new(hw, hh, 0.0))] {
+            limb(&mut m, c + a * 1.08, c + b * 1.08, 0.02, 0.02, 4, wood, mat::WOOD);
+        }
+        let skin = lumpy(MeshData::frustum(9, 1.0, 1.0, 0.02, rgb(tint)), 0.14, seed + x.to_bits() as u64).scaled(Vec3::new(hw * 0.92, 1.0, hh * 0.92));
+        place(&mut m, skin, mat::HIDE, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), c);
+        limb(&mut m, c + Vec3::new(0.0, hh * 1.08, 0.0), Vec3::new(x, 2.0, 0.0), 0.008, 0.008, 3, rgb(0x2a2018), mat::PLAIN);
+    }
+    m
+}
+
+/// A log along x with sharpened stakes crossed through it in pairs, points out both ways.
+pub fn spike_barricade() -> MeshData {
+    let mut m = MeshData::default();
+    let (wood, dark) = (rgb(LOG), rgb(LOG_DARK));
+    limb(&mut m, Vec3::new(-1.7, 0.55, 0.0), Vec3::new(1.7, 0.55, 0.0), 0.16, 0.16, 6, dark, mat::LOGS);
+    for (k, x) in [-1.35f32, -0.45, 0.45, 1.35].into_iter().enumerate() {
+        for s in [-1.0f32, 1.0] {
+            let d = Vec3::new(0.0, 0.78, s * 0.62).normalize();
+            let c = Vec3::new(x + s * 0.08, 0.55, 0.0);
+            let (a, b) = (c - d * 0.85, c + d * 0.85);
+            let col = if (k % 2 == 0) == (s > 0.0) { wood } else { wood * 0.85 };
+            limb(&mut m, a, b, 0.07, 0.07, 5, col, mat::LOGS);
+            limb(&mut m, b, b + d * 0.25, 0.07, 0.0, 5, col, mat::LOGS);
+            limb(&mut m, a, a - d * 0.12, 0.07, 0.02, 5, col, mat::LOGS);
+        }
+        place(&mut m, MeshData::cuboid(Vec3::new(0.05, 0.19, 0.19), rgb(0x2a2018)), mat::PLAIN, Quat::IDENTITY, Vec3::new(x, 0.55, 0.0));
+    }
+    m
+}
+
+/// A cage of poles lashed together on a log floor, about 2.2 m, a few bones in the straw.
+pub fn cage(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xCA6E);
+    let mut m = MeshData::default();
+    let (wood, dark) = (rgb(LOG), rgb(LOG_DARK));
+    let h = 2.1f32;
+    let r = 0.82f32;
+    place(&mut m, MeshData::cuboid(Vec3::new(r + 0.08, 0.1, r + 0.08), dark), mat::LOGS, Quat::IDENTITY, Vec3::Y * 0.1);
+    place(&mut m, MeshData::cuboid(Vec3::new(r - 0.05, 0.02, r - 0.05), rgb(0xb0955a)), mat::THATCH, Quat::IDENTITY, Vec3::Y * 0.21);
+    for k in 0..4 {
+        let a = k as f32 * std::f32::consts::FRAC_PI_2;
+        let (u, v) = (Vec3::new(a.cos(), 0.0, a.sin()), Vec3::new(-a.sin(), 0.0, a.cos()));
+        for i in 0..=8 {
+            let t = i as f32 / 8.0 * 2.0 - 1.0;
+            let p = u * r + v * r * t;
+            let thick = if i == 0 { 0.07 } else { 0.035 };
+            limb(&mut m, p + Vec3::Y * 0.1, p + Vec3::Y * h, thick, thick, 5, if i % 3 == 0 { dark } else { wood }, mat::LOGS);
+        }
+        for y in [0.25f32, h - 0.05] {
+            limb(&mut m, u * r - v * r + Vec3::Y * y, u * r + v * r + Vec3::Y * y, 0.05, 0.05, 5, dark, mat::LOGS);
+        }
+    }
+    for k in 0..5 {
+        let z = -r + k as f32 * r * 0.5;
+        limb(&mut m, Vec3::new(-r - 0.1, h + 0.04, z), Vec3::new(r + 0.1, h + 0.04, z), 0.045, 0.045, 5, wood, mat::LOGS);
+    }
+    for _ in 0..3 {
+        let a = Vec3::new(rng.range(-0.5, 0.5), 0.25, rng.range(-0.5, 0.5));
+        let d = Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)).normalize_or(Vec3::X);
+        bone(&mut m, a, a + d * rng.range(0.25, 0.4), 0.025, bone_tint(&mut rng));
+    }
+    skull(&mut m, Vec3::new(0.3, 0.22, -0.35), 0.9, 2.2);
+    m
+}
+
+/// A great drum: a log barrel bound with red bands, a pale hide drawn over the top and laced down the sides, on a
+/// stand of four legs. Two beaters lean against it.
+pub fn war_drum() -> MeshData {
+    let mut m = MeshData::default();
+    let (wood, dark) = (rgb(LOG), rgb(LOG_DARK));
+    for k in 0..4 {
+        let a = k as f32 / 4.0 * std::f32::consts::TAU + std::f32::consts::FRAC_PI_4;
+        let (lo, hi) = (Vec3::new(a.cos() * 0.75, -0.1, a.sin() * 0.75), Vec3::new(a.cos() * 0.5, 0.75, a.sin() * 0.5));
+        limb(&mut m, lo, hi, 0.07, 0.06, 5, dark, mat::LOGS);
+    }
+    place(&mut m, MeshData::frustum(14, 0.6, 0.66, 0.85, wood), mat::WOOD, Quat::IDENTITY, Vec3::Y * 0.65);
+    for y in [0.75f32, 1.35] {
+        place(&mut m, MeshData::frustum(14, 0.64, 0.66, 0.07, rgb(WAR_RED)), mat::CLOTH, Quat::IDENTITY, Vec3::Y * y);
+    }
+    place(&mut m, MeshData::frustum(14, 0.7, 0.7, 0.04, rgb(0xc8b090)), mat::HIDE, Quat::IDENTITY, Vec3::Y * 1.5);
+    for k in 0..14 {
+        let a = k as f32 / 14.0 * std::f32::consts::TAU;
+        let (p, q) = (Vec3::new(a.cos() * 0.69, 1.52, a.sin() * 0.69), Vec3::new((a + 0.22).cos() * 0.63, 0.7, (a + 0.22).sin() * 0.63));
+        limb(&mut m, p, q, 0.01, 0.01, 3, rgb(0x3a2a1e), mat::PLAIN);
+    }
+    // A black hand painted on the skin.
+    place(&mut m, MeshData::frustum(8, 0.16, 0.16, 0.005, rgb(PAINT_BLACK)), mat::PLAIN, Quat::IDENTITY, Vec3::Y * 1.54);
+    for k in 0..4 {
+        let a = 0.6 + k as f32 * 0.42;
+        place(&mut m, MeshData::cuboid(Vec3::new(0.025, 0.003, 0.12), rgb(PAINT_BLACK)), mat::PLAIN, Quat::from_rotation_y(a), Vec3::new(a.sin() * 0.22, 1.545, a.cos() * 0.22));
+    }
+    for s in [-1.0f32, 1.0] {
+        let foot = Vec3::new(s * 0.45, 0.0, 0.78);
+        let top = Vec3::new(s * 0.42, 1.1, 0.68);
+        limb(&mut m, foot, top, 0.03, 0.03, 5, wood, mat::WOOD);
+        place(&mut m, ball(0.08, rgb(HIDE_DARK)), mat::HIDE, Quat::IDENTITY, top);
+    }
+    m
+}
+
+/// Gnawed bones in a heap: long bones, a rib cage on its side and a skull or two, about 2 m across.
+pub fn bone_pile(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xB0E);
+    let mut m = MeshData::default();
+    for _ in 0..12 {
+        let a = Vec3::new(rng.range(-0.8, 0.8), rng.range(0.03, 0.12), rng.range(-0.8, 0.8));
+        let d = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.15, 0.3), rng.range(-1.0, 1.0)).normalize_or(Vec3::X);
+        bone(&mut m, a, a + d * rng.range(0.25, 0.6), rng.range(0.018, 0.032), bone_tint(&mut rng));
+    }
+    // The rib cage: a spine with ribs arching over it.
+    let c = Vec3::new(rng.range(-0.3, 0.3), 0.05, rng.range(-0.3, 0.3));
+    let spine = Vec3::new(1.0, 0.0, 0.3).normalize();
+    let side = Vec3::new(-spine.z, 0.0, spine.x);
+    limb(&mut m, c - spine * 0.45, c + spine * 0.45, 0.035, 0.03, 5, rgb(BONE) * 0.9, mat::PLASTER);
+    for k in 0..6 {
+        let p = c + spine * (k as f32 * 0.16 - 0.4);
+        for s in [-1.0f32, 1.0] {
+            let pts = curve(p, p + side * s * 0.3 + Vec3::Y * 0.35, p + side * s * 0.12 + Vec3::Y * 0.55, 4);
+            for w in pts.windows(2) {
+                limb(&mut m, w[0], w[1], 0.014, 0.012, 4, rgb(BONE) * 0.95, mat::PLASTER);
+            }
+        }
+    }
+    for k in 0..1 + rng.below(2) {
+        skull(&mut m, Vec3::new(rng.range(-0.7, 0.7), 0.0, rng.range(-0.7, 0.7)), 1.0, rng.range(0.0, 6.0) + k as f32);
+    }
+    m
+}
+
+/// A war banner: a tall pole and crossbar, a ragged painted cloth hanging from it, bone strings at the ends of the
+/// bar and a horned skull on top. About 5.8 m.
+pub fn war_banner(color: u32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xBA);
+    let mut m = MeshData::default();
+    let (wood, cloth, black) = (rgb(LOG_DARK), rgb(color), rgb(PAINT_BLACK));
+    limb(&mut m, Vec3::Y * -0.3, Vec3::Y * 5.6, 0.08, 0.065, 6, wood, mat::LOGS);
+    limb(&mut m, Vec3::new(-0.8, 5.05, 0.06), Vec3::new(0.8, 5.05, 0.06), 0.045, 0.045, 5, wood, mat::LOGS);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.7, 0.75, 0.02), cloth), mat::CLOTH, Quat::IDENTITY, Vec3::new(0.0, 4.3, 0.12));
+    for k in 0..4 {
+        let x = -0.525 + k as f32 * 0.35;
+        let len = rng.range(0.15, 0.5);
+        place(&mut m, MeshData::cuboid(Vec3::new(0.16, len / 2.0, 0.02), cloth * 0.95), mat::CLOTH, Quat::from_rotation_z(rng.range(-0.08, 0.08)), Vec3::new(x, 3.55 - len / 2.0, 0.12));
+    }
+    // The sign: a black circle crossed by three claw slashes.
+    place(&mut m, MeshData::frustum(10, 0.38, 0.38, 0.01, black), mat::CLOTH, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), Vec3::new(0.0, 4.35, 0.14));
+    for k in 0..3 {
+        let x = -0.18 + k as f32 * 0.18;
+        place(&mut m, MeshData::cuboid(Vec3::new(0.035, 0.42, 0.01), cloth * 1.15), mat::CLOTH, Quat::from_rotation_z(0.35), Vec3::new(x, 4.35, 0.16));
+    }
+    for x in [-0.78f32, 0.78] {
+        limb(&mut m, Vec3::new(x, 5.0, 0.06), Vec3::new(x, 4.3, 0.06), 0.006, 0.006, 3, rgb(0x2a2018), mat::PLAIN);
+        bone(&mut m, Vec3::new(x, 4.28, 0.06), Vec3::new(x, 4.02, 0.08), 0.022, bone_tint(&mut rng));
+    }
+    skull(&mut m, Vec3::new(0.0, 5.5, 0.0), 1.1, 0.0);
+    for s in [-1.0f32, 1.0] {
+        let base = Vec3::new(s * 0.1, 5.68, -0.02);
+        horn(&mut m, &curve(base, base + Vec3::new(s * 0.25, 0.05, 0.0), base + Vec3::new(s * 0.28, 0.35, 0.1), 4), 0.045, rgb(BONE) * 0.92);
+    }
+    m
+}
+
+/// Two giant tusks rising from mounds of stones either side of a way along z, `span` apart, curving in to cross
+/// overhead, bound with leather.
+pub fn tusk_arch(span: f32) -> MeshData {
+    let mut m = MeshData::default();
+    let bone = rgb(0xe0d6bc);
+    let h = span * 0.8 + 1.2;
+    let r0 = span * 0.05 + 0.08;
+    for s in [-1.0f32, 1.0] {
+        let foot = Vec3::new(s * span / 2.0, -0.2, 0.0);
+        let pts = curve(foot, Vec3::new(s * span * 0.66, h * 0.8, 0.0), Vec3::new(-s * span * 0.06, h, 0.0), 10);
+        horn(&mut m, &pts, r0, bone);
+        for t in [2usize, 5] {
+            let d = (pts[t + 1] - pts[t]).normalize();
+            let r = r0 * (1.0 - t as f32 / 10.0) + 0.03;
+            place(&mut m, MeshData::frustum(8, r, r, 0.16, rgb(0x3a2a1e)), mat::HIDE, Quat::from_rotation_arc(Vec3::Y, d), pts[t]);
+        }
+        for k in 0..6 {
+            let a = k as f32 / 6.0 * std::f32::consts::TAU;
+            let p = foot + Vec3::new(a.cos() * r0 * 1.8, 0.2, a.sin() * r0 * 1.8);
+            place(&mut m, lumpy(ball(r0 * 0.7, rgb(0x6a645c)), 0.25, k as u64 + s.to_bits() as u64), mat::ROCK, Quat::IDENTITY, p);
+        }
+    }
+    m
+}
+
+/// A great fire: logs stacked in a cone, burning down, inside a ring of stones. About 3 m across.
+pub fn bonfire(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xF1E);
+    let mut m = MeshData::default();
+    for k in 0..14 {
+        let a = k as f32 / 14.0 * std::f32::consts::TAU;
+        let rock = lumpy(ball(rng.range(0.2, 0.3), vary(0x6a645c, &mut rng, 0.1)), 0.25, seed + k);
+        place(&mut m, rock.scaled(Vec3::new(1.0, 0.7, 1.0)), mat::ROCK, Quat::IDENTITY, Vec3::new(a.cos() * 1.4, 0.08, a.sin() * 1.4));
+    }
+    let char = rgb(0x2a2018);
+    for k in 0..9 {
+        let a = k as f32 / 9.0 * std::f32::consts::TAU + rng.range(-0.15, 0.15);
+        let foot = Vec3::new(a.cos() * 1.0, 0.0, a.sin() * 1.0);
+        let top = Vec3::new(a.cos() * 0.12, 1.7, a.sin() * 0.12);
+        limb(&mut m, foot, top, 0.11, 0.08, 5, if k % 3 == 0 { char } else { vary(LOG, &mut rng, 0.1) * 0.6 }, mat::LOGS);
+    }
+    m.append(&MeshData::frustum(10, 0.95, 0.7, 0.1, rgb(0x9a2e0a)).glowing());
+    for (off, size) in [(Vec3::ZERO, 6.5f32), (Vec3::new(0.4, 0.0, 0.2), 4.0), (Vec3::new(-0.35, 0.0, 0.3), 4.5), (Vec3::new(0.1, 0.0, -0.45), 4.2), (Vec3::new(0.0, 0.6, 0.0), 4.0)] {
+        flame(&mut m, Vec3::Y * 0.1 + off, size);
+    }
+    m
+}
+
+/// A boar roasting on a spit between two forked posts, a small fire under it, the spit along x.
+pub fn roast_spit(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x5917);
+    let mut m = MeshData::default();
+    let wood = rgb(LOG_DARK);
+    for s in [-1.0f32, 1.0] {
+        let x = s * 0.85;
+        limb(&mut m, Vec3::new(x, -0.1, 0.0), Vec3::new(x, 0.85, 0.0), 0.04, 0.035, 5, wood, mat::LOGS);
+        for z in [-1.0f32, 1.0] {
+            limb(&mut m, Vec3::new(x, 0.82, 0.0), Vec3::new(x, 1.02, z * 0.09), 0.025, 0.02, 4, wood, mat::LOGS);
+        }
+    }
+    limb(&mut m, Vec3::new(-1.05, 0.95, 0.0), Vec3::new(1.0, 0.95, 0.0), 0.02, 0.02, 4, rgb(0x5a4a3a), mat::WOOD);
+    limb(&mut m, Vec3::new(-1.05, 0.95, 0.0), Vec3::new(-1.05, 0.75, 0.0), 0.02, 0.02, 4, rgb(0x5a4a3a), mat::WOOD);
+    let roast = vary(0x7a3e1c, &mut rng, 0.08);
+    place(&mut m, lumpy(ball(0.3, roast), 0.12, seed).scaled(Vec3::new(1.6, 0.85, 0.9)), mat::PLAIN, Quat::IDENTITY, Vec3::Y * 0.95);
+    place(&mut m, lumpy(ball(0.17, roast * 0.9), 0.12, seed + 1).scaled(Vec3::new(1.3, 0.9, 0.8)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.58, 0.97, 0.0));
+    for (x, z) in [(-0.3f32, -1.0f32), (-0.3, 1.0), (0.3, -1.0), (0.3, 1.0)] {
+        limb(&mut m, Vec3::new(x, 0.85, z * 0.15), Vec3::new(x + 0.15 * x.signum(), 0.7, z * 0.2), 0.05, 0.03, 4, roast * 0.85, mat::PLAIN);
+    }
+    for k in 0..7 {
+        let a = k as f32 / 7.0 * std::f32::consts::TAU;
+        place(&mut m, lumpy(ball(0.11, rgb(0x6a645c)), 0.25, seed + 9 + k), mat::ROCK, Quat::IDENTITY, Vec3::new(a.cos() * 0.45, 0.05, a.sin() * 0.45));
+    }
+    m.append(&MeshData::frustum(8, 0.35, 0.3, 0.05, rgb(0x9a2e0a)).glowing());
+    for off in [Vec3::ZERO, Vec3::new(0.15, 0.0, 0.1), Vec3::new(-0.15, 0.0, -0.08)] {
+        flame(&mut m, off + Vec3::Y * 0.04, 1.6);
+    }
+    m
+}
+
+/// An iron basket of burning coals on three logs lashed together, about 1.9 m.
+pub fn fire_basket() -> MeshData {
+    let mut m = MeshData::default();
+    let (wood, iron) = (rgb(LOG_DARK), rgb(ORC_IRON));
+    for k in 0..3 {
+        let a = k as f32 / 3.0 * std::f32::consts::TAU;
+        limb(&mut m, Vec3::new(a.cos() * 0.5, -0.1, a.sin() * 0.5), Vec3::new(-a.cos() * 0.08, 1.45, -a.sin() * 0.08), 0.05, 0.04, 5, wood, mat::LOGS);
+    }
+    place(&mut m, MeshData::frustum(8, 0.12, 0.14, 0.08, rgb(0x2a2018)), mat::PLAIN, Quat::IDENTITY, Vec3::Y * 1.3);
+    let y0 = 1.4;
+    for (y, r) in [(y0, 0.18f32), (y0 + 0.38, 0.32)] {
+        place(&mut m, MeshData::frustum(8, r, r, 0.04, iron), mat::METAL, Quat::IDENTITY, Vec3::Y * y);
+    }
+    for k in 0..8 {
+        let a = k as f32 / 8.0 * std::f32::consts::TAU;
+        limb(&mut m, Vec3::new(a.cos() * 0.18, y0, a.sin() * 0.18), Vec3::new(a.cos() * 0.33, y0 + 0.46, a.sin() * 0.33), 0.018, 0.018, 3, iron, mat::METAL);
+    }
+    m.append(&lumpy(ball(0.22, rgb(0xff5a14)), 0.2, 7).scaled(Vec3::new(1.0, 0.45, 1.0)).glowing().translated(Vec3::Y * (y0 + 0.2)));
+    for off in [Vec3::ZERO, Vec3::new(0.1, 0.0, 0.06), Vec3::new(-0.1, 0.0, -0.05)] {
+        flame(&mut m, Vec3::Y * (y0 + 0.25) + off, 2.0);
+    }
+    m
+}
+
+/// A long fire trench `length` along z: two rows of stones, a bed of embers, charred logs and flames along it.
+pub fn fire_pit(length: f32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xF17);
+    let mut m = MeshData::default();
+    let half = length / 2.0;
+    let n = (length / 0.45) as usize;
+    for k in 0..=n {
+        let z = -half + k as f32 / n as f32 * length;
+        for x in [-0.75f32, 0.75] {
+            let rock = lumpy(ball(rng.range(0.17, 0.24), vary(0x6a645c, &mut rng, 0.12)), 0.25, seed + k as u64 * 2 + (x > 0.0) as u64);
+            place(&mut m, rock.scaled(Vec3::new(1.0, 0.8, 1.0)), mat::ROCK, Quat::IDENTITY, Vec3::new(x, 0.12, z));
+        }
+    }
+    for z in [-half - 0.1, half + 0.1] {
+        for x in [-0.4f32, 0.0, 0.4] {
+            place(&mut m, lumpy(ball(0.2, rgb(0x6a645c)), 0.25, seed + 99 + (x * 10.0) as u64), mat::ROCK, Quat::IDENTITY, Vec3::new(x, 0.12, z));
+        }
+    }
+    m.append(&MeshData::cuboid(Vec3::new(0.55, 0.03, half - 0.1), rgb(0x8a2808)).glowing().translated(Vec3::Y * 0.04));
+    for k in 0..(length * 2.0) as usize {
+        let p = Vec3::new(rng.range(-0.4, 0.4), 0.08, rng.range(-half + 0.2, half - 0.2));
+        m.append(&lumpy(ball(rng.range(0.07, 0.13), rgb(0xe0601a)), 0.3, seed + 300 + k as u64).scaled(Vec3::new(1.0, 0.5, 1.0)).glowing().translated(p));
+    }
+    let mut z = -half + 0.6;
+    while z < half - 0.4 {
+        limb(&mut m, Vec3::new(-0.35, 0.1, z - 0.3), Vec3::new(0.35, 0.12, z + 0.3), 0.08, 0.07, 5, rgb(0x2a2018), mat::LOGS);
+        flame(&mut m, Vec3::new(rng.range(-0.2, 0.2), 0.08, z), rng.range(1.5, 2.3));
+        z += 1.2;
+    }
+    m
+}
+
+/// Furs heaped on a bed of straw, a rolled fur for a pillow at -z.
+pub fn fur_bed(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xF0B);
+    let mut m = MeshData::default();
+    place(&mut m, MeshData::cuboid(Vec3::new(0.6, 0.06, 1.05), rgb(0xb0955a)), mat::THATCH, Quat::IDENTITY, Vec3::Y * 0.06);
+    let furs = [0x8a7a66u32, 0x5a4a3a, 0xb0a08a, 0x6e5238];
+    for k in 0..2 {
+        let c = furs[rng.below(furs.len())];
+        let fur = lumpy(MeshData::cuboid(Vec3::new(0.5 - k as f32 * 0.05, 0.05, 0.85 - k as f32 * 0.15), vary(c, &mut rng, 0.06)), 0.1, seed + k);
+        place(&mut m, fur, mat::CLOTH, Quat::from_rotation_y(rng.range(-0.15, 0.15)), Vec3::new(0.0, 0.15 + k as f32 * 0.08, 0.1 + k as f32 * 0.1));
+    }
+    limb(&mut m, Vec3::new(-0.42, 0.22, -0.82), Vec3::new(0.42, 0.22, -0.82), 0.13, 0.13, 7, rgb(furs[rng.below(furs.len())]), mat::CLOTH);
     m
 }
 

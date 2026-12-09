@@ -46,6 +46,10 @@ fn material(s: Surface) -> f32 {
         Surface::Rock => mat::ROCK,
         Surface::Marble => mat::MARBLE,
         Surface::Leaves => mat::LEAVES,
+        Surface::Hide => mat::HIDE,
+        Surface::Logs => mat::LOGS,
+        Surface::Dirt => mat::DIRT,
+        Surface::Sand => mat::SAND,
     }
 }
 
@@ -81,6 +85,21 @@ fn prop_mesh(prop: PropShape, seed: u64) -> MeshData {
         PropShape::Flowers => props::flowers(seed),
         PropShape::Target => props::target(),
         PropShape::ElvenSeat => props::elven_seat(),
+        PropShape::OrcTotem => props::orc_totem(seed),
+        PropShape::SkullPike { height } => props::skull_pike(height, seed),
+        PropShape::BoneThrone => props::bone_throne(),
+        PropShape::HideRack => props::hide_rack(seed),
+        PropShape::SpikeBarricade => props::spike_barricade(),
+        PropShape::Cage => props::cage(seed),
+        PropShape::WarDrum => props::war_drum(),
+        PropShape::BonePile => props::bone_pile(seed),
+        PropShape::WarBanner { color } => props::war_banner(color, seed),
+        PropShape::TuskArch { span } => props::tusk_arch(span),
+        PropShape::Bonfire => props::bonfire(seed),
+        PropShape::RoastSpit => props::roast_spit(seed),
+        PropShape::FireBasket => props::fire_basket(),
+        PropShape::FirePit { length } => props::fire_pit(length, seed),
+        PropShape::FurBed => props::fur_bed(seed),
     }
 }
 
@@ -131,7 +150,7 @@ fn hip(half_len: f32, half_span: f32, rise: f32, thick: f32, color: Vec3) -> Mes
 pub fn blueprint_mesh(bp: &Blueprint) -> MeshData {
     let inside = |p: Vec3| p.x.abs() < bp.half.x - WALL_INSET && p.z.abs() < bp.half.y - WALL_INSET;
     let mut out = MeshData::default();
-    for (k, part) in bp.parts.iter().enumerate() {
+    for (k, part) in bp.parts.iter().enumerate().filter(|(_, p)| p.kind != PartKind::Collider) {
         let color = rgb(part.color);
         let mut m = MeshData::default();
         match (part.prop, part.shape) {
@@ -160,7 +179,7 @@ pub fn blueprint_mesh(bp: &Blueprint) -> MeshData {
                     PartKind::Exterior => false,
                     PartKind::Structure => inside(c),
                     PartKind::Roof => n.y < 0.0 && inside(c),
-                    PartKind::Glow | PartKind::Cave => false,
+                    PartKind::Glow | PartKind::Cave | PartKind::Collider => false,
                 };
             let light = match part.kind {
                 PartKind::Glow => 2.0,
@@ -214,6 +233,38 @@ fn path_mesh(map: &WorldMap, city: &worldgen::grove::ElvenCity) -> MeshData {
         }
     }
     m.with_material(mat::COBBLE)
+}
+
+/// Trampled earth in an orc stronghold: the paths, and a wide patch around the war fire.
+fn camp_ground_mesh(map: &WorldMap, camp: &worldgen::warcamp::Warcamp) -> MeshData {
+    let mut m = MeshData::default();
+    let origin = camp.center;
+    let local = |x: f64, z: f64| Vec3::new((x - origin.x) as f32, map.height_at(x, z) + 0.06 - origin.y as f32, (z - origin.z) as f32);
+    let dirt = rgb(0x6e5a44);
+    let half = 1.7;
+    for (a, b) in &camp.paths {
+        let len = a.distance(*b);
+        let d = (*b - *a) / len;
+        let side = engine::glam::DVec2::new(-d.y, d.x) * half;
+        let steps = (len / 2.0).ceil() as i32;
+        for k in 0..steps {
+            let p0 = *a + d * (len * k as f64 / steps as f64);
+            let p1 = *a + d * (len * (k + 1) as f64 / steps as f64 + 0.3).min(len);
+            let shade = 0.9 + 0.15 * unit(hash3(23, (p0.x * 2.0) as i64, (p0.y * 2.0) as i64));
+            m.quad(local(p0.x - side.x, p0.y - side.y), local(p0.x + side.x, p0.y + side.y), local(p1.x + side.x, p1.y + side.y), local(p1.x - side.x, p1.y - side.y), dirt * shade);
+        }
+    }
+    let (rings, segs, r) = (5, 32, 9.5);
+    for i in 0..rings {
+        let (r0, r1) = (r * i as f64 / rings as f64, r * (i + 1) as f64 / rings as f64);
+        for s in 0..segs {
+            let (a0, a1) = (s as f64 / segs as f64 * std::f64::consts::TAU, (s + 1) as f64 / segs as f64 * std::f64::consts::TAU);
+            let p = |r: f64, a: f64| local(origin.x + r * a.cos(), origin.z + r * a.sin());
+            let shade = 0.88 + 0.16 * unit(hash3(29, i as i64, s as i64));
+            m.quad(p(r0, a0), p(r0, a1), p(r1, a1), p(r1, a0), dirt * shade * 0.92);
+        }
+    }
+    m.with_material(mat::DIRT)
 }
 
 fn ground_mesh(map: &WorldMap, town: &Settlement) -> MeshData {
@@ -301,6 +352,13 @@ impl Towns {
         for c in &map.cities {
             placed.push(Placed { mesh: renderer.upload_mesh(&path_mesh(map, c)), pos: c.center, rot: Quat::IDENTITY });
             for (bp, pos, yaw) in c.pieces() {
+                placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&bp)), pos, rot: Quat::from_rotation_y(yaw) });
+                add_lights(&mut lights, &bp, pos, yaw);
+            }
+        }
+        for w in &map.warcamps {
+            placed.push(Placed { mesh: renderer.upload_mesh(&camp_ground_mesh(map, w)), pos: w.center, rot: Quat::IDENTITY });
+            for (bp, pos, yaw) in w.pieces() {
                 placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&bp)), pos, rot: Quat::from_rotation_y(yaw) });
                 add_lights(&mut lights, &bp, pos, yaw);
             }
