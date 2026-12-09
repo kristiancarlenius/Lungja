@@ -50,6 +50,7 @@ fn material(s: Surface) -> f32 {
         Surface::Logs => mat::LOGS,
         Surface::Dirt => mat::DIRT,
         Surface::Sand => mat::SAND,
+        Surface::Rust => mat::RUST,
     }
 }
 
@@ -100,6 +101,18 @@ fn prop_mesh(prop: PropShape, seed: u64) -> MeshData {
         PropShape::FireBasket => props::fire_basket(),
         PropShape::FirePit { length } => props::fire_pit(length, seed),
         PropShape::FurBed => props::fur_bed(seed),
+        PropShape::Canoe => props::canoe(seed),
+        PropShape::FishRack => props::fish_rack(seed),
+        PropShape::ScrapHeap => props::scrap_heap(seed),
+        PropShape::Cauldron => props::cauldron(),
+        PropShape::GlowShrooms { color } => props::glow_shrooms(color, seed),
+        PropShape::GoblinLantern { color } => props::goblin_lantern(color),
+        PropShape::JunkTotem => props::junk_totem(seed),
+        PropShape::BearTrap => props::bear_trap(),
+        PropShape::Gibbet => props::gibbet(),
+        PropShape::Reeds => props::reeds(seed),
+        PropShape::LootPile => props::loot_pile(seed),
+        PropShape::JunkThrone => props::junk_throne(),
     }
 }
 
@@ -267,6 +280,27 @@ fn camp_ground_mesh(map: &WorldMap, camp: &worldgen::warcamp::Warcamp) -> MeshDa
     m.with_material(mat::DIRT)
 }
 
+/// Mud paths on the banks of a goblin cove.
+fn cove_ground_mesh(map: &WorldMap, cove: &worldgen::cove::GoblinCove) -> MeshData {
+    let mut m = MeshData::default();
+    let origin = cove.center;
+    let local = |x: f64, z: f64| Vec3::new((x - origin.x) as f32, map.height_at(x, z) + 0.05 - origin.y as f32, (z - origin.z) as f32);
+    let mud = rgb(0x4a4232);
+    for (a, b) in &cove.paths {
+        let len = a.distance(*b);
+        let d = (*b - *a) / len;
+        let side = engine::glam::DVec2::new(-d.y, d.x) * 1.3;
+        let steps = (len / 2.0).ceil() as i32;
+        for k in 0..steps {
+            let p0 = *a + d * (len * k as f64 / steps as f64);
+            let p1 = *a + d * (len * (k + 1) as f64 / steps as f64 + 0.3).min(len);
+            let shade = 0.88 + 0.18 * unit(hash3(31, (p0.x * 2.0) as i64, (p0.y * 2.0) as i64));
+            m.quad(local(p0.x - side.x, p0.y - side.y), local(p0.x + side.x, p0.y + side.y), local(p1.x + side.x, p1.y + side.y), local(p1.x - side.x, p1.y - side.y), mud * shade);
+        }
+    }
+    m.with_material(mat::SWAMP)
+}
+
 fn ground_mesh(map: &WorldMap, town: &Settlement) -> MeshData {
     let origin = DVec3::new(town.center.x, 0.0, town.center.y);
     let local = |x: f64, z: f64, lift: f32| Vec3::new((x - origin.x) as f32, map.height_at(x, z) + lift, (z - origin.z) as f32);
@@ -351,6 +385,13 @@ impl Towns {
         }
         for c in &map.cities {
             placed.push(Placed { mesh: renderer.upload_mesh(&path_mesh(map, c)), pos: c.center, rot: Quat::IDENTITY });
+            for (bp, pos, yaw) in c.pieces() {
+                placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&bp)), pos, rot: Quat::from_rotation_y(yaw) });
+                add_lights(&mut lights, &bp, pos, yaw);
+            }
+        }
+        for c in &map.coves {
+            placed.push(Placed { mesh: renderer.upload_mesh(&cove_ground_mesh(map, c)), pos: c.center, rot: Quat::IDENTITY });
             for (bp, pos, yaw) in c.pieces() {
                 placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&bp)), pos, rot: Quat::from_rotation_y(yaw) });
                 add_lights(&mut lights, &bp, pos, yaw);

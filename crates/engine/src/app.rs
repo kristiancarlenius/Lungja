@@ -48,6 +48,11 @@ impl Engine {
         if captured == self.mouse_captured {
             return;
         }
+        // Capture runs never take the user's cursor.
+        if background() {
+            self.mouse_captured = captured;
+            return;
+        }
         if captured {
             let ok = self
                 .window
@@ -153,6 +158,11 @@ impl<G: Game> ApplicationHandler for Runner<G> {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some((engine, game, egui_state)) = &mut self.state else { return };
 
+        // Capture runs are driven by their script alone: real keys and mouse are ignored, in case the window
+        // manager puts the window on screen anyway.
+        if background() && matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::CursorMoved { .. } | WindowEvent::CursorEntered { .. } | WindowEvent::CursorLeft { .. }) {
+            return;
+        }
         let consumed = if engine.mouse_captured { false } else { egui_state.on_window_event(&engine.window, &event).consumed };
 
         match event {
@@ -200,6 +210,11 @@ impl<G: Game> ApplicationHandler for Runner<G> {
                     self.fps_frames = 0;
                 }
 
+                // Window managers often ignore where a new window asks to open and keep it on screen: minimize a capture
+                // run's window once it is up.
+                if background() && engine.stats.frame == 3 {
+                    engine.window.set_minimized(true);
+                }
                 game.update(engine, dt);
 
                 let raw = egui_state.take_egui_input(&engine.window);
@@ -228,6 +243,7 @@ impl<G: Game> ApplicationHandler for Runner<G> {
         let Some((engine, _, _)) = &mut self.state else { return };
         if let DeviceEvent::MouseMotion { delta } = event
             && engine.mouse_captured
+            && !background()
         {
             engine.input.mouse_delta += glam::Vec2::new(delta.0 as f32, delta.1 as f32);
         }

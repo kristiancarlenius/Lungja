@@ -3,6 +3,7 @@ mod capture;
 mod client;
 mod config;
 mod creatures;
+mod beasts;
 mod character;
 mod eye;
 mod gallery;

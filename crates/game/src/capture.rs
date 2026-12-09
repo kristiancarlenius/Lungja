@@ -66,6 +66,10 @@ impl Script {
                 perf_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("characters") {
                 character_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("bestiary") {
+                bestiary_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("goblins") {
+                goblin_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("orcs") {
                 orc_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("city") {
@@ -135,7 +139,60 @@ fn character_steps() -> Vec<Step> {
         return v;
     }
     for t in [0.0f32, 0.7, 1.4] {
-        v.extend([Gallery(13), Wait(if t == 0.0 { 2.0 } else { 0.7 }), Shot(["c_row_a", "c_row_b", "c_row_c"][(t / 0.7) as usize])]);
+        v.extend([Gallery(15), Wait(if t == 0.0 { 2.0 } else { 0.7 }), Shot(["c_row_a", "c_row_b", "c_row_c"][(t / 0.7) as usize])]);
+    }
+    v.push(Quit);
+    v
+}
+
+/// Bestiary review: each beast and monster up close, then the races' warriors, mages and assassins. Each picture
+/// is taken twice, a moment apart, to catch them between moves. LUNGJA_ONLY=<n> keeps the views whose name has it.
+fn bestiary_steps() -> Vec<Step> {
+    use Step::*;
+    const NAMES: [&str; 18] = [
+        "b_rat", "b_giant_rat", "b_wolf", "b_dire_wolf", "b_bear", "b_polar_bear", "b_pixie", "b_ghoul", "b_serpent", "b_troll_young", "b_troll_teen", "b_troll_adult", "b_dragon_ruby",
+        "b_dragon_emerald", "b_troll_king", "b_warriors", "b_mages", "b_assassins",
+    ];
+    const LATER: [&str; 18] = [
+        "b_rat_2", "b_giant_rat_2", "b_wolf_2", "b_dire_wolf_2", "b_bear_2", "b_polar_bear_2", "b_pixie_2", "b_ghoul_2", "b_serpent_2", "b_troll_young_2", "b_troll_teen_2",
+        "b_troll_adult_2", "b_dragon_ruby_2", "b_dragon_emerald_2", "b_troll_king_2", "b_warriors_2", "b_mages_2", "b_assassins_2",
+    ];
+    let only = std::env::var("LUNGJA_ONLY").ok();
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(6.0)];
+    for (k, name) in NAMES.iter().enumerate() {
+        if only.as_deref().is_none_or(|o| name.contains(o)) {
+            v.extend([Gallery(16 + k), Wait(1.5), Shot(name), Wait(1.6), Shot(LATER[k])]);
+        }
+    }
+    v.push(Quit);
+    v
+}
+
+/// Goblin cove review: the two prop rows, then the gate, the boardwalks, the boss's shack, a shack and the banks.
+fn goblin_steps() -> Vec<Step> {
+    use crate::gallery::{CoveSpot, Spot};
+    use Step::*;
+    let only = std::env::var("LUNGJA_ONLY").ok();
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(5.0), Gallery(13), Wait(2.0), Shot("g_props_a"), Gallery(14), Wait(1.0), Shot("g_props_b")];
+    let spots = [
+        (CoveSpot::Gate, "g_gate"),
+        (CoveSpot::Causeway, "g_causeway"),
+        (CoveSpot::Boss, "g_boss"),
+        (CoveSpot::BossInside, "g_boss_inside"),
+        (CoveSpot::Shack, "g_shack"),
+        (CoveSpot::ShackInside, "g_shack_inside"),
+        (CoveSpot::Walks, "g_walks"),
+        (CoveSpot::Dock, "g_dock"),
+        (CoveSpot::Workshop, "g_workshop"),
+        (CoveSpot::Shaman, "g_shaman"),
+    ];
+    for (spot, name) in spots {
+        if only.as_deref().is_none_or(|o| name.contains(o)) {
+            v.extend([Spot(Spot::Cove(spot)), Wait(4.0), Shot(name)]);
+        }
+    }
+    if only.is_none() {
+        v.extend([Time(0.93), Spot(Spot::Cove(CoveSpot::Causeway)), Wait(3.0), Shot("g_causeway_night"), Spot(Spot::Cove(CoveSpot::Shaman)), Wait(2.0), Shot("g_shaman_night")]);
     }
     v.push(Quit);
     v

@@ -29,6 +29,7 @@ impl Meshes {
         add(EntityKind::Projectile(ProjectileKind::Bolt), arrow().scaled(Vec3::splat(0.7)));
         add(EntityKind::Projectile(ProjectileKind::Dart), arrow().scaled(Vec3::splat(0.35)));
         add(EntityKind::Projectile(ProjectileKind::Fear), MeshData::icosphere(0.15, rgb(0xb070ff)).glowing());
+        add(EntityKind::Projectile(ProjectileKind::Spark), MeshData::icosphere(0.09, rgb(0xff9af0)).glowing());
         add(EntityKind::Projectile(ProjectileKind::Firebolt), MeshData::icosphere(0.2, rgb(0xff8a2a)).glowing());
         add(EntityKind::Projectile(ProjectileKind::Frost), MeshData::icosphere(0.15, rgb(0x9ae6ff)).scaled(Vec3::new(1.0, 1.0, 2.2)).glowing());
         add(EntityKind::Prop(PropKind::Crate), crate_box());

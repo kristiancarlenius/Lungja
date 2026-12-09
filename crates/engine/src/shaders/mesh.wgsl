@@ -454,6 +454,11 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
             let furrow = fbm(vec2<f32>(uv.x * 7.0, uv.y * 0.7));
             s.color = base * (0.6 + 0.55 * furrow) * (0.92 + 0.12 * vnoise(uv * 2.0));
         }
+        case 25u: { // rusty tin: dull metal eaten by orange rust in patches and streaks
+            let r = smoothstep(0.4, 0.7, fbm(uv * 2.5) + 0.25 * fbm(vec2<f32>(uv.x * 8.0, uv.y * 1.5)));
+            s.color = mix(base * (0.85 + 0.2 * vnoise(uv * 6.0)), vec3<f32>(0.42, 0.2, 0.09), r);
+            s.spec = 0.5 * (1.0 - r);
+        }
         case 19u: { // cobblestones: rounded setts of varied tone with dark, dirty joints
             var p = uv;
             if (abs(n.y) > 0.7) {

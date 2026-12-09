@@ -1,8 +1,9 @@
 //! The prop library: trees, rocks, logs, barrels, crates, sacks, kegs, market stalls, an anvil and grindstone,
 //! mine carts and ore, dwarven statues, braziers, a throne, armour stands, weapon racks and crystals, elven great trees,
 //! lamps, a Seraph statue, flowers, archery targets and a seat, orc totems, skull pikes, a bone throne, war banners and
-//! drums, tusk arches, cages, barricades, hide racks, bonfires and fire baskets, lamps, torches, furniture, carpets,
-//! windows and walls.
+//! drums, tusk arches, cages, barricades, hide racks, bonfires and fire baskets, goblin canoes, fish racks, scrap
+//! heaps, a cauldron, glowing mushrooms, tin lanterns, junk totems, traps, a gibbet, reeds, loot and a junk throne,
+//! lamps, torches, furniture, carpets, windows and walls.
 //!
 //! Everything is generated low poly geometry with a seed for variation. Surfaces carry a material
 //! (`engine::mesh::material`) so the shader can add bark, grain, weave, bricks and so on, and any prop can get
@@ -29,7 +30,7 @@ fn renormal(m: &mut MeshData) {
 
 /// Pushes every vertex in or out by a noise of its position. Vertices at the same place move together, so the
 /// surface stays closed.
-fn lumpy(mut m: MeshData, amount: f32, seed: u64) -> MeshData {
+pub(crate) fn lumpy(mut m: MeshData, amount: f32, seed: u64) -> MeshData {
     for v in &mut m.vertices {
         let p = Vec3::from(v.pos);
         let key = (p * 1000.0).round();
@@ -42,7 +43,7 @@ fn lumpy(mut m: MeshData, amount: f32, seed: u64) -> MeshData {
 }
 
 /// A rounder sphere than the plain icosahedron: one subdivision step.
-fn ball(radius: f32, color: Vec3) -> MeshData {
+pub(crate) fn ball(radius: f32, color: Vec3) -> MeshData {
     let base = MeshData::icosphere(1.0, color);
     let mut m = MeshData::default();
     for tri in base.vertices.chunks(3) {
@@ -55,7 +56,7 @@ fn ball(radius: f32, color: Vec3) -> MeshData {
     m
 }
 
-fn place(m: &mut MeshData, part: MeshData, material: f32, rot: Quat, at: Vec3) {
+pub(crate) fn place(m: &mut MeshData, part: MeshData, material: f32, rot: Quat, at: Vec3) {
     m.append_transformed(&part.with_material(material), rot, 1.0, at, Vec3::ONE);
 }
 
@@ -64,13 +65,13 @@ fn boxed(half: Vec3, color: u32) -> MeshData {
 }
 
 /// A cylinder or cone from `a` to `b`.
-fn limb(m: &mut MeshData, a: Vec3, b: Vec3, r0: f32, r1: f32, sides: u32, color: Vec3, material: f32) {
+pub(crate) fn limb(m: &mut MeshData, a: Vec3, b: Vec3, r0: f32, r1: f32, sides: u32, color: Vec3, material: f32) {
     let d = b - a;
     let rot = Quat::from_rotation_arc(Vec3::Y, d.normalize());
     place(m, MeshData::frustum(sides, r0, r1, d.length(), color), material, rot, a);
 }
 
-fn vary(c: u32, rng: &mut Rng, amount: f32) -> Vec3 {
+pub(crate) fn vary(c: u32, rng: &mut Rng, amount: f32) -> Vec3 {
     rgb(c) * (1.0 - amount + rng.f32() * amount * 2.0)
 }
 
@@ -857,7 +858,7 @@ const PAINT_BLACK: u32 = 0x1e1a18;
 const ORC_IRON: u32 = 0x2e2e32;
 
 /// A skull with its face towards `yaw`, its bottom at `at`, about 0.25 m tall times `size`.
-fn skull(m: &mut MeshData, at: Vec3, size: f32, yaw: f32) {
+pub(crate) fn skull(m: &mut MeshData, at: Vec3, size: f32, yaw: f32) {
     let rot = Quat::from_rotation_y(yaw);
     let bone = rgb(BONE);
     let dark = rgb(0x2a2420);
@@ -872,7 +873,7 @@ fn skull(m: &mut MeshData, at: Vec3, size: f32, yaw: f32) {
 }
 
 /// A horn or tusk along a curve through `pts`, tapering from `r0` to a point.
-fn horn(m: &mut MeshData, pts: &[Vec3], r0: f32, color: Vec3) {
+pub(crate) fn horn(m: &mut MeshData, pts: &[Vec3], r0: f32, color: Vec3) {
     let n = pts.len() - 1;
     for (k, w) in pts.windows(2).enumerate() {
         let (ra, rb) = (r0 * (1.0 - k as f32 / n as f32), r0 * (1.0 - (k + 1) as f32 / n as f32).max(0.0));
@@ -881,7 +882,7 @@ fn horn(m: &mut MeshData, pts: &[Vec3], r0: f32, color: Vec3) {
 }
 
 /// Points along a quadratic curve.
-fn curve(a: Vec3, b: Vec3, c: Vec3, n: usize) -> Vec<Vec3> {
+pub(crate) fn curve(a: Vec3, b: Vec3, c: Vec3, n: usize) -> Vec<Vec3> {
     (0..=n)
         .map(|k| {
             let t = k as f32 / n as f32;
@@ -1321,6 +1322,285 @@ pub fn fur_bed(seed: u64) -> MeshData {
         place(&mut m, fur, mat::CLOTH, Quat::from_rotation_y(rng.range(-0.15, 0.15)), Vec3::new(0.0, 0.15 + k as f32 * 0.08, 0.1 + k as f32 * 0.1));
     }
     limb(&mut m, Vec3::new(-0.42, 0.22, -0.82), Vec3::new(0.42, 0.22, -0.82), 0.13, 0.13, 7, rgb(furs[rng.below(furs.len())]), mat::CLOTH);
+    m
+}
+
+// --- goblin ------------------------------------------------------------------------------------------------------
+
+const GOB_WOOD: u32 = 0x76603f;
+const GOB_DARK: u32 = 0x54452f;
+const TIN: u32 = 0x8a5a3a;
+const COIN: u32 = 0xd8b040;
+
+/// A cart wheel standing in the XY plane at `at`, turned by `rot`.
+fn wheel(m: &mut MeshData, at: Vec3, rot: Quat, r: f32, color: Vec3) {
+    let face = rot * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    place(m, MeshData::frustum(10, r, r, 0.08, color), mat::WOOD, face, at - rot * Vec3::Z * 0.04);
+    place(m, MeshData::frustum(10, r * 0.82, r * 0.82, 0.1, color * 0.6), mat::PLAIN, face, at - rot * Vec3::Z * 0.05);
+    for k in 0..6 {
+        let a = k as f32 / 6.0 * std::f32::consts::PI;
+        place(m, MeshData::cuboid(Vec3::new(r * 0.82, 0.025, 0.03), color), mat::WOOD, rot * Quat::from_rotation_z(a), at);
+    }
+    place(m, MeshData::frustum(8, r * 0.18, r * 0.18, 0.14, color * 0.8), mat::WOOD, face, at - rot * Vec3::Z * 0.07);
+}
+
+/// A dugout canoe along z, its waterline at y = 0, a paddle lying in it.
+pub fn canoe(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xCA0);
+    let mut m = MeshData::default();
+    let wood = vary(GOB_DARK, &mut rng, 0.1);
+    place(&mut m, ball(1.0, wood).scaled(Vec3::new(0.42, 0.24, 1.7)), mat::WOOD, Quat::IDENTITY, Vec3::Y * 0.08);
+    place(&mut m, ball(1.0, wood * 0.45).scaled(Vec3::new(0.34, 0.12, 1.5)), mat::WOOD, Quat::IDENTITY, Vec3::Y * 0.22);
+    limb(&mut m, Vec3::new(-0.1, 0.25, -0.9), Vec3::new(0.12, 0.28, 0.5), 0.025, 0.025, 4, rgb(GOB_WOOD), mat::WOOD);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.09, 0.015, 0.22), rgb(GOB_WOOD)), mat::WOOD, Quat::from_rotation_y(0.15), Vec3::new(0.16, 0.29, 0.7));
+    m
+}
+
+/// Two crossed frames and a pole, lines hung with drying fish.
+pub fn fish_rack(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0xF15);
+    let mut m = MeshData::default();
+    let wood = rgb(GOB_DARK);
+    for x in [-1.2f32, 1.2] {
+        for z in [-1.0f32, 1.0] {
+            limb(&mut m, Vec3::new(x, -0.1, z * 0.5), Vec3::new(x, 1.85, -z * 0.15), 0.035, 0.03, 4, wood, mat::WOOD);
+        }
+    }
+    limb(&mut m, Vec3::new(-1.4, 1.75, 0.0), Vec3::new(1.4, 1.75, 0.0), 0.035, 0.035, 4, wood, mat::WOOD);
+    for (y, n) in [(1.72f32, 8), (1.25, 6)] {
+        if y < 1.5 {
+            limb(&mut m, Vec3::new(-1.2, y, 0.0), Vec3::new(1.2, y, 0.0), 0.008, 0.008, 3, rgb(0x9a8458), mat::PLAIN);
+        }
+        for k in 0..n {
+            let x = -1.05 + k as f32 * 2.1 / (n - 1) as f32 + rng.range(-0.05, 0.05);
+            let len = rng.range(0.22, 0.34);
+            let c = vary([0x9a9a88, 0x8a7a5a, 0xa8a090][rng.below(3)], &mut rng, 0.08);
+            let body = ball(1.0, c).scaled(Vec3::new(0.035, len / 2.0, 0.07));
+            place(&mut m, body, mat::METAL, Quat::from_rotation_y(rng.range(-0.3, 0.3)), Vec3::new(x, y - 0.06 - len / 2.0, 0.0));
+            place(&mut m, MeshData::frustum(3, 0.0, 0.07, 0.08, c * 0.8).scaled(Vec3::new(0.4, 1.0, 1.0)), mat::PLAIN, Quat::IDENTITY, Vec3::new(x, y - 0.1, 0.0));
+        }
+    }
+    m
+}
+
+/// A heap of junk: a wheel, pots, a broken shield, boards, sheets of rusty tin and a barrel on its side.
+pub fn scrap_heap(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x5C2A);
+    let mut m = MeshData::default();
+    place(&mut m, lumpy(ball(1.0, rgb(0x4a4232)), 0.25, seed).scaled(Vec3::new(1.4, 0.45, 1.2)), mat::DIRT, Quat::IDENTITY, Vec3::Y * -0.05);
+    wheel(&mut m, Vec3::new(-0.6, 0.6, 0.2), Quat::from_rotation_y(0.7) * Quat::from_rotation_x(-0.5), 0.55, rgb(GOB_WOOD));
+    for _ in 0..5 {
+        let at = Vec3::new(rng.range(-1.1, 1.1), rng.range(0.2, 0.5), rng.range(-0.9, 0.9));
+        let rot = Quat::from_rotation_y(rng.range(0.0, 6.0)) * Quat::from_rotation_x(rng.range(-0.6, 0.6));
+        place(&mut m, MeshData::cuboid(Vec3::new(rng.range(0.4, 0.8), 0.03, 0.09), vary(GOB_WOOD, &mut rng, 0.2)), mat::WOOD, rot, at);
+    }
+    for _ in 0..4 {
+        let at = Vec3::new(rng.range(-1.0, 1.0), rng.range(0.25, 0.55), rng.range(-0.8, 0.8));
+        let rot = Quat::from_rotation_y(rng.range(0.0, 6.0)) * Quat::from_rotation_z(rng.range(-0.7, 0.7));
+        place(&mut m, MeshData::cuboid(Vec3::new(rng.range(0.25, 0.45), 0.012, rng.range(0.2, 0.35)), rgb(TIN)), mat::RUST, rot, at);
+    }
+    for _ in 0..3 {
+        let at = Vec3::new(rng.range(-0.9, 0.9), rng.range(0.35, 0.6), rng.range(-0.7, 0.7));
+        place(&mut m, MeshData::frustum(8, 0.14, 0.2, 0.22, rgb([0x8a5a3a, 0x6a6e76, 0x9a6a4a][rng.below(3)])), mat::RUST, Quat::from_rotation_x(rng.range(-1.5, 1.5)), at);
+    }
+    let shield = MeshData::frustum(10, 0.38, 0.38, 0.05, rgb(0x6a4a2a));
+    place(&mut m, shield, mat::WOOD, Quat::from_rotation_x(1.1) * Quat::from_rotation_z(0.3), Vec3::new(0.7, 0.55, -0.3));
+    place(&mut m, MeshData::frustum(10, 0.3, 0.34, 0.75, rgb(0x6e4a2c)), mat::WOOD, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2) * Quat::from_rotation_x(0.2), Vec3::new(0.9, 0.3, 0.6));
+    m
+}
+
+/// A round iron pot on three stones over a small fire, full of something green and glowing, bubbles rising.
+pub fn cauldron() -> MeshData {
+    let mut m = MeshData::default();
+    let iron = rgb(0x2e2e32);
+    for k in 0..3 {
+        let a = k as f32 / 3.0 * std::f32::consts::TAU;
+        place(&mut m, lumpy(ball(0.16, rgb(0x6a645c)), 0.25, k as u64), mat::ROCK, Quat::IDENTITY, Vec3::new(a.cos() * 0.45, 0.1, a.sin() * 0.45));
+    }
+    for k in 0..4 {
+        let a = k as f32 / 4.0 * std::f32::consts::TAU + 0.3;
+        limb(&mut m, Vec3::new(a.cos() * 0.4, 0.03, a.sin() * 0.4), Vec3::new(-a.cos() * 0.1, 0.12, -a.sin() * 0.1), 0.05, 0.04, 5, rgb(0x2a2018), mat::WOOD);
+    }
+    for off in [Vec3::ZERO, Vec3::new(0.15, 0.0, 0.1), Vec3::new(-0.12, 0.0, -0.1)] {
+        flame(&mut m, Vec3::Y * 0.05 + off, 1.4);
+    }
+    place(&mut m, ball(1.0, iron).scaled(Vec3::new(0.62, 0.48, 0.62)), mat::METAL, Quat::IDENTITY, Vec3::Y * 0.72);
+    place(&mut m, MeshData::frustum(14, 0.55, 0.58, 0.1, iron), mat::METAL, Quat::IDENTITY, Vec3::Y * 1.02);
+    for s in [-1.0f32, 1.0] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.04, 0.1, 0.02), iron), mat::METAL, Quat::IDENTITY, Vec3::new(s * 0.6, 1.02, 0.0));
+    }
+    m.append(&MeshData::frustum(14, 0.52, 0.52, 0.02, rgb(0x6aff4a)).glowing().translated(Vec3::Y * 1.07));
+    for (x, z, r) in [(0.1f32, 0.15f32, 0.07f32), (-0.2, -0.05, 0.05), (0.25, -0.2, 0.04), (-0.05, -0.25, 0.06)] {
+        m.append(&ball(r, rgb(0xb0ff8a)).glowing().translated(Vec3::new(x, 1.12, z)));
+    }
+    m
+}
+
+/// Glowing mushrooms in a patch about 1.5 m across, caps of `color`.
+pub fn glow_shrooms(color: u32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x5A0);
+    let mut m = MeshData::default();
+    for k in 0..12 {
+        let big = k < 3;
+        let p = Vec3::new(rng.range(-0.7, 0.7), 0.0, rng.range(-0.7, 0.7)) * if big { 0.5 } else { 1.0 };
+        let h = if big { rng.range(0.35, 0.6) } else { rng.range(0.08, 0.22) };
+        let r = if big { rng.range(0.18, 0.3) } else { rng.range(0.05, 0.1) };
+        let lean = Vec3::new(rng.range(-0.1, 0.1), 0.0, rng.range(-0.1, 0.1)) * h;
+        limb(&mut m, p, p + Vec3::Y * h + lean, r * 0.25, r * 0.2, 5, rgb(0xd8d0b8), mat::PLAIN);
+        let cap = ball(r, rgb(color) * rng.range(0.8, 1.1)).scaled(Vec3::new(1.0, 0.45, 1.0)).glowing();
+        m.append(&cap.translated(p + Vec3::Y * h + lean));
+    }
+    m
+}
+
+/// A crooked tin lantern with holes punched in it and a light of `color` inside, its top (the hook) at 0.5 m.
+pub fn goblin_lantern(color: u32) -> MeshData {
+    let mut m = MeshData::default();
+    let tin = rgb(TIN);
+    place(&mut m, MeshData::frustum(6, 0.12, 0.12, 0.03, tin), mat::RUST, Quat::IDENTITY, Vec3::Y * 0.05);
+    for k in 0..4 {
+        let a = k as f32 / 4.0 * std::f32::consts::TAU;
+        place(&mut m, MeshData::cuboid(Vec3::new(0.035, 0.13, 0.012), tin), mat::RUST, Quat::from_rotation_y(a), Vec3::new(a.sin() * 0.11, 0.21, a.cos() * 0.11));
+    }
+    m.append(&MeshData::frustum(6, 0.085, 0.075, 0.24, rgb(color)).glowing().translated(Vec3::Y * 0.08));
+    place(&mut m, MeshData::frustum(6, 0.14, 0.03, 0.12, tin), mat::RUST, Quat::from_rotation_z(0.12), Vec3::Y * 0.34);
+    limb(&mut m, Vec3::Y * 0.44, Vec3::new(0.02, 0.5, 0.0), 0.012, 0.012, 3, rgb(0x2e2e32), mat::METAL);
+    m
+}
+
+/// A pole stacked with junk: a pot, a skull, a dented helmet, a wheel, rags, a bird skull on top. About 3.4 m.
+pub fn junk_totem(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x707B);
+    let mut m = MeshData::default();
+    limb(&mut m, Vec3::Y * -0.3, Vec3::new(0.05, 3.2, 0.02), 0.08, 0.06, 5, rgb(GOB_DARK), mat::WOOD);
+    place(&mut m, MeshData::frustum(8, 0.16, 0.24, 0.28, rgb(0x9a6a4a)), mat::RUST, Quat::from_rotation_x(std::f32::consts::PI), Vec3::Y * 1.25);
+    skull(&mut m, Vec3::new(0.02, 1.6, 0.0), 1.1, rng.range(-0.3, 0.3));
+    place(&mut m, ball(0.17, rgb(0x6a6e76)).scaled(Vec3::new(1.0, 0.7, 1.1)), mat::RUST, Quat::IDENTITY, Vec3::new(0.02, 1.88, 0.0));
+    for s in [-1.0f32, 1.0] {
+        limb(&mut m, Vec3::new(s * 0.14, 1.9, 0.0), Vec3::new(s * 0.32, 2.15, 0.05), 0.03, 0.0, 4, rgb(0xd6cbb0), mat::PLASTER);
+    }
+    wheel(&mut m, Vec3::new(0.04, 2.4, 0.08), Quat::from_rotation_y(rng.range(-0.4, 0.4)), 0.38, rgb(GOB_WOOD));
+    for k in 0..4 {
+        let a = k as f32 * 1.6;
+        let len = rng.range(0.4, 0.8);
+        place(&mut m, MeshData::cuboid(Vec3::new(0.05, len / 2.0, 0.01), rgb([0x6a7a3a, 0x8a6a2a, 0x6a3a5a][k % 3])), mat::CLOTH, Quat::from_rotation_y(a), Vec3::new(a.sin() * 0.1, 2.85 - len / 2.0, a.cos() * 0.1));
+    }
+    skull(&mut m, Vec3::new(0.05, 3.15, 0.02), 0.6, 0.0);
+    limb(&mut m, Vec3::new(0.05, 3.25, 0.1), Vec3::new(0.05, 3.2, 0.32), 0.025, 0.0, 4, rgb(0xd6cbb0), mat::PLASTER);
+    m
+}
+
+/// A sprung iron trap: a ring base, two jaws of jagged teeth raised open, a chain to a stake.
+pub fn bear_trap() -> MeshData {
+    let mut m = MeshData::default();
+    let iron = rgb(0x4a4a4e);
+    place(&mut m, MeshData::frustum(10, 0.22, 0.22, 0.03, iron), mat::RUST, Quat::IDENTITY, Vec3::ZERO);
+    place(&mut m, MeshData::frustum(8, 0.07, 0.07, 0.04, rgb(TIN)), mat::RUST, Quat::IDENTITY, Vec3::Y * 0.02);
+    for s in [-1.0f32, 1.0] {
+        let tilt = Quat::from_rotation_x(s * 0.5);
+        for k in 0..7 {
+            let a = k as f32 / 6.0 * std::f32::consts::PI;
+            let p = Vec3::new(a.cos() * 0.25, 0.0, s * a.sin() * 0.25);
+            let p = tilt * p + Vec3::Y * 0.04;
+            place(&mut m, MeshData::cuboid(Vec3::new(0.04, 0.018, 0.018), iron), mat::METAL, Quat::from_rotation_y(-s * a), p);
+            place(&mut m, MeshData::frustum(4, 0.022, 0.0, 0.07, iron * 1.2), mat::METAL, Quat::IDENTITY, p + Vec3::Y * 0.015);
+        }
+    }
+    for k in 0..6 {
+        place(&mut m, MeshData::frustum(6, 0.025, 0.025, 0.012, iron), mat::METAL, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 * (k % 2) as f32), Vec3::new(0.25 + k as f32 * 0.06, 0.01, 0.05));
+    }
+    limb(&mut m, Vec3::new(0.62, -0.1, 0.05), Vec3::new(0.62, 0.12, 0.05), 0.025, 0.02, 4, rgb(GOB_DARK), mat::WOOD);
+    m
+}
+
+/// A leaning post with an arm out over +z, an iron cage hanging from it on a chain, bones inside.
+pub fn gibbet() -> MeshData {
+    let mut m = MeshData::default();
+    let wood = rgb(GOB_DARK);
+    let iron = rgb(0x3a3a3e);
+    let top = Vec3::new(0.0, 3.7, 0.3);
+    limb(&mut m, Vec3::Y * -0.4, top, 0.12, 0.1, 5, wood, mat::WOOD);
+    let tip = top + Vec3::new(0.0, 0.05, 1.7);
+    limb(&mut m, top - Vec3::Z * 0.1, tip, 0.08, 0.07, 5, wood, mat::WOOD);
+    limb(&mut m, top - Vec3::new(0.0, 0.9, 0.05), top + Vec3::new(0.0, 0.0, 0.8), 0.05, 0.05, 4, wood, mat::WOOD);
+    limb(&mut m, tip, tip - Vec3::Y * 0.6, 0.015, 0.015, 3, iron, mat::METAL);
+    let cage_top = tip - Vec3::Y * 0.6;
+    let (r, h) = (0.38f32, 1.25f32);
+    for k in 0..10 {
+        let a = k as f32 / 10.0 * std::f32::consts::TAU;
+        let p = Vec3::new(a.cos() * r, 0.0, a.sin() * r);
+        limb(&mut m, cage_top + p * 0.4 - Vec3::Y * 0.15, cage_top + p - Vec3::Y * 0.35, 0.015, 0.015, 3, iron, mat::RUST);
+        limb(&mut m, cage_top + p - Vec3::Y * 0.35, cage_top + p - Vec3::Y * h, 0.015, 0.015, 3, iron, mat::RUST);
+    }
+    for y in [0.35f32, h] {
+        place(&mut m, MeshData::frustum(10, r + 0.02, r + 0.02, 0.04, iron), mat::RUST, Quat::IDENTITY, cage_top - Vec3::Y * y);
+    }
+    skull(&mut m, cage_top - Vec3::Y * (h - 0.03), 1.0, 0.8);
+    bone(&mut m, cage_top + Vec3::new(-0.2, -h + 0.06, 0.1), cage_top + Vec3::new(0.2, -h + 0.1, -0.1), 0.025, rgb(0xd6cbb0));
+    m
+}
+
+/// A clump of reeds and cattails, about 2 m high.
+pub fn reeds(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x2EED);
+    let mut m = MeshData::default();
+    for k in 0..26 {
+        let p = Vec3::new(rng.range(-0.9, 0.9), -0.2, rng.range(-0.9, 0.9));
+        let h = rng.range(1.2, 2.3);
+        let top = p + Vec3::new(rng.range(-0.25, 0.25), h, rng.range(-0.25, 0.25));
+        let c = vary([0x6a7a3a, 0x8a8a4a, 0x5a6a2e][k % 3], &mut rng, 0.1);
+        limb(&mut m, p, top, 0.016, 0.006, 3, c, mat::PLAIN);
+        if k % 5 == 0 {
+            let d = (top - p).normalize();
+            limb(&mut m, top - d * 0.35, top - d * 0.1, 0.035, 0.035, 5, rgb(0x5a3a22), mat::CLOTH);
+        }
+    }
+    m
+}
+
+/// Stolen goods heaped up: a mound of coins, a chest spilling more, goblets, a plate and a few gems.
+pub fn loot_pile(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x6011);
+    let mut m = MeshData::default();
+    let gold = rgb(COIN);
+    place(&mut m, lumpy(ball(1.0, gold), 0.2, seed).scaled(Vec3::new(0.7, 0.3, 0.55)), mat::METAL, Quat::IDENTITY, Vec3::Y * 0.02);
+    for _ in 0..14 {
+        let p = Vec3::new(rng.range(-0.9, 0.9), 0.01, rng.range(-0.7, 0.7));
+        place(&mut m, MeshData::frustum(8, 0.04, 0.04, 0.01, gold * rng.range(0.85, 1.1)), mat::METAL, Quat::from_rotation_x(rng.range(-0.3, 0.3)), p);
+    }
+    let wood = rgb(0x6a4a2a);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.35, 0.2, 0.25), wood), mat::WOOD, Quat::from_rotation_y(0.4), Vec3::new(0.35, 0.2, -0.3));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.36, 0.03, 0.26), wood * 0.9), mat::WOOD, Quat::from_rotation_y(0.4) * Quat::from_rotation_x(-1.1), Vec3::new(0.45, 0.55, -0.5));
+    for s in [-0.2f32, 0.2] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.02, 0.21, 0.26), rgb(0x3a3a3e)), mat::METAL, Quat::from_rotation_y(0.4), Vec3::new(0.35, 0.2, -0.3) + Quat::from_rotation_y(0.4) * Vec3::new(s, 0.0, 0.0));
+    }
+    for (x, z) in [(-0.5f32, 0.3f32), (0.1, 0.45)] {
+        place(&mut m, MeshData::frustum(8, 0.05, 0.03, 0.1, gold), mat::METAL, Quat::IDENTITY, Vec3::new(x, 0.0, z));
+        place(&mut m, MeshData::frustum(8, 0.03, 0.08, 0.1, gold), mat::METAL, Quat::IDENTITY, Vec3::new(x, 0.1, z));
+    }
+    place(&mut m, MeshData::frustum(12, 0.22, 0.22, 0.02, rgb(0xb0b4bc)), mat::METAL, Quat::from_rotation_x(0.9), Vec3::new(-0.3, 0.25, -0.25));
+    for c in [0xd03030u32, 0x3080e0, 0x40c060] {
+        place(&mut m, MeshData::icosphere(0.045, rgb(c)), mat::GLASS, Quat::IDENTITY, Vec3::new(rng.range(-0.4, 0.4), 0.28, rng.range(-0.2, 0.2)));
+    }
+    m
+}
+
+/// The boss's seat: a barrel cut down for a seat on a crate, a cart wheel for a back, shields for arms, a rag
+/// cushion, a skull and a pot for a crown on top. Faces +z.
+pub fn junk_throne() -> MeshData {
+    let mut m = MeshData::default();
+    let wood = rgb(GOB_WOOD);
+    place(&mut m, MeshData::cuboid(Vec3::new(0.6, 0.22, 0.5), rgb(GOB_DARK)), mat::WOOD, Quat::IDENTITY, Vec3::Y * 0.22);
+    place(&mut m, MeshData::frustum(12, 0.42, 0.46, 0.38, rgb(0x6e4a2c)), mat::WOOD, Quat::IDENTITY, Vec3::Y * 0.44);
+    place(&mut m, MeshData::frustum(12, 0.47, 0.47, 0.05, rgb(0x3a3a3e)), mat::METAL, Quat::IDENTITY, Vec3::Y * 0.6);
+    place(&mut m, lumpy(MeshData::cuboid(Vec3::new(0.38, 0.06, 0.34), rgb(0x6a3a5a)), 0.12, 2), mat::CLOTH, Quat::IDENTITY, Vec3::Y * 0.86);
+    wheel(&mut m, Vec3::new(0.0, 1.45, -0.45), Quat::from_rotation_x(-0.12), 0.75, wood);
+    for s in [-1.0f32, 1.0] {
+        place(&mut m, MeshData::frustum(10, 0.32, 0.32, 0.05, rgb([0x6a4a2a, 0x7a3a2a][(s > 0.0) as usize])), mat::WOOD, Quat::from_rotation_z(s * std::f32::consts::FRAC_PI_2), Vec3::new(s * 0.62, 0.75, 0.0));
+        place(&mut m, ball(0.07, rgb(0x6a6e76)), mat::METAL, Quat::IDENTITY, Vec3::new(s * 0.68, 0.75, 0.0));
+    }
+    skull(&mut m, Vec3::new(0.0, 2.15, -0.42), 1.3, 0.0);
+    place(&mut m, MeshData::frustum(8, 0.12, 0.17, 0.18, rgb(TIN)), mat::RUST, Quat::from_rotation_z(0.25), Vec3::new(0.02, 2.48, -0.42));
     m
 }
 

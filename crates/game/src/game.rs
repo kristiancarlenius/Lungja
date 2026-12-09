@@ -727,8 +727,8 @@ impl Session {
                     continue;
                 }
                 EntityKind::Player if e.pos.distance(camera.pos) < 150.0 && self.creatures.draw_player(&mut eng.renderer, &camera, e, dt, self.light_at(e.pos)) => continue,
-                EntityKind::Creature(kind) if kind.is_skeleton() => {
-                    if e.pos.distance(camera.pos) < 120.0 {
+                EntityKind::Creature(kind) if kind != CreatureKind::Dummy => {
+                    if e.pos.distance(camera.pos) < 140.0 + kind.extent() * 25.0 {
                         let light = self.light_at(e.pos);
                         self.creatures.draw(&mut eng.renderer, &camera, e, kind, dt, light);
                     }
@@ -754,6 +754,7 @@ impl Session {
                     ProjectileKind::Firebolt => Some((Vec3::new(1.0, 0.5, 0.15) * 2.0, 7.0)),
                     ProjectileKind::Frost => Some((Vec3::new(0.5, 0.85, 1.0) * 1.5, 5.0)),
                     ProjectileKind::Fear => Some((Vec3::new(0.7, 0.35, 1.0) * 1.5, 5.0)),
+                    ProjectileKind::Spark => Some((Vec3::new(1.0, 0.5, 0.95) * 1.5, 4.0)),
                     ProjectileKind::Arrow | ProjectileKind::Bolt | ProjectileKind::Dart => None,
                 };
                 if let Some((color, radius)) = color {
@@ -808,7 +809,8 @@ impl Session {
             self.map.dungeons.iter().find(|d| d.plinth_distance(p.x, p.z) < 25.0 || d.tile_at(p).is_some()).map(|d| d.name.clone())
         }).or_else(|| self.map.strongholds.iter().find(|h| h.contains(p)).map(|h| h.name.clone()))
         .or_else(|| self.map.cities.iter().find(|c| c.contains(p)).map(|c| c.name.clone()))
-        .or_else(|| self.map.warcamps.iter().find(|w| w.contains(p)).map(|w| w.name.clone()));
+        .or_else(|| self.map.warcamps.iter().find(|w| w.contains(p)).map(|w| w.name.clone()))
+        .or_else(|| self.map.coves.iter().find(|c| c.contains(p)).map(|c| c.name.clone()));
         if let Some(name) = place {
             egui::Area::new(egui::Id::unique("place")).anchor(egui::Align2::CENTER_TOP, [0.0, 16.0]).show(ctx, |ui| {
                 ui.label(egui::RichText::new(name).size(22.0).color(egui::Color32::from_rgb(240, 230, 200)));
@@ -904,6 +906,12 @@ impl Session {
                 painter.circle_filled(at, 5.5, egui::Color32::from_rgb(90, 200, 120));
                 painter.text(at + egui::vec2(0.0, -8.0), egui::Align2::CENTER_BOTTOM, &c.name, egui::FontId::proportional(14.0), egui::Color32::from_rgb(190, 255, 200));
             }
+            for c in &self.map.coves {
+                let at = to_screen(c.center.x, c.center.z);
+                let s = 6.0;
+                painter.add(egui::Shape::convex_polygon(vec![at + egui::vec2(0.0, -s), at + egui::vec2(s, 0.0), at + egui::vec2(0.0, s), at + egui::vec2(-s, 0.0)], egui::Color32::from_rgb(120, 170, 60), egui::Stroke::NONE));
+                painter.text(at + egui::vec2(0.0, -8.0), egui::Align2::CENTER_BOTTOM, &c.name, egui::FontId::proportional(13.0), egui::Color32::from_rgb(200, 240, 160));
+            }
             for w in &self.map.warcamps {
                 let at = to_screen(w.center.x, w.center.z);
                 let s = 6.0;
@@ -956,7 +964,7 @@ impl Session {
                     self.player.vel = Vec3::ZERO;
                 }
             }
-            ui.label("Red: you   Grey: wolves   White: settlements   Red dots: camps   Green: hunters   Gold: Seraph ruins   Orange: expert   Purple: legendary   Dark squares: crypts   Gold squares: dwarven holds   Green circles: elven cities   Red triangles: orc strongholds");
+            ui.label("Red: you   Grey: wolves   White: settlements   Red dots: camps   Green: hunters   Gold: Seraph ruins   Orange: expert   Purple: legendary   Dark squares: crypts   Gold squares: dwarven holds   Green circles: elven cities   Red triangles: orc strongholds   Green diamonds: goblin coves");
         });
         self.show_map = open;
     }

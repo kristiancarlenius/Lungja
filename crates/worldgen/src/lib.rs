@@ -1,5 +1,6 @@
 pub mod biome;
 pub mod blueprint;
+pub mod cove;
 pub mod dungeon;
 pub mod grove;
 pub mod hold;
@@ -45,6 +46,9 @@ impl WorldMap {
         }
         for c in &self.cities {
             parts.push(format!("elven city {} at ({:.0}, {:.0}) with {} great trees", c.name, c.center.x, c.center.z, c.trees.len()));
+        }
+        for c in &self.coves {
+            parts.push(format!("goblin cove {} at ({:.0}, {:.0})", c.name, c.center.x, c.center.z));
         }
         for w in &self.warcamps {
             parts.push(format!("orc stronghold {} at ({:.0}, {:.0})", w.name, w.center.x, w.center.z));

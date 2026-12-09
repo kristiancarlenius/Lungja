@@ -4,11 +4,12 @@ use engine::camera::Camera;
 use engine::glam::{DVec3, Quat, Vec3, Vec4};
 use engine::mesh::MeshData;
 use engine::render::{MeshId, Renderer};
-use net::{CreatureKind, FLAG_ATTACK, FLAG_DEAD, FLAG_DRAW, FLAG_GUARD, FLAG_HURT, FLAG_STAGGER, FLAG_WINDUP};
+use net::{Class, CreatureKind, FLAG_ATTACK, FLAG_DASH, FLAG_DEAD, FLAG_DRAW, FLAG_GUARD, FLAG_HURT, FLAG_STAGGER, FLAG_WINDUP, Race};
 use sim::items::Model;
 
 use crate::assets::rgb;
-use crate::character::{Animator, Library};
+use crate::beasts::Beasts;
+use crate::character::{Animator, Library, Look};
 use crate::client::RenderEntity;
 use crate::viewmodel;
 
@@ -117,6 +118,64 @@ struct Actor {
     seen: bool,
 }
 
+/// The clips a rigged character fights with.
+#[derive(Clone, Copy)]
+struct Moves {
+    attack: &'static str,
+    /// Held while winding up (otherwise the attack clip, slowed, is used).
+    windup: Option<&'static str>,
+    /// Held while aiming or casting, and played on release.
+    draw: &'static str,
+    release: Option<&'static str>,
+    idle: &'static str,
+    walk: &'static str,
+    run: &'static str,
+    death: &'static str,
+}
+
+const MOVES: Moves = Moves {
+    attack: "1H_Melee_Attack_Slice_Diagonal",
+    windup: None,
+    draw: "2H_Ranged_Aiming",
+    release: None,
+    idle: "Idle",
+    walk: "Walking_A",
+    run: "Running_A",
+    death: "Death_A",
+};
+
+/// Model, held items and moves for a person of a race fighting as a class.
+fn fighter_look(race: Race, class: Class) -> (&'static str, &'static [&'static str], Moves) {
+    match class {
+        Class::Warrior => {
+            let (model, items, attack): (&str, &[&str], &str) = match race {
+                Race::Human => ("Knight", &["1H_Sword", "Round_Shield"], "1H_Melee_Attack_Slice_Diagonal"),
+                Race::Dwarf => ("Knight", &["1H_Axe", "Barbarian_Round_Shield"], "1H_Melee_Attack_Chop"),
+                Race::Elf => ("Knight", &["1H_Sword", "1H_Sword_Offhand"], "Dualwield_Melee_Attack_Slice"),
+                Race::Orc => ("Barbarian", &["2H_Axe"], "2H_Melee_Attack_Chop"),
+                Race::Goblin => ("Barbarian", &["1H_Axe", "Spike_Shield"], "1H_Melee_Attack_Chop"),
+            };
+            let idle = if race == Race::Orc { "2H_Melee_Idle" } else { "Idle" };
+            (model, items, Moves { attack, idle, ..MOVES })
+        }
+        Class::Mage => {
+            let items: &[&str] = match race {
+                Race::Elf | Race::Human => &["2H_Staff"],
+                _ => &["1H_Wand", "Spellbook_open"],
+            };
+            (
+                "Mage",
+                items,
+                Moves { attack: "Spellcast_Shoot", windup: Some("Spellcasting"), draw: "Spellcasting", release: Some("Spellcast_Shoot"), ..MOVES },
+            )
+        }
+        Class::Assassin => {
+            let model = if matches!(race, Race::Human | Race::Elf) { "Rogue_Hooded" } else { "Rogue" };
+            (model, &["Knife", "Knife_Offhand"], Moves { attack: "Dualwield_Melee_Attack_Stab", run: "Running_B", ..MOVES })
+        }
+    }
+}
+
 /// Which model, held items and size a skeleton kind is drawn with.
 fn skeleton_look(kind: CreatureKind) -> (&'static str, &'static [&'static str], f32) {
     match kind {
@@ -162,6 +221,8 @@ pub struct Creatures {
     actors: HashMap<u64, Actor>,
     /// Animators for the art gallery's row of characters.
     showcase: Vec<Animator>,
+    /// Beasts and monsters.
+    pub beasts: Beasts,
 }
 
 fn approach(v: &mut f32, target: f32, rate: f32, dt: f32) {
@@ -190,11 +251,13 @@ impl Creatures {
             library: Library::load(r),
             actors: HashMap::new(),
             showcase: Vec::new(),
+            beasts: Beasts::new(),
         }
     }
 
     pub fn begin(&mut self, dt: f32) {
         self.time += dt;
+        self.beasts.begin(dt);
         for a in self.anims.values_mut() {
             a.seen = false;
         }
@@ -204,19 +267,14 @@ impl Creatures {
     }
 
     pub fn end(&mut self) {
+        self.beasts.end();
         self.anims.retain(|_, a| a.seen);
         self.actors.retain(|_, a| a.seen);
     }
 
     /// Picks and advances the clip for a rigged character from the host's state flags and how fast it moves.
     fn animate(&mut self, e: &RenderEntity, model: &str, archer: bool, two_handed: bool, dt: f32) -> &Animator {
-        let idle = if model.starts_with("Skeleton") { "Idle_Combat" } else { "Idle" };
-        let a = self.actors.entry(e.id).or_insert_with(|| Actor { anim: Animator::new(idle), last: None, flags: 0, seen: true });
-        a.seen = true;
-        let s = e.state;
-        let rose = |flag: u16| s & flag != 0 && a.flags & flag == 0;
-        let speed = a.last.map_or(0.0, |l| l.with_y(0.0).distance(e.pos.with_y(0.0)) as f32 / dt.max(1e-4));
-        a.last = Some(e.pos);
+        let skeleton = model.starts_with("Skeleton");
         let attack = if archer {
             "2H_Ranged_Shoot"
         } else if two_handed {
@@ -224,20 +282,41 @@ impl Creatures {
         } else {
             "1H_Melee_Attack_Slice_Diagonal"
         };
+        let moves = Moves {
+            attack,
+            windup: archer.then_some("2H_Ranged_Aiming"),
+            idle: if skeleton { "Idle_Combat" } else { "Idle" },
+            walk: if skeleton { "Walking_D_Skeletons" } else { "Walking_A" },
+            death: if skeleton { "Death_C_Skeletons" } else { "Death_A" },
+            ..MOVES
+        };
+        self.animate_with(e, model, moves, dt)
+    }
+
+    fn animate_with(&mut self, e: &RenderEntity, model: &str, moves: Moves, dt: f32) -> &Animator {
+        let a = self.actors.entry(e.id).or_insert_with(|| Actor { anim: Animator::new(moves.idle), last: None, flags: 0, seen: true });
+        a.seen = true;
+        let s = e.state;
+        let rose = |flag: u16| s & flag != 0 && a.flags & flag == 0;
+        let speed = a.last.map_or(0.0, |l| l.with_y(0.0).distance(e.pos.with_y(0.0)) as f32 / dt.max(1e-4));
+        a.last = Some(e.pos);
         let busy = !a.anim.looped && !a.anim.finished(&self.library, model);
+        let released = a.flags & FLAG_DRAW != 0 && s & FLAG_DRAW == 0;
         if s & FLAG_DEAD != 0 {
-            let death = if model.starts_with("Skeleton") { "Death_C_Skeletons" } else { "Death_A" };
-            a.anim.play(death, false, 1.0, false);
+            a.anim.play(moves.death, false, 1.0, false);
+        } else if released && let Some(release) = moves.release {
+            a.anim.play(release, false, 1.2, true);
         } else if s & FLAG_ATTACK != 0 {
-            a.anim.play(attack, false, 1.3, rose(FLAG_ATTACK) && a.flags & FLAG_WINDUP == 0);
+            a.anim.play(moves.attack, false, 1.3, rose(FLAG_ATTACK) && a.flags & FLAG_WINDUP == 0);
         } else if s & FLAG_WINDUP != 0 {
-            if archer {
-                a.anim.play("2H_Ranged_Aiming", true, 1.0, false);
-            } else {
-                a.anim.play(attack, false, 0.22, rose(FLAG_WINDUP));
+            match moves.windup {
+                Some(clip) => a.anim.play(clip, true, 1.0, false),
+                None => a.anim.play(moves.attack, false, 0.22, rose(FLAG_WINDUP)),
             }
         } else if s & FLAG_DRAW != 0 {
-            a.anim.play("2H_Ranged_Aiming", true, 1.0, false);
+            a.anim.play(moves.draw, true, 1.0, false);
+        } else if s & FLAG_DASH != 0 {
+            a.anim.play(moves.run, true, 1.6, false);
         } else if s & FLAG_GUARD != 0 {
             a.anim.play("Blocking", true, 1.0, false);
         } else if rose(FLAG_STAGGER) {
@@ -246,17 +325,28 @@ impl Creatures {
             a.anim.play("Hit_A", false, 1.3, true);
         } else if !busy {
             if speed > 3.2 {
-                a.anim.play("Running_A", true, (speed / 4.5).clamp(0.7, 1.5), false);
+                a.anim.play(moves.run, true, (speed / 4.5).clamp(0.7, 1.5), false);
             } else if speed > 0.4 {
-                let walk = if model.starts_with("Skeleton") { "Walking_D_Skeletons" } else { "Walking_A" };
-                a.anim.play(walk, true, (speed / 1.6).clamp(0.6, 1.6), false);
+                a.anim.play(moves.walk, true, (speed / 1.6).clamp(0.6, 1.6), false);
             } else {
-                a.anim.play(idle, true, 1.0, false);
+                a.anim.play(moves.idle, true, 1.0, false);
             }
         }
         a.flags = s;
         a.anim.advance(dt);
         &a.anim
+    }
+
+    /// Draws a person of one of the races as a warrior, mage or assassin.
+    fn draw_fighter(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, race: Race, class: Class, dt: f32, light: Option<f32>) -> bool {
+        let (model, items, moves) = fighter_look(race, class);
+        if !self.library.models.contains_key(model) {
+            return false;
+        }
+        let anim = self.animate_with(e, model, moves, dt).clone();
+        let (height, width) = race.build();
+        let tint = if e.state & FLAG_HURT != 0 { Vec4::new(1.6, 0.5, 0.45, 1.0) } else { Vec4::ONE };
+        self.library.draw_look(r, camera, model, &anim, e.pos, e.rot, Look { race: race.name(), height, width }, tint, items, light)
     }
 
     /// Draws a skeleton with its rigged model. False if the model is missing (the caller then uses the old one).
@@ -301,8 +391,16 @@ impl Creatures {
         r.draw(camera, self.chest_lid, hinge, e.rot * Quat::from_rotation_x(-1.9 * a.lid), Vec3::ONE, Vec4::ONE);
     }
 
-    /// Draws a skeleton, animating its limbs from the state flags the host sends.
+    /// Draws a creature: beasts and monsters as puppets, people and skeletons with their rigged models (skeletons
+    /// fall back to simple shapes).
     pub fn draw(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32, light: Option<f32>) -> bool {
+        if Beasts::handles(kind) {
+            self.beasts.draw(r, camera, e, kind, dt, light);
+            return true;
+        }
+        if let CreatureKind::Fighter(race, class) = kind {
+            return self.draw_fighter(r, camera, e, race, class, dt, light);
+        }
         if self.draw_rigged_skeleton(r, camera, e, kind, dt, light) {
             return true;
         }

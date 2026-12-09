@@ -47,6 +47,8 @@ pub mod material {
     pub const HIDE: f32 = 23.0;
     /// Rough round logs with the bark on, furrowed along their length.
     pub const LOGS: f32 = 24.0;
+    /// Tin and iron eaten by rust.
+    pub const RUST: f32 = 25.0;
     /// Overlay: moss on top of the base material.
     pub const MOSS: f32 = 32.0;
     /// Overlay: snow on top of the base material.

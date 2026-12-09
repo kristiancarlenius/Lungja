@@ -361,8 +361,10 @@ fn ray_sphere(origin: DVec3, dir: DVec3, center: DVec3, r: f64) -> Option<f64> {
     (d2 <= r * r).then(|| along - (r * r - d2).sqrt())
 }
 
-pub(crate) fn world_boxes(boxes: &[Hitbox], pos: DVec3, rot: Quat) -> impl Iterator<Item = (DVec3, f64, bool)> + '_ {
-    boxes.iter().map(move |b| (pos + (rot * b.center).as_dvec3(), b.radius as f64, b.head))
+/// A creature's hitboxes in the world, scaled to its size.
+pub(crate) fn world_boxes(kind: CreatureKind, pos: DVec3, rot: Quat) -> impl Iterator<Item = (DVec3, f64, bool)> {
+    let s = kind.scale();
+    kind.hitboxes().iter().map(move |b| (pos + (rot * (b.center * s)).as_dvec3(), (b.radius * s) as f64, b.head))
 }
 
 pub(crate) struct HitInfo {
@@ -610,10 +612,10 @@ impl Sim {
         for (dir, pad, precise) in rays {
             for &(e, kind) in &targets {
                 let Some((pos, rot)) = self.rewound(e, s.lag).or_else(|| self.world.get::<&Transform>(e).ok().map(|t| (t.pos, t.rot))) else { continue };
-                if pos.distance(s.eye) > s.reach + 3.0 {
+                if pos.distance(s.eye) > s.reach + 1.0 + kind.extent() {
                     continue;
                 }
-                for (center, r, head) in world_boxes(kind.hitboxes(), pos, rot) {
+                for (center, r, head) in world_boxes(kind, pos, rot) {
                     if let Some(d) = ray_sphere(s.eye, dir, center, r + pad)
                         && d <= s.reach
                         && best.is_none_or(|b| d < b.0 - 0.05 || (precise && !b.2 && head && d < b.0 + 0.3))
@@ -762,8 +764,8 @@ impl Sim {
                 if p.hostile {
                     for &(pe, pos, size) in &players {
                         // The hitboxes are for a body of the default height; scale them to this player.
-                        let boxes = PLAYER_BOXES.map(|b| Hitbox { center: b.center * size, radius: b.radius * size, head: b.head });
-                        for (c, r, head) in world_boxes(&boxes, pos, Quat::IDENTITY) {
+                        let boxes = PLAYER_BOXES.map(|b| (pos + (b.center * size).as_dvec3(), (b.radius * size) as f64, b.head));
+                        for (c, r, head) in boxes {
                             if let Some(d) = ray_sphere(from, dir, c, r + pad)
                                 && d <= len
                                 && best.is_none_or(|b| d < b.0)
@@ -774,10 +776,10 @@ impl Sim {
                     }
                 } else {
                     for &(ce, pos, rot, kind) in &creatures {
-                        if pos.distance(from) > len + 4.0 {
+                        if pos.distance(from) > len + 1.0 + kind.extent() {
                             continue;
                         }
-                        for (c, r, head) in world_boxes(kind.hitboxes(), pos, rot) {
+                        for (c, r, head) in world_boxes(kind, pos, rot) {
                             if let Some(d) = ray_sphere(from, dir, c, r + pad)
                                 && d <= len
                                 && best.is_none_or(|b| d < b.0)

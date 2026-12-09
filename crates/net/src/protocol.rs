@@ -128,6 +128,10 @@ pub const FLAG_GUARD: u16 = 64;
 /// Drawing a bow.
 pub const FLAG_DRAW: u16 = 128;
 pub const FLAG_MOVING: u16 = 256;
+/// Under the ground (serpent worms): only a mound shows.
+pub const FLAG_BURROW: u16 = 512;
+/// Rushing at its target (assassins, charging beasts).
+pub const FLAG_DASH: u16 = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EntityKind {
@@ -147,6 +151,87 @@ pub enum CreatureKind {
     SkeletonGuard,
     SkeletonArcher,
     SkeletonLord,
+    DireWolf,
+    Bear,
+    PolarBear,
+    Rat,
+    GiantRat,
+    Pixie,
+    Ghoul,
+    Troll(TrollAge),
+    Dragon(Breed),
+    Serpent,
+    /// A person of one of the playable races, fighting as a warrior, mage or assassin.
+    Fighter(Race, Class),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TrollAge {
+    Young,
+    Teen,
+    Adult,
+    King,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Breed {
+    Ruby,
+    Emerald,
+    Sapphire,
+    Golden,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Race {
+    Human,
+    Dwarf,
+    Elf,
+    Orc,
+    Goblin,
+}
+
+impl Race {
+    pub const ALL: [Race; 5] = [Race::Human, Race::Dwarf, Race::Elf, Race::Orc, Race::Goblin];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Race::Human => "Human",
+            Race::Dwarf => "Dwarf",
+            Race::Elf => "Elf",
+            Race::Orc => "Orc",
+            Race::Goblin => "Goblin",
+        }
+    }
+
+    /// Standing height and how broad they are, against a man.
+    pub fn build(self) -> (f32, f32) {
+        match self {
+            Race::Human => (1.8, 1.0),
+            Race::Dwarf => (1.4, 1.25),
+            Race::Elf => (1.9, 0.92),
+            Race::Orc => (2.0, 1.15),
+            Race::Goblin => (1.1, 0.95),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Class {
+    Warrior,
+    Mage,
+    Assassin,
+}
+
+impl Class {
+    pub const ALL: [Class; 3] = [Class::Warrior, Class::Mage, Class::Assassin];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Class::Warrior => "Warrior",
+            Class::Mage => "Mage",
+            Class::Assassin => "Assassin",
+        }
+    }
 }
 
 /// Sphere in the creature's local frame, which faces +z.
@@ -184,6 +269,43 @@ const WOLF: [Hitbox; 5] = [
     hb(0.0, 0.66, -0.45, 0.26, false),
     hb(0.0, 0.3, 0.0, 0.2, false),
 ];
+const BEAR: [Hitbox; 6] = [
+    hb(0.0, 1.0, 1.05, 0.26, true),
+    hb(0.0, 1.0, 0.6, 0.42, false),
+    hb(0.0, 1.0, 0.05, 0.48, false),
+    hb(0.0, 0.92, -0.5, 0.44, false),
+    hb(0.0, 0.4, 0.4, 0.28, false),
+    hb(0.0, 0.4, -0.45, 0.28, false),
+];
+const RAT: [Hitbox; 4] = [hb(0.0, 0.42, 0.75, 0.16, true), hb(0.0, 0.42, 0.35, 0.26, false), hb(0.0, 0.4, -0.1, 0.28, false), hb(0.0, 0.2, 0.1, 0.18, false)];
+const PIXIE: [Hitbox; 3] = [hb(0.0, 1.78, 0.0, 0.09, true), hb(0.0, 1.6, 0.0, 0.12, false), hb(0.0, 1.45, 0.0, 0.1, false)];
+const TROLL: [Hitbox; 6] = [
+    hb(0.0, 1.6, 0.12, 0.2, true),
+    hb(0.0, 1.32, 0.05, 0.34, false),
+    hb(0.0, 0.98, 0.0, 0.36, false),
+    hb(0.0, 0.62, 0.0, 0.28, false),
+    hb(0.0, 0.3, 0.0, 0.24, false),
+    hb(0.42, 1.0, 0.15, 0.2, false),
+];
+const DRAGON: [Hitbox; 9] = [
+    hb(0.0, 3.4, 4.3, 0.55, true),
+    hb(0.0, 3.0, 3.3, 0.5, false),
+    hb(0.0, 2.5, 2.3, 0.65, false),
+    hb(0.0, 2.0, 1.1, 1.05, false),
+    hb(0.0, 2.0, -0.4, 1.1, false),
+    hb(0.0, 1.7, -1.9, 0.75, false),
+    hb(0.0, 1.3, -3.2, 0.5, false),
+    hb(0.0, 0.9, -4.4, 0.35, false),
+    hb(0.0, 0.7, 0.4, 0.7, false),
+];
+const SERPENT: [Hitbox; 6] = [
+    hb(0.0, 3.3, 0.6, 0.45, true),
+    hb(0.0, 2.7, 0.3, 0.5, false),
+    hb(0.0, 2.0, 0.0, 0.55, false),
+    hb(0.0, 1.3, -0.2, 0.58, false),
+    hb(0.0, 0.6, -0.3, 0.6, false),
+    hb(0.0, 0.0, -0.4, 0.6, false),
+];
 const DUMMY: [Hitbox; 4] = [hb(0.0, 1.75, 0.0, 0.18, true), hb(0.0, 1.32, 0.0, 0.3, false), hb(0.0, 0.98, 0.0, 0.3, false), hb(0.0, 0.5, 0.0, 0.12, false)];
 
 impl CreatureKind {
@@ -195,12 +317,73 @@ impl CreatureKind {
             CreatureKind::SkeletonGuard => "Skeleton Guard",
             CreatureKind::SkeletonArcher => "Skeleton Archer",
             CreatureKind::SkeletonLord => "Barrow Lord",
+            CreatureKind::DireWolf => "Dire Wolf",
+            CreatureKind::Bear => "Bear",
+            CreatureKind::PolarBear => "Polar Bear",
+            CreatureKind::Rat => "Large Rat",
+            CreatureKind::GiantRat => "Giant Rat",
+            CreatureKind::Pixie => "Pixie",
+            CreatureKind::Ghoul => "Ghoul",
+            CreatureKind::Troll(TrollAge::Young) => "Young Troll",
+            CreatureKind::Troll(TrollAge::Teen) => "Troll",
+            CreatureKind::Troll(TrollAge::Adult) => "Great Troll",
+            CreatureKind::Troll(TrollAge::King) => "Troll King",
+            CreatureKind::Dragon(Breed::Ruby) => "Ruby Dragon",
+            CreatureKind::Dragon(Breed::Emerald) => "Emerald Dragon",
+            CreatureKind::Dragon(Breed::Sapphire) => "Sapphire Dragon",
+            CreatureKind::Dragon(Breed::Golden) => "Golden Dragon",
+            CreatureKind::Serpent => "Serpent Worm",
+            CreatureKind::Fighter(race, class) => match (race, class) {
+                (Race::Human, Class::Warrior) => "Human Warrior",
+                (Race::Human, Class::Mage) => "Human Mage",
+                (Race::Human, Class::Assassin) => "Human Assassin",
+                (Race::Dwarf, Class::Warrior) => "Dwarf Warrior",
+                (Race::Dwarf, Class::Mage) => "Dwarf Runecaster",
+                (Race::Dwarf, Class::Assassin) => "Dwarf Assassin",
+                (Race::Elf, Class::Warrior) => "Elf Bladedancer",
+                (Race::Elf, Class::Mage) => "Elf Mage",
+                (Race::Elf, Class::Assassin) => "Elf Assassin",
+                (Race::Orc, Class::Warrior) => "Orc Warrior",
+                (Race::Orc, Class::Mage) => "Orc Shaman",
+                (Race::Orc, Class::Assassin) => "Orc Assassin",
+                (Race::Goblin, Class::Warrior) => "Goblin Warrior",
+                (Race::Goblin, Class::Mage) => "Goblin Hexer",
+                (Race::Goblin, Class::Assassin) => "Goblin Cutthroat",
+            },
         }
+    }
+
+    /// How much bigger than its hitboxes' base size it is.
+    pub fn scale(self) -> f32 {
+        match self {
+            CreatureKind::DireWolf => 1.35,
+            CreatureKind::PolarBear => 1.15,
+            CreatureKind::GiantRat => 2.4,
+            CreatureKind::Troll(TrollAge::Young) => 1.15,
+            CreatureKind::Troll(TrollAge::Teen) => 2.0,
+            CreatureKind::Troll(TrollAge::Adult) => 3.3,
+            CreatureKind::Troll(TrollAge::King) => 4.5,
+            CreatureKind::Dragon(Breed::Golden) => 1.3,
+            CreatureKind::Fighter(race, _) => race.build().0 / 1.8,
+            _ => 1.0,
+        }
+    }
+
+    /// How far its hitboxes reach from its position, for quick distance checks.
+    pub fn extent(self) -> f64 {
+        let r = self.hitboxes().iter().map(|h| h.center.length() + h.radius).fold(0.0, f32::max);
+        (r * self.scale()) as f64
     }
 
     pub fn hitboxes(self) -> &'static [Hitbox] {
         match self {
-            CreatureKind::Wolf => &WOLF,
+            CreatureKind::Wolf | CreatureKind::DireWolf => &WOLF,
+            CreatureKind::Bear | CreatureKind::PolarBear => &BEAR,
+            CreatureKind::Rat | CreatureKind::GiantRat => &RAT,
+            CreatureKind::Pixie => &PIXIE,
+            CreatureKind::Troll(_) => &TROLL,
+            CreatureKind::Dragon(_) => &DRAGON,
+            CreatureKind::Serpent => &SERPENT,
             CreatureKind::Dummy => &DUMMY,
             CreatureKind::SkeletonLord => &LORD,
             _ => &HUMANOID,
@@ -209,10 +392,17 @@ impl CreatureKind {
 
     /// Rough center height and radius, for aiming helpers and the map.
     pub fn body(self) -> (f64, f64) {
+        let s = self.scale() as f64;
         match self {
-            CreatureKind::Wolf => (0.6, 0.65),
+            CreatureKind::Wolf | CreatureKind::DireWolf => (0.6 * s, 0.65 * s),
+            CreatureKind::Bear | CreatureKind::PolarBear => (0.9 * s, 0.9 * s),
+            CreatureKind::Rat | CreatureKind::GiantRat => (0.35 * s, 0.4 * s),
+            CreatureKind::Pixie => (1.6, 0.2),
+            CreatureKind::Troll(_) => (1.0 * s, 0.5 * s),
+            CreatureKind::Dragon(_) => (2.0 * s, 2.5 * s),
+            CreatureKind::Serpent => (1.8, 0.7),
             CreatureKind::SkeletonLord => (1.3, 0.6),
-            _ => (1.1, 0.45),
+            _ => (1.1 * s, 0.45 * s),
         }
     }
 
@@ -229,6 +419,8 @@ pub enum ProjectileKind {
     Firebolt,
     Frost,
     Fear,
+    /// A pixie's sting of light.
+    Spark,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

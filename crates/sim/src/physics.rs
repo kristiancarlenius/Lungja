@@ -241,6 +241,11 @@ impl Colliders {
                 c.add_blueprint(&bp, pos, yaw);
             }
         }
+        for cove in &map.coves {
+            for (bp, pos, yaw) in cove.pieces() {
+                c.add_blueprint(&bp, pos, yaw);
+            }
+        }
         for camp in &map.warcamps {
             for (bp, pos, yaw) in camp.pieces() {
                 c.add_blueprint(&bp, pos, yaw);

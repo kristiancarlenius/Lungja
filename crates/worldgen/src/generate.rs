@@ -44,6 +44,7 @@ pub fn generate(cfg: WorldConfig, progress: ProgressFn) -> WorldMap {
         strongholds: Vec::new(),
         cities: Vec::new(),
         warcamps: Vec::new(),
+        coves: Vec::new(),
         society: Default::default(),
     };
     map.spawn = find_spawn(&map);
@@ -59,6 +60,8 @@ pub fn generate(cfg: WorldConfig, progress: ProgressFn) -> WorldMap {
     crate::grove::generate(&mut map);
     progress("Raising orc strongholds", 0.9998);
     crate::warcamp::generate(&mut map);
+    progress("Flooding goblin coves", 0.9999);
+    crate::cove::generate(&mut map);
     progress("Done", 1.0);
     map
 }

@@ -111,6 +111,79 @@ pub struct Model {
     mesh: MeshId,
     /// Height of the rest pose, from the soles up.
     pub height: f32,
+    /// The same body with another race's skin, by race name.
+    skins: HashMap<&'static str, MeshId>,
+    /// Ears, tusks or a beard for a race, in the head joint's frame.
+    parts: HashMap<&'static str, MeshId>,
+    head: Option<usize>,
+}
+
+/// How to dress a model as one of the races: its skin, ears or tusks or beard, height and breadth.
+#[derive(Clone, Copy, Debug)]
+pub struct Look {
+    pub race: &'static str,
+    pub height: f32,
+    pub width: f32,
+}
+
+/// sRGB skin colors for the races; humans keep the model's own.
+const SKINS: [(&str, u32); 4] = [("Dwarf", 0xe8a888), ("Elf", 0xf8e2cc), ("Orc", 0x7a9a52), ("Goblin", 0x98aa48)];
+
+fn srgb(hex: u32) -> Vec3 {
+    let c = |s: u32| ((hex >> s) & 0xff) as f32 / 255.0;
+    Vec3::new(c(16), c(8), c(0)).powf(2.2)
+}
+
+/// True for the palette's skin tones (linear color).
+fn is_skin(c: Vec3) -> bool {
+    let s = c.map(|v| v.powf(1.0 / 2.2) * 255.0);
+    s.x >= 236.0 && (150.0..=212.0).contains(&s.y) && (110.0..=182.0).contains(&s.z)
+}
+
+/// A race's ears, tusks or beard around a head box (model space, +z the face).
+fn race_part(race: &str, lo: Vec3, hi: Vec3) -> MeshData {
+    let mut m = MeshData::default();
+    let size = hi - lo;
+    let c = (lo + hi) / 2.0;
+    let h = size.y;
+    let cone = |m: &mut MeshData, base: Vec3, tip: Vec3, r: f32, color: Vec3| {
+        let d = tip - base;
+        let part = MeshData::frustum(5, r, 0.0, d.length(), color);
+        m.append_transformed(&part, Quat::from_rotation_arc(Vec3::Y, d.normalize()), 1.0, base, Vec3::ONE);
+    };
+    match race {
+        "Elf" => {
+            for s in [-1.0f32, 1.0] {
+                let base = Vec3::new(c.x + s * size.x * 0.42, c.y - h * 0.05, c.z);
+                cone(&mut m, base, base + Vec3::new(s * size.x * 0.32, h * 0.38, -size.z * 0.18), h * 0.09, srgb(0xf8e2cc));
+            }
+        }
+        "Goblin" => {
+            for s in [-1.0f32, 1.0] {
+                let base = Vec3::new(c.x + s * size.x * 0.4, c.y - h * 0.02, c.z);
+                cone(&mut m, base, base + Vec3::new(s * size.x * 0.62, h * 0.16, -size.z * 0.1), h * 0.15, srgb(0x98aa48));
+            }
+        }
+        "Orc" => {
+            for s in [-1.0f32, 1.0] {
+                let base = Vec3::new(c.x + s * size.x * 0.16, lo.y + h * 0.2, hi.z - size.z * 0.12);
+                cone(&mut m, base, base + Vec3::new(s * size.x * 0.03, h * 0.24, size.z * 0.06), h * 0.05, srgb(0xf0e6c8));
+            }
+        }
+        "Dwarf" => {
+            let beard = srgb(0x9a4a22);
+            let face = Vec3::new(c.x, lo.y + h * 0.22, hi.z - size.z * 0.18);
+            let ball = MeshData::icosphere(1.0, beard).scaled(Vec3::new(size.x * 0.34, h * 0.32, size.z * 0.22));
+            m.append(&ball.translated(face));
+            let lower = MeshData::icosphere(1.0, beard * 0.9).scaled(Vec3::new(size.x * 0.24, h * 0.26, size.z * 0.17));
+            m.append(&lower.translated(face + Vec3::new(0.0, -h * 0.32, size.z * 0.04)));
+            for s in [-1.0f32, 1.0] {
+                cone(&mut m, face + Vec3::new(s * size.x * 0.1, -h * 0.45, size.z * 0.05), face + Vec3::new(s * size.x * 0.12, -h * 0.85, size.z * 0.12), h * 0.07, beard * 0.85);
+            }
+        }
+        _ => {}
+    }
+    m
 }
 
 /// Something held in a hand: a rigid mesh in the frame of the joint it hangs from.
@@ -239,17 +312,27 @@ impl Library {
     /// `items`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&self, r: &mut Renderer, camera: &Camera, model: &str, anim: &Animator, pos: DVec3, rot: Quat, height: f32, tint: Vec4, items: &[&str], light: Option<f32>) -> bool {
+        self.draw_look(r, camera, model, anim, pos, rot, Look { race: "Human", height, width: 1.0 }, tint, items, light)
+    }
+
+    /// Draws a model dressed as one of the races.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_look(&self, r: &mut Renderer, camera: &Camera, model: &str, anim: &Animator, pos: DVec3, rot: Quat, look: Look, tint: Vec4, items: &[&str], light: Option<f32>) -> bool {
         let Some(m) = self.models.get(model) else { return false };
         let globals = m.globals(anim);
         let joints: Vec<Mat4> = m.rig.joints.iter().zip(&m.rig.inverse_bind).map(|(&j, ib)| globals[j] * *ib).collect();
-        let scale = height / m.height.max(0.01);
-        r.draw_skinned(camera, m.mesh, pos, rot, Vec3::splat(scale), tint, &joints, light);
-        for name in items {
-            let Some(item) = self.items.get(*name) else { continue };
-            let Some(j) = m.rig.find(&item.joint) else { continue };
-            let (s, q, t) = globals[j].to_scale_rotation_translation();
+        let s = look.height / m.height.max(0.01);
+        let scale = Vec3::new(s * look.width, s, s * look.width);
+        let mesh = m.skins.get(look.race).copied().unwrap_or(m.mesh);
+        r.draw_skinned(camera, mesh, pos, rot, scale, tint, &joints, light);
+        let mut held: Vec<(MeshId, usize)> = items.iter().filter_map(|n| self.items.get(*n)).filter_map(|i| m.rig.find(&i.joint).map(|j| (i.mesh, j))).collect();
+        if let (Some(part), Some(head)) = (m.parts.get(look.race), m.head) {
+            held.push((*part, head));
+        }
+        for (mesh, j) in held {
+            let (js, q, t) = globals[j].to_scale_rotation_translation();
             let at = pos + (rot * (t * scale)).as_dvec3();
-            r.draw_lit(camera, item.mesh, at, rot * q, s * scale, tint, light);
+            r.draw_lit(camera, mesh, at, rot * q, js * scale, tint, light);
         }
         true
     }
@@ -376,6 +459,48 @@ fn load_model(r: &mut Renderer, path: &Path, items: &mut HashMap<String, Item>) 
     let (lo, hi) = skinned.vertices.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v.pos[1]), hi.max(v.pos[1])));
     let height = (hi - lo.min(0.0)).max(0.1);
 
+    // Race variants: the skin recolored, and ears, tusks or a beard fitted to the head.
+    let mut skins = HashMap::new();
+    for (race, hex) in SKINS {
+        let tone = srgb(hex);
+        let base = srgb(0xf6c09c);
+        let mut v = skinned.clone();
+        for vert in &mut v.vertices {
+            let c = Vec3::from(vert.color);
+            if is_skin(c) {
+                vert.color = (tone * (c.dot(Vec3::ONE) / base.dot(Vec3::ONE))).into();
+            }
+        }
+        skins.insert(race, r.upload_skinned_mesh(&v));
+    }
+    let head = rig.find("head");
+    let mut parts = HashMap::new();
+    if let Some(hn) = head
+        && let Some(hj) = rig.joints.iter().position(|&j| j == hn)
+    {
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for v in &skinned.vertices {
+            let main = (0..4).max_by(|&a, &b| v.weights[a].total_cmp(&v.weights[b])).unwrap_or(0);
+            if v.joints[main] as usize == hj && v.weights[main] > 0.5 {
+                lo = lo.min(Vec3::from(v.pos));
+                hi = hi.max(Vec3::from(v.pos));
+            }
+        }
+        if lo.x < hi.x {
+            let to_head = rest_globals[hn].inverse();
+            for (race, _) in SKINS {
+                let mut part = race_part(race, lo, hi);
+                for v in &mut part.vertices {
+                    v.pos = to_head.transform_point3(Vec3::from(v.pos)).into();
+                    v.normal = to_head.transform_vector3(Vec3::from(v.normal)).normalize_or_zero().into();
+                }
+                if !part.is_empty() {
+                    parts.insert(race, r.upload_mesh(&part));
+                }
+            }
+        }
+    }
+
     // Clips.
     let mut clips = HashMap::new();
     for anim in doc.animations() {
@@ -403,5 +528,5 @@ fn load_model(r: &mut Renderer, path: &Path, items: &mut HashMap<String, Item>) 
         }
         clips.insert(anim.name().unwrap_or("").to_string(), Clip { duration, channels });
     }
-    Ok(Model { rig, clips, mesh: r.upload_skinned_mesh(&skinned), height })
+    Ok(Model { rig, clips, mesh: r.upload_skinned_mesh(&skinned), height, skins, parts, head })
 }

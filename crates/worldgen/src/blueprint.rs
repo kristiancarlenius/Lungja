@@ -134,6 +134,30 @@ pub enum PropShape {
     FirePit { length: f32 },
     /// A heap of furs on straw to sleep on, along z.
     FurBed,
+    /// A dugout canoe along z with a paddle in it, floating at y = 0.
+    Canoe,
+    /// Poles and lines hung with drying fish, along x.
+    FishRack,
+    /// A heap of scrap: wheels, pots, broken shields, planks and rusty metal.
+    ScrapHeap,
+    /// A great iron pot bubbling green on a fire.
+    Cauldron,
+    /// A patch of glowing mushrooms in this color.
+    GlowShrooms { color: u32 },
+    /// A crooked tin lantern glowing this color, its top at 0.5 m.
+    GoblinLantern { color: u32 },
+    /// A pole stacked with pots, skulls, a rusty helmet and rags.
+    JunkTotem,
+    /// A sprung iron trap with jagged jaws.
+    BearTrap,
+    /// A leaning post with an arm and an iron cage hanging from it, facing +z.
+    Gibbet,
+    /// A clump of reeds and cattails.
+    Reeds,
+    /// Coins, goblets, a chest and stolen odds and ends heaped up.
+    LootPile,
+    /// The boss's seat: a barrel cut down, a cart wheel for a back, shields and pots, facing +z.
+    JunkThrone,
 }
 
 /// What is woven into a carpet.
@@ -187,6 +211,8 @@ pub enum Surface {
     Logs,
     Dirt,
     Sand,
+    /// Rusty tin.
+    Rust,
 }
 
 impl Part {
@@ -196,6 +222,11 @@ impl Part {
             (PartKind::Roof, THATCH) => Surface::Thatch,
             (PartKind::Roof, crate::grove::LEAF_ROOF | crate::grove::GOLD_ROOF) => Surface::Leaves,
             (_, crate::warcamp::HIDE | crate::warcamp::HIDE_DARK) => Surface::Hide,
+            (PartKind::Roof, crate::cove::REED) => Surface::Thatch,
+            (_, crate::cove::TIN) => Surface::Rust,
+            (_, crate::cove::PLANK | crate::cove::PLANK_DARK | crate::cove::PLANK_GREY) => Surface::Wood,
+            (_, crate::cove::MUD) => Surface::Dirt,
+            (_, 0x6a7a3a | 0x8a6a2a | 0x6a3a5a) => Surface::Cloth,
             (PartKind::Roof, _) => Surface::Tiles,
             (_, PLASTER | 0xefe6d2 | 0xd9c49a | 0xe0c8b8 | 0xd8d2bc) => Surface::Plaster,
             (_, TIMBER | PLANKS | DARK_WOOD | BOARDS | 0x7a5230) => Surface::Wood,

@@ -197,6 +197,20 @@ impl Gallery {
                 3.6,
                 vec![props::hide_rack(1), props::spike_barricade(), props::bone_pile(2), props::bonfire(3), props::roast_spit(4), props::fire_basket(), props::fire_pit(3.0, 5), props::fur_bed(6)],
             ),
+            (
+                330.0,
+                12.0,
+                0.1,
+                3.0,
+                vec![props::junk_totem(1), props::gibbet(), props::junk_throne(), props::loot_pile(2), props::fish_rack(3), props::scrap_heap(4), props::reeds(5)],
+            ),
+            (
+                360.0,
+                9.0,
+                -0.2,
+                2.4,
+                vec![props::canoe(1), props::cauldron(), props::glow_shrooms(0x6affd8, 2), props::glow_shrooms(0xc88aff, 3), props::goblin_lantern(0x9aff7a), props::goblin_lantern(0xffc86a), props::bear_trap()],
+            ),
         ];
 
         let mut items = Vec::new();
@@ -240,6 +254,29 @@ impl Gallery {
         }
         let feet = center - away * 8.5;
         views.push((DVec3::new(feet.x, map.height_at(feet.x, feet.y) as f64, feet.y), yaw_toward(away), -0.02));
+        // The bestiary (LUNGJA_GALLERY=bestiary): a view of each beast and monster, then one of each row of people.
+        if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("bestiary") {
+            let line = sim::bestiary(map);
+            for (row, kind, pos, _) in &line {
+                if *row >= 2 {
+                    continue;
+                }
+                let (h, _) = kind.body();
+                let dist = 2.2 + kind.extent() * 1.7;
+                let feet = DVec2::new(pos.x, pos.z) - away * dist + across * dist * 0.35;
+                let eye = DVec3::new(feet.x, map.height_at(feet.x, feet.y) as f64 + 1.6, feet.y);
+                let target = *pos + DVec3::Y * h;
+                let d = target - eye;
+                let flat = DVec2::new(d.x, d.z);
+                views.push((eye - DVec3::Y * 1.6, yaw_toward(flat), (d.y.atan2(flat.length())) as f32));
+            }
+            for row in 2..5 {
+                let members: Vec<DVec3> = line.iter().filter(|e| e.0 == row).map(|e| e.2).collect();
+                let c = members.iter().fold(DVec3::ZERO, |a, p| a + *p) / members.len().max(1) as f64;
+                let feet = DVec2::new(c.x, c.z) - away * 7.5;
+                views.push((DVec3::new(feet.x, map.height_at(feet.x, feet.y) as f64, feet.y), yaw_toward(away), -0.05));
+            }
+        }
         Gallery { items, views, lights, showcase }
     }
 
@@ -284,6 +321,8 @@ pub enum Spot {
     Hold(HoldSpot),
     /// Places in the first orc stronghold, see `camp_spot`.
     Camp(CampSpot),
+    /// Places in the first goblin cove, see `cove_spot`.
+    Cove(CoveSpot),
     /// Places in the first elven city, see `city_spot`.
     City(CitySpot),
 }
@@ -483,6 +522,73 @@ fn camp_spot(map: &WorldMap, which: CampSpot) -> Option<(DVec3, f32, f32)> {
     Some(look(feet, at))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoveSpot {
+    Gate,
+    Causeway,
+    Boss,
+    BossInside,
+    Shack,
+    ShackInside,
+    Walks,
+    Dock,
+    Workshop,
+    Shaman,
+}
+
+fn cove_spot(map: &WorldMap, which: CoveSpot) -> Option<(DVec3, f32, f32)> {
+    use worldgen::cove::CoveKind;
+    let c = map.coves.first()?;
+    let piece = |kind: CoveKind| c.pieces.iter().find(|g| g.kind == kind);
+    let local = |pos: DVec3, yaw: f32, l: Vec3| pos + (Quat::from_rotation_y(yaw) * l).as_dvec3();
+    let on_ground = |p: DVec3| DVec3::new(p.x, map.height_at(p.x, p.z) as f64, p.z);
+    let up = |p: DVec3, h: f64| p + DVec3::Y * h;
+    let (feet, at) = match which {
+        CoveSpot::Gate => {
+            let g = piece(CoveKind::Gate)?;
+            (on_ground(local(g.pos, g.yaw, Vec3::new(1.5, 0.0, 12.0))), up(g.pos, 2.5))
+        }
+        CoveSpot::Causeway => {
+            let w = piece(CoveKind::Walk)?;
+            (local(w.pos, w.yaw, Vec3::new(0.0, 0.05, 1.5)), up(c.center, 3.0))
+        }
+        CoveSpot::Boss => {
+            let b = piece(CoveKind::Boss)?;
+            (local(b.pos, b.yaw, Vec3::new(1.0, 0.0, 5.0)), up(b.pos, 2.5))
+        }
+        CoveSpot::BossInside => {
+            let b = piece(CoveKind::Boss)?;
+            (local(b.pos, b.yaw, Vec3::new(0.3, 0.05, 2.0)), local(b.pos, b.yaw, Vec3::new(0.0, 1.0, -2.0)))
+        }
+        CoveSpot::Shack => {
+            let s = piece(CoveKind::Shack)?;
+            (local(s.pos, s.yaw, Vec3::new(0.0, 0.0, 6.5)), up(s.pos, 1.6))
+        }
+        CoveSpot::ShackInside => {
+            let s = piece(CoveKind::Shack)?;
+            (local(s.pos, s.yaw, Vec3::new(0.0, 0.05, 1.0)), local(s.pos, s.yaw, Vec3::new(-0.8, 0.5, -1.4)))
+        }
+        CoveSpot::Walks => {
+            // The last boardwalk laid is one between two shacks.
+            let w = c.pieces.iter().rev().find(|g| g.kind == CoveKind::Walk)?;
+            (local(w.pos, w.yaw, Vec3::new(0.0, 0.05, 1.0)), local(w.pos, w.yaw, Vec3::new(0.0, 1.2, w.len)))
+        }
+        CoveSpot::Dock => {
+            let d = piece(CoveKind::Dock)?;
+            (local(d.pos, d.yaw, Vec3::new(4.0, 0.0, -6.0)), up(d.pos, -0.5))
+        }
+        CoveSpot::Workshop => {
+            let w = piece(CoveKind::Workshop)?;
+            (on_ground(local(w.pos, w.yaw, Vec3::new(1.0, 0.0, 7.0))), up(w.pos, 1.0))
+        }
+        CoveSpot::Shaman => {
+            let s = piece(CoveKind::Shaman)?;
+            (on_ground(local(s.pos, s.yaw, Vec3::new(1.0, 0.0, 6.0))), up(s.pos, 0.8))
+        }
+    };
+    Some(look(feet, at))
+}
+
 fn look(feet: DVec3, target: DVec3) -> (DVec3, f32, f32) {
     let d = target - (feet + DVec3::Y * 1.6);
     let flat = DVec2::new(d.x, d.z);
@@ -574,6 +680,9 @@ pub fn spot(map: &WorldMap, which: Spot) -> Option<(DVec3, f32, f32)> {
     }
     if let Spot::Camp(s) = which {
         return camp_spot(map, s);
+    }
+    if let Spot::Cove(s) = which {
+        return cove_spot(map, s);
     }
     if let Some(v) = town_spot(map, which) {
         return Some(v);

@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use glam::{DVec3, Quat};
 use hecs::Entity;
-use net::{CreatureKind, EntityKind, FLAG_ATTACK, FLAG_DEAD, FLAG_DRAW, FLAG_GUARD, FLAG_HURT, FLAG_MOVING, FLAG_SLOWED, FLAG_STAGGER, FLAG_WINDUP, ProjectileKind};
+use net::{Breed, Class, CreatureKind, EntityKind, FLAG_ATTACK, FLAG_BURROW, FLAG_DASH, FLAG_DEAD, FLAG_DRAW, FLAG_GUARD, FLAG_HURT, FLAG_MOVING, FLAG_SLOWED, FLAG_STAGGER, FLAG_WINDUP, ProjectileKind, Race, TrollAge};
 use worldgen::dungeon::{Dungeon, Foe, H, W};
 use worldgen::rng::Rng;
 
@@ -14,6 +14,10 @@ const CORPSE_SECS: f32 = 25.0;
 const WOLF_RESPAWN: f32 = 90.0;
 const DUNGEON_RESPAWN: f32 = 300.0;
 const ARROW_SPEED: f64 = 42.0;
+/// Creatures further than this from every player stand still, to save time.
+const ACTIVE_RANGE: f64 = 260.0;
+/// How far under the ground a burrowed serpent worm travels.
+const BURROW_DEPTH: f64 = 4.5;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Stats {
@@ -32,25 +36,118 @@ pub(crate) struct Stats {
 
 pub(crate) fn stats(kind: CreatureKind) -> Stats {
     let base = Stats { level: 1, health: 60.0, armor: 0.0, damage: 10.0, reach: 2.2, windup: 0.6, recover: 0.8, speed: 3.9, poise: 25.0, xp: 30, wake: 12.0 };
+    let st = |level, health, armor, damage, reach, windup, recover, speed, poise, xp, wake| Stats { level, health, armor, damage, reach, windup, recover, speed, poise, xp, wake };
     match kind {
         CreatureKind::Wolf => Stats { level: 2, health: 55.0, damage: 9.0, reach: 1.8, windup: 0.32, recover: 0.7, speed: 7.5, poise: 18.0, xp: 20, wake: 22.0, ..base },
         CreatureKind::Dummy => Stats { level: 1, health: 150.0, poise: 1.0e9, xp: 0, ..base },
         CreatureKind::Skeleton => Stats { level: 3, health: 60.0, armor: 8.0, damage: 14.0, xp: 35, ..base },
         CreatureKind::SkeletonGuard => Stats { level: 4, health: 85.0, armor: 25.0, damage: 15.0, windup: 0.7, recover: 0.9, speed: 3.5, poise: 40.0, xp: 50, ..base },
         CreatureKind::SkeletonArcher => Stats { level: 3, health: 50.0, armor: 5.0, damage: 13.0, reach: 1.8, windup: 1.05, recover: 0.7, speed: 3.8, poise: 18.0, xp: 40, wake: 18.0, ..base },
-        CreatureKind::SkeletonLord => Stats {
-            level: 7,
-            health: 420.0,
-            armor: 35.0,
-            damage: 30.0,
-            reach: 3.0,
-            windup: 0.85,
-            recover: 1.1,
-            speed: 3.4,
-            poise: 110.0,
-            xp: 260,
-            wake: 15.0,
-        },
+        CreatureKind::SkeletonLord => st(7, 420.0, 35.0, 30.0, 3.0, 0.85, 1.1, 3.4, 110.0, 260, 15.0),
+        CreatureKind::DireWolf => st(6, 130.0, 6.0, 18.0, 2.4, 0.38, 0.75, 8.5, 45.0, 70, 26.0),
+        CreatureKind::Bear => st(5, 220.0, 10.0, 26.0, 2.7, 0.75, 1.1, 6.5, 90.0, 90, 16.0),
+        CreatureKind::PolarBear => st(8, 320.0, 14.0, 34.0, 3.0, 0.8, 1.1, 6.8, 120.0, 150, 18.0),
+        CreatureKind::Rat => st(1, 18.0, 0.0, 5.0, 1.1, 0.25, 0.5, 6.0, 6.0, 6, 10.0),
+        CreatureKind::GiantRat => st(6, 260.0, 6.0, 24.0, 3.2, 0.5, 0.9, 7.0, 100.0, 140, 16.0),
+        CreatureKind::Pixie => st(3, 30.0, 0.0, 9.0, 1.4, 0.9, 0.6, 5.5, 10.0, 35, 20.0),
+        CreatureKind::Ghoul => st(4, 75.0, 4.0, 16.0, 2.0, 0.35, 0.6, 6.2, 30.0, 50, 18.0),
+        CreatureKind::Troll(TrollAge::Young) => st(5, 160.0, 10.0, 20.0, 2.5, 0.8, 1.0, 4.5, 80.0, 80, 15.0),
+        CreatureKind::Troll(TrollAge::Teen) => st(9, 420.0, 18.0, 38.0, 3.9, 1.0, 1.2, 5.0, 180.0, 220, 18.0),
+        CreatureKind::Troll(TrollAge::Adult) => st(18, 1400.0, 30.0, 70.0, 6.2, 1.2, 1.4, 5.5, 500.0, 900, 25.0),
+        CreatureKind::Troll(TrollAge::King) => st(25, 2600.0, 40.0, 100.0, 8.2, 1.3, 1.4, 6.0, 900.0, 2000, 30.0),
+        CreatureKind::Dragon(Breed::Golden) => st(28, 3200.0, 50.0, 90.0, 7.0, 0.9, 1.2, 7.5, 900.0, 3000, 45.0),
+        CreatureKind::Dragon(_) => st(20, 1800.0, 40.0, 60.0, 5.8, 0.9, 1.2, 7.0, 600.0, 1500, 40.0),
+        CreatureKind::Serpent => st(10, 380.0, 20.0, 36.0, 3.6, 0.9, 1.0, 7.0, 150.0, 250, 24.0),
+        CreatureKind::Fighter(race, class) => {
+            let mut s = match class {
+                Class::Warrior => st(3, 90.0, 20.0, 15.0, 2.3, 0.55, 0.8, 4.2, 45.0, 45, 16.0),
+                Class::Mage => st(3, 55.0, 4.0, 16.0, 1.8, 1.0, 0.8, 4.0, 20.0, 45, 22.0),
+                Class::Assassin => st(3, 60.0, 8.0, 18.0, 1.9, 0.3, 0.6, 5.4, 22.0, 50, 18.0),
+            };
+            match race {
+                Race::Human => {}
+                Race::Dwarf => {
+                    s.health *= 1.2;
+                    s.armor += 8.0;
+                    s.speed *= 0.85;
+                    s.reach *= 0.9;
+                }
+                Race::Elf => {
+                    s.health *= 0.9;
+                    s.speed *= 1.1;
+                    s.reach *= 1.05;
+                }
+                Race::Orc => {
+                    s.health *= 1.25;
+                    s.damage *= 1.15;
+                    s.poise *= 1.3;
+                    s.reach *= 1.1;
+                }
+                Race::Goblin => {
+                    s.health *= 0.65;
+                    s.damage *= 0.8;
+                    s.speed *= 1.15;
+                    s.reach *= 0.75;
+                    s.xp = s.xp * 7 / 10;
+                }
+            }
+            s
+        }
+    }
+}
+
+/// Stats at a danger tier above the creature's own (0 is Common): higher level, tougher, harder hitting.
+pub(crate) fn stats_at(kind: CreatureKind, tier: u8) -> Stats {
+    let mut s = stats(kind);
+    let t = tier as f32;
+    s.level += tier as u32 * 3;
+    s.health *= 1.0 + 0.55 * t;
+    s.damage *= 1.0 + 0.25 * t;
+    s.armor += 6.0 * t;
+    s.poise *= 1.0 + 0.3 * t;
+    s.xp = (s.xp as f32 * (1.0 + 0.7 * t)) as u32;
+    s
+}
+
+/// How a kind of creature fights.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Style {
+    Melee,
+    /// Strikes that may be followed by a second, heavier one.
+    Heavy,
+    Archer,
+    /// Keeps its distance and casts bolts of this kind.
+    Caster(ProjectileKind),
+    /// Dashes in, strikes fast, circles.
+    Assassin,
+    /// Bites close up, breathes fire further off.
+    Dragon,
+    /// Travels under the ground and bursts out under its prey.
+    Burrower,
+}
+
+pub(crate) fn style(kind: CreatureKind) -> Style {
+    match kind {
+        CreatureKind::SkeletonArcher => Style::Archer,
+        CreatureKind::Pixie => Style::Caster(ProjectileKind::Spark),
+        CreatureKind::Fighter(race, Class::Mage) => Style::Caster(match race {
+            Race::Elf => ProjectileKind::Frost,
+            Race::Goblin => ProjectileKind::Spark,
+            _ => ProjectileKind::Firebolt,
+        }),
+        CreatureKind::Fighter(_, Class::Assassin) => Style::Assassin,
+        CreatureKind::Dragon(_) => Style::Dragon,
+        CreatureKind::Serpent => Style::Burrower,
+        CreatureKind::SkeletonLord | CreatureKind::Bear | CreatureKind::PolarBear | CreatureKind::GiantRat | CreatureKind::Troll(_) => Style::Heavy,
+        _ => Style::Melee,
+    }
+}
+
+fn bolt_speed(kind: ProjectileKind) -> f64 {
+    match kind {
+        ProjectileKind::Spark => 24.0,
+        ProjectileKind::Frost => 30.0,
+        _ => 26.0,
     }
 }
 
@@ -62,6 +159,8 @@ pub(crate) enum Ai {
     Recover(f32),
     Stagger(f32),
     Draw(f32),
+    /// Rushing at the target.
+    Dash(f32),
 }
 
 #[derive(Clone, Copy)]
@@ -70,6 +169,18 @@ pub(crate) struct Spawn {
     pub pos: DVec3,
     pub yaw: f32,
     pub dungeon: Option<usize>,
+    /// Danger tier above its own (0 is Common).
+    pub tier: u8,
+    /// Walks with a physical body, so it can stand on decks and stay behind walls.
+    pub body: bool,
+    /// Stands for show (the bestiary): never fights, just plays its moves.
+    pub tame: bool,
+}
+
+impl Spawn {
+    pub fn new(kind: CreatureKind, pos: DVec3, yaw: f32) -> Self {
+        Self { kind, pos, yaw, dungeon: None, tier: 0, body: false, tame: false }
+    }
 }
 
 pub(crate) struct Creature {
@@ -97,11 +208,13 @@ pub(crate) struct Creature {
     pub strafe: f32,
     pub chain: u8,
     pub moving: bool,
+    pub burrowed: bool,
+    pub stats: Stats,
 }
 
 impl Creature {
     pub fn new(spawn: Spawn) -> Self {
-        let s = stats(spawn.kind);
+        let s = stats_at(spawn.kind, spawn.tier);
         Self {
             kind: spawn.kind,
             health: s.health,
@@ -121,16 +234,18 @@ impl Creature {
             poise: s.poise,
             guarding: false,
             awake: false,
-            body: spawn.dungeon.map(|_| Controller::new(spawn.pos)),
+            body: (spawn.dungeon.is_some() || spawn.body).then(|| Controller::new(spawn.pos)),
             push: DVec3::ZERO,
             strafe: 1.0,
             chain: 0,
             moving: false,
+            burrowed: spawn.kind == CreatureKind::Serpent,
+            stats: s,
         }
     }
 
     pub fn stats(&self) -> Stats {
-        stats(self.kind)
+        self.stats
     }
 
     pub fn staggered(&self) -> bool {
@@ -195,7 +310,11 @@ impl Creature {
             Ai::Windup(_) => f |= FLAG_WINDUP,
             Ai::Stagger(_) => f |= FLAG_STAGGER,
             Ai::Draw(_) => f |= FLAG_DRAW,
+            Ai::Dash(_) => f |= FLAG_DASH,
             _ => {}
+        }
+        if self.burrowed {
+            f |= FLAG_BURROW;
         }
         if self.guarding {
             f |= FLAG_GUARD;
@@ -271,6 +390,66 @@ struct Seen {
     vel: DVec3,
 }
 
+/// The bestiary (LUNGJA_GALLERY=bestiary): every kind of creature lined up for review, in rows going away from the
+/// spawn: (row, kind, where, facing). Row 0 beasts, row 1 trolls and dragons, rows 2 to 4 the races' warriors, mages
+/// and assassins.
+pub fn bestiary(map: &worldgen::WorldMap) -> Vec<(usize, CreatureKind, DVec3, f32)> {
+    let spawn = glam::DVec2::new(map.spawn[0] as f64, map.spawn[2] as f64);
+    let town = map.settlements.first().map_or(spawn + glam::DVec2::X * 100.0, |t| t.center);
+    let away = (spawn - town).normalize_or(glam::DVec2::Y);
+    let across = glam::DVec2::new(-away.y, away.x);
+    let facing = (-away.x).atan2(-away.y) as f32;
+    let mut out = Vec::new();
+    let mut row = |r: usize, along: f64, spacing: f64, kinds: Vec<CreatureKind>| {
+        let n = kinds.len();
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let p = spawn + away * along + across * ((i as f64 - (n as f64 - 1.0) / 2.0) * spacing);
+            out.push((r, kind, DVec3::new(p.x, map.height_at(p.x, p.y) as f64, p.y), facing));
+        }
+    };
+    use CreatureKind::*;
+    row(0, 420.0, 4.2, vec![Rat, GiantRat, Wolf, DireWolf, Bear, PolarBear, Pixie, Ghoul, Serpent]);
+    row(1, 480.0, 16.0, vec![Troll(TrollAge::Young), Troll(TrollAge::Teen), Troll(TrollAge::Adult), Dragon(Breed::Ruby), Dragon(Breed::Emerald), Troll(TrollAge::King)]);
+    for (k, class) in Class::ALL.into_iter().enumerate() {
+        row(2 + k, 540.0 + k as f64 * 14.0, 2.6, Race::ALL.iter().map(|&r| Fighter(r, class)).collect());
+    }
+    out
+}
+
+/// A bestiary creature's routine: stand a while, then wind up and strike, cast or breathe; worms dive and rise.
+fn show(c: &mut Creature, dt: f32, rng: &mut Rng) {
+    let st = c.stats();
+    c.cooldown -= dt;
+    c.attacking = (c.attacking - dt).max(0.0);
+    c.yaw = c.spawn.yaw;
+    match c.ai {
+        Ai::Windup(left) | Ai::Draw(left) if left - dt > 0.0 => {
+            c.ai = if matches!(c.ai, Ai::Draw(_)) { Ai::Draw(left - dt) } else { Ai::Windup(left - dt) };
+        }
+        Ai::Windup(_) | Ai::Draw(_) => {
+            c.attacking = 0.25;
+            c.ai = Ai::Recover(st.recover);
+        }
+        Ai::Recover(left) if left - dt > 0.0 => c.ai = Ai::Recover(left - dt),
+        Ai::Recover(_) => {
+            c.ai = Ai::Idle;
+            c.cooldown = rng.range(2.5, 4.5);
+            if c.kind == CreatureKind::Serpent {
+                c.burrowed = true;
+            }
+        }
+        _ if c.cooldown <= 0.0 => {
+            c.burrowed = false;
+            c.ai = match style(c.kind) {
+                Style::Caster(_) | Style::Archer => Ai::Draw(st.windup),
+                Style::Dragon if rng.chance(0.5) => Ai::Draw(1.1),
+                _ => Ai::Windup(st.windup.max(0.4)),
+            };
+        }
+        _ => {}
+    }
+}
+
 fn turn_toward(yaw: f32, dir: DVec3, rate: f32) -> f32 {
     if dir.with_y(0.0).length_squared() < 1e-6 {
         return yaw;
@@ -294,35 +473,155 @@ impl Sim {
             let p = self.spawn + side * 9.0 + self.spawn_dir * (k as f64 * 3.0 - 6.0);
             let pos = self.ground(p.x, p.z);
             let yaw = (-side.x).atan2(-side.z) as f32;
-            self.spawn_creature(Spawn { kind: CreatureKind::Dummy, pos, yaw, dungeon: None });
+            self.spawn_creature(Spawn::new(CreatureKind::Dummy, pos, yaw));
         }
+        if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("bestiary") {
+            for (_, kind, pos, yaw) in bestiary(&map) {
+                self.spawn_creature(Spawn { tame: true, ..Spawn::new(kind, pos, yaw) });
+            }
+        }
+        let start = self.spawn;
+        let area = |p: DVec3| {
+            let d = p.with_y(0.0).distance(start.with_y(0.0));
+            if d < 1200.0 { 0 } else if d < 2500.0 { 1 } else if d < 4000.0 { 2 } else { 3 }
+        };
+        let open = |x: f64, z: f64| {
+            map.in_bounds(x, z)
+                && map.water_at(x, z).is_none()
+                && map.height_at(x, z) > 1.0
+                && !map.dungeons.iter().any(|d| d.plinth_distance(x, z) < 40.0)
+                && !map.strongholds.iter().any(|h| h.hole_distance(x, z) < 60.0)
+                && !map.cities.iter().any(|c| c.contains(DVec3::new(x, 0.0, z)))
+                && !map.warcamps.iter().any(|w| w.contains(DVec3::new(x, 0.0, z)))
+                && !map.coves.iter().any(|c| c.contains(DVec3::new(x, 0.0, z)))
+                && !map.settlements.iter().any(|s| s.center.distance(glam::DVec2::new(x, z)) < s.radius + 40.0)
+        };
+        let mut placed = 0;
 
-        if let Some(town) = map.settlements.first() {
-            let mut packs = 0;
+        // Groups out in the wild: (kind or kinds, how many groups, group size, biomes).
+        use worldgen::Biome::*;
+        let wild: [(&[CreatureKind], usize, (i32, i32), &[worldgen::Biome]); 9] = [
+            (&[CreatureKind::Wolf], 10, (3, 4), &[Forest, Taiga, Grassland, Tundra]),
+            (&[CreatureKind::DireWolf], 4, (2, 4), &[Taiga, Tundra, Snow]),
+            (&[CreatureKind::Bear], 6, (1, 1), &[Forest, Taiga, Alpine]),
+            (&[CreatureKind::PolarBear], 4, (1, 2), &[Snow, Tundra]),
+            (&[CreatureKind::Rat], 6, (3, 6), &[Swamp, Grassland, Forest, Beach]),
+            (&[CreatureKind::GiantRat], 2, (1, 1), &[Swamp, Badlands]),
+            (&[CreatureKind::Pixie], 6, (2, 4), &[Forest]),
+            (&[CreatureKind::Ghoul], 5, (2, 4), &[Swamp, Badlands, Tundra]),
+            (&[CreatureKind::Serpent], 5, (1, 1), &[Badlands, Steppe, Beach, Swamp]),
+        ];
+        let size = map.size();
+        for (kinds, groups, (lo, hi), biomes) in wild {
+            let mut made = 0;
             let mut tries = 0;
-            while packs < 10 && tries < 4000 {
+            while made < groups && tries < 3000 {
                 tries += 1;
-                let a = rng.range(0.0, std::f32::consts::TAU) as f64;
-                let r = rng.range(260.0, 1400.0) as f64;
-                let (x, z) = (town.center.x + a.cos() * r, town.center.y + a.sin() * r);
-                if !map.in_bounds(x, z) || map.water_at(x, z).is_some() || map.height_at(x, z) < 1.0 || map.dungeons.iter().any(|d| d.plinth_distance(x, z) < 60.0) || map.strongholds.iter().any(|h| h.hole_distance(x, z) < 80.0) || map.cities.iter().any(|c| c.contains(DVec3::new(x, 0.0, z))) || map.warcamps.iter().any(|w| w.contains(DVec3::new(x, 0.0, z))) {
+                let (x, z) = (rng.range(200.0, size as f32 - 200.0) as f64, rng.range(200.0, size as f32 - 200.0) as f64);
+                if !open(x, z) || !biomes.contains(&map.biome_at(x, z)) || DVec3::new(x, 0.0, z).distance(start.with_y(0.0)) < 150.0 {
                     continue;
                 }
-                if !matches!(map.biome_at(x, z), worldgen::Biome::Forest | worldgen::Biome::Taiga | worldgen::Biome::Grassland | worldgen::Biome::Tundra) {
-                    continue;
-                }
-                packs += 1;
-                for _ in 0..3 {
-                    let pos = self.ground(x + rng.range(-6.0, 6.0) as f64, z + rng.range(-6.0, 6.0) as f64);
-                    self.spawn_creature(Spawn { kind: CreatureKind::Wolf, pos, yaw: rng.range(0.0, std::f32::consts::TAU), dungeon: None });
+                made += 1;
+                let tier = area(DVec3::new(x, 0.0, z));
+                for _ in 0..rng.int(lo, hi) {
+                    let kind = *rng.pick(kinds);
+                    let (px, pz) = (x + rng.range(-7.0, 7.0) as f64, z + rng.range(-7.0, 7.0) as f64);
+                    if open(px, pz) {
+                        self.spawn_creature(Spawn { tier, ..Spawn::new(kind, self.ground(px, pz), rng.range(0.0, std::f32::consts::TAU)) });
+                        placed += 1;
+                    }
                 }
             }
-            log::info!("spawned {packs} wolf packs");
         }
 
+        // The society's camps: beast dens, troll camps, bandits, cultists, the undead, dragons.
+        use worldgen::society::{Dragon, Foe};
+        for camp in &map.society.camps {
+            if camp.dungeon.is_some() || !camp.hostile {
+                continue;
+            }
+            let cold = matches!(map.biome_at(camp.pos.x, camp.pos.y), Snow | Tundra | Alpine);
+            for g in &camp.foes {
+                let fixed = g.foe.fixed_tier().is_some();
+                let tier = if fixed { 0 } else { g.tier as u8 };
+                for _ in 0..g.count {
+                    let kind = match g.foe {
+                        Foe::Bandit => {
+                            let race = if rng.chance(0.75) { Race::Human } else { *rng.pick(&Race::ALL) };
+                            let class = *rng.pick(&[Class::Warrior, Class::Warrior, Class::Assassin, Class::Mage]);
+                            CreatureKind::Fighter(race, class)
+                        }
+                        Foe::Cultist => CreatureKind::Fighter(*rng.pick(&Race::ALL), if rng.chance(0.6) { Class::Mage } else { Class::Assassin }),
+                        Foe::Undead => *rng.pick(&[CreatureKind::Ghoul, CreatureKind::Ghoul, CreatureKind::Skeleton, CreatureKind::SkeletonArcher]),
+                        Foe::Wolf => if cold || tier >= 2 { CreatureKind::DireWolf } else { CreatureKind::Wolf },
+                        Foe::Bear => if cold { CreatureKind::PolarBear } else { CreatureKind::Bear },
+                        Foe::Spider | Foe::Boar => CreatureKind::Rat,
+                        Foe::BabyTroll => CreatureKind::Troll(TrollAge::Young),
+                        Foe::TeenTroll => CreatureKind::Troll(TrollAge::Teen),
+                        Foe::AdultTroll => CreatureKind::Troll(TrollAge::Adult),
+                        Foe::TrollKing => CreatureKind::Troll(TrollAge::King),
+                        Foe::Dragon(d) => CreatureKind::Dragon(match d {
+                            Dragon::Ruby => Breed::Ruby,
+                            Dragon::Emerald => Breed::Emerald,
+                            Dragon::Sapphire => Breed::Sapphire,
+                            Dragon::Golden => Breed::Golden,
+                        }),
+                        Foe::SeraphWarden => continue,
+                    };
+                    let spread = 4.0 + kind.extent() * 1.5;
+                    let (x, z) = (camp.pos.x + rng.range(-1.0, 1.0) as f64 * spread, camp.pos.y + rng.range(-1.0, 1.0) as f64 * spread);
+                    if map.in_bounds(x, z) && map.water_at(x, z).is_none() {
+                        self.spawn_creature(Spawn { tier, ..Spawn::new(kind, self.ground(x, z), rng.range(0.0, std::f32::consts::TAU)) });
+                        placed += 1;
+                    }
+                }
+            }
+        }
+
+        // Orcs in their strongholds, goblins in their coves; on their feet, so walls and decks hold them.
+        for camp in &map.warcamps {
+            let tier = area(camp.center);
+            for _ in 0..rng.int(8, 13) {
+                let class = *rng.pick(&[Class::Warrior, Class::Warrior, Class::Warrior, Class::Assassin, Class::Mage]);
+                let a = rng.range(0.0, std::f32::consts::TAU) as f64;
+                let r = rng.range(9.0, camp.radius as f32 - 8.0) as f64;
+                let p = self.ground(camp.center.x + a.cos() * r, camp.center.z + a.sin() * r);
+                self.spawn_creature(Spawn { tier, body: true, ..Spawn::new(CreatureKind::Fighter(Race::Orc, class), p + DVec3::Y * 0.5, rng.range(0.0, std::f32::consts::TAU)) });
+                placed += 1;
+            }
+        }
+        for cove in &map.coves {
+            let tier = area(cove.center);
+            let spots: Vec<DVec3> = cove
+                .pieces
+                .iter()
+                .filter(|p| matches!(p.kind, worldgen::cove::CoveKind::Shack | worldgen::cove::CoveKind::Boss | worldgen::cove::CoveKind::Workshop | worldgen::cove::CoveKind::Shaman))
+                .map(|p| p.pos)
+                .collect();
+            for k in 0..rng.int(8, 12) as usize {
+                if spots.is_empty() {
+                    break;
+                }
+                let class = *rng.pick(&[Class::Warrior, Class::Warrior, Class::Assassin, Class::Assassin, Class::Mage]);
+                let at = spots[k % spots.len()];
+                let yaw = rng.range(0.0, std::f32::consts::TAU);
+                let p = at + DVec3::new((yaw as f64).sin() * 2.2, 0.6, (yaw as f64).cos() * 2.2);
+                self.spawn_creature(Spawn { tier, body: true, ..Spawn::new(CreatureKind::Fighter(Race::Goblin, class), p, yaw) });
+                placed += 1;
+            }
+        }
+        log::info!("spawned {placed} creatures in the world");
+
+        // Crypts: their own skeletons, plus rats in the corridors and one giant rat.
         for (k, d) in map.dungeons.iter().enumerate() {
             for f in &d.foes {
-                self.spawn_creature(Spawn { kind: foe_kind(f.foe), pos: d.to_world(f.pos), yaw: f.yaw + d.yaw, dungeon: Some(k) });
+                self.spawn_creature(Spawn { dungeon: Some(k), ..Spawn::new(foe_kind(f.foe), d.to_world(f.pos), f.yaw + d.yaw) });
+            }
+            for (i, f) in d.foes.iter().enumerate() {
+                let off = glam::Vec3::new(rng.range(-1.2, 1.2), 0.0, rng.range(-1.2, 1.2));
+                // Away from the entrance: none in with the first few foes.
+                let kind = if i + 1 == d.foes.len() { CreatureKind::GiantRat } else if i >= 3 && i % 3 == 2 { CreatureKind::Rat } else { continue };
+                self.spawn_creature(Spawn { dungeon: Some(k), ..Spawn::new(kind, d.to_world(f.pos + off), f.yaw + d.yaw) });
             }
             log::info!("{}: {} foes", d.name, d.foes.len());
         }
@@ -363,6 +662,9 @@ impl Sim {
         let rng = &mut self.rng;
 
         for (e, t, c) in self.world.query_mut::<(Entity, &mut Transform, &mut Creature)>() {
+            if !c.spawn.tame && c.target.is_none() && !players.iter().any(|p| p.pos.distance(t.pos) < ACTIVE_RANGE) {
+                continue;
+            }
             c.hurt = (c.hurt - dt).max(0.0);
             c.slowed = (c.slowed - dt).max(0.0);
             c.feared = (c.feared - dt).max(0.0);
@@ -390,6 +692,17 @@ impl Sim {
                     c.health = (c.health + 60.0 * dt).min(st.health);
                 }
                 continue;
+            }
+            if c.spawn.tame {
+                show(c, dt, rng);
+                t.rot = Quat::from_rotation_y(c.yaw);
+                t.pos.y = map.height_at(t.pos.x, t.pos.z) as f64 - if c.burrowed { BURROW_DEPTH } else { 0.0 };
+                continue;
+            }
+            let fight = style(c.kind);
+            // Trolls heal even in a fight, unless hit often.
+            if matches!(c.kind, CreatureKind::Troll(_)) && c.since_hit > 3.0 {
+                c.health = (c.health + st.health * 0.015 * dt).min(st.health);
             }
             let dungeon = c.spawn.dungeon.and_then(|k| map.dungeons.get(k));
             let eye = t.pos + DVec3::Y * 1.5;
@@ -444,12 +757,15 @@ impl Sim {
                     } else {
                         c.attacking = 0.25;
                         if let Some(p) = target {
-                            let heavy = c.kind == CreatureKind::SkeletonLord && c.chain == 0;
+                            let heavy = matches!(fight, Style::Heavy | Style::Dragon) && c.chain == 0;
                             strikes.push(Strike { attacker: e, target: p.entity, raw: st.damage, level: st.level, from: t.pos, facing: c.facing(), reach: st.reach, heavy });
                         }
-                        if c.kind == CreatureKind::SkeletonLord && c.chain == 0 && rng.chance(0.6) {
+                        if matches!(fight, Style::Heavy) && c.chain == 0 && rng.chance(0.6) {
                             c.chain = 1;
                             c.ai = Ai::Windup(0.4);
+                        } else if fight == Style::Burrower {
+                            c.chain += 1;
+                            c.ai = Ai::Recover(st.recover);
                         } else {
                             c.chain = 0;
                             c.ai = Ai::Recover(st.recover);
@@ -473,22 +789,52 @@ impl Sim {
                         } else if left - dt > 0.0 {
                             c.ai = Ai::Draw(left - dt);
                         } else {
-                            let flight = aim_from.distance(p.pos) / ARROW_SPEED;
+                            let (kind, speed, gravity) = match fight {
+                                Style::Caster(k) => (k, bolt_speed(k), false),
+                                Style::Dragon => (ProjectileKind::Firebolt, 30.0, false),
+                                _ => (ProjectileKind::Arrow, ARROW_SPEED, true),
+                            };
+                            let from = if fight == Style::Dragon { t.pos + (Quat::from_rotation_y(c.yaw) * (glam::Vec3::new(0.0, 3.2, 4.4) * c.kind.scale())).as_dvec3() } else { aim_from };
+                            let flight = from.distance(p.pos) / speed;
                             let mut goal = p.pos + DVec3::Y * 1.2 + p.vel * flight * 0.8;
-                            goal.y += 0.5 * 9.8 * flight * flight;
-                            let spread = DVec3::new(rng.range(-1.0, 1.0) as f64, rng.range(-1.0, 1.0) as f64, rng.range(-1.0, 1.0) as f64) * 0.018;
-                            let dir = ((goal - aim_from).normalize() + spread).normalize();
-                            shots.push(Shot {
-                                kind: ProjectileKind::Arrow,
-                                from: aim_from + dir * 0.3,
-                                vel: dir * ARROW_SPEED,
-                                damage: st.damage,
-                                owner: e,
-                                level: st.level,
-                                hostile: true,
-                                skill: None,
-                            });
+                            if gravity {
+                                goal.y += 0.5 * 9.8 * flight * flight;
+                            }
+                            let aim = (goal - from).normalize();
+                            // A dragon's breath is a fan of fire; everything else is one shot.
+                            let fan: &[f64] = if fight == Style::Dragon { &[-0.24, -0.12, 0.0, 0.12, 0.24] } else { &[0.0] };
+                            let side = DVec3::new(aim.z, 0.0, -aim.x).normalize_or_zero();
+                            for &off in fan {
+                                let spread = DVec3::new(rng.range(-1.0, 1.0) as f64, rng.range(-1.0, 1.0) as f64, rng.range(-1.0, 1.0) as f64) * 0.018;
+                                let dir = (aim + side * off + spread).normalize();
+                                shots.push(Shot {
+                                    kind,
+                                    from: from + dir * 0.3,
+                                    vel: dir * speed,
+                                    damage: if fight == Style::Dragon { st.damage * 0.4 } else { st.damage },
+                                    owner: e,
+                                    level: st.level,
+                                    hostile: true,
+                                    skill: None,
+                                });
+                            }
+                            if fight == Style::Dragon {
+                                c.cooldown = rng.range(3.5, 5.5);
+                            }
                             c.ai = Ai::Recover(st.recover);
+                        }
+                    }
+                    None => c.ai = Ai::Chase,
+                },
+                Ai::Dash(left) => match target {
+                    Some(p) => {
+                        let flat = (p.pos - t.pos).with_y(0.0);
+                        c.yaw = turn_toward(c.yaw, flat, 10.0 * dt);
+                        wish = flat.normalize_or_zero() * st.speed * 2.4;
+                        if flat.length() <= st.reach * 0.8 || left - dt <= 0.0 {
+                            c.ai = Ai::Windup(st.windup);
+                        } else {
+                            c.ai = Ai::Dash(left - dt);
                         }
                     }
                     None => c.ai = Ai::Chase,
@@ -498,12 +844,40 @@ impl Sim {
                         let to = p.pos - t.pos;
                         let flat = to.with_y(0.0);
                         let dist = flat.length();
-                        let close_y = to.y.abs() < 1.6;
-                        if c.kind == CreatureKind::SkeletonArcher {
-                            let clear = dist < 26.0 && sees(eye, p.pos + DVec3::Y * 1.3);
+                        let close_y = to.y.abs() < 1.6 + c.kind.extent() * 0.3;
+                        let ranged = match fight {
+                            Style::Caster(_) => Some((22.0, 7.0)),
+                            Style::Archer => Some((26.0, 6.0)),
+                            _ => None,
+                        };
+                        if fight == Style::Burrower {
+                            if c.burrowed {
+                                // Under the ground: close in fast, burst out underneath.
+                                wish = flat.normalize_or_zero() * st.speed * 1.2;
+                                if dist < 3.0 {
+                                    c.burrowed = false;
+                                    c.chain = 0;
+                                    c.ai = Ai::Windup(st.windup);
+                                }
+                            } else if c.chain >= 2 || dist > 9.0 {
+                                c.burrowed = true;
+                                c.cooldown = 1.0;
+                            } else {
+                                c.yaw = turn_toward(c.yaw, flat, 5.0 * dt);
+                                if dist <= st.reach && c.cooldown <= 0.0 {
+                                    c.ai = Ai::Windup(st.windup * 0.7);
+                                }
+                            }
+                        } else if fight == Style::Dragon && dist > st.reach && dist < 26.0 && c.cooldown <= 0.0 && sees(eye + DVec3::Y * 1.5, p.pos + DVec3::Y * 1.3) {
+                            c.yaw = turn_toward(c.yaw, flat, 4.0 * dt);
+                            c.ai = Ai::Draw(1.1);
+                        } else if fight == Style::Assassin && dist > 3.5 && dist < 10.0 && c.cooldown <= 0.0 {
+                            c.ai = Ai::Dash(0.6);
+                        } else if let Some((far, near)) = ranged {
+                            let clear = dist < far && sees(eye, p.pos + DVec3::Y * 1.3);
                             if clear && dist > 3.5 && c.cooldown <= 0.0 {
                                 c.ai = Ai::Draw(st.windup);
-                            } else if clear && dist < 6.0 {
+                            } else if clear && dist < near {
                                 wish = -flat.normalize_or_zero() * st.speed * 0.8;
                                 c.yaw = turn_toward(c.yaw, flat, 6.0 * dt);
                             } else if !clear {
@@ -516,18 +890,19 @@ impl Sim {
                             c.ai = Ai::Windup(st.windup);
                         } else if dist <= st.reach * 0.9 && close_y {
                             c.yaw = turn_toward(c.yaw, flat, 6.0 * dt);
-                            if rng.chance(0.01) {
+                            let (flip, circle) = if fight == Style::Assassin { (0.03, 0.8) } else { (0.01, 0.35) };
+                            if rng.chance(flip) {
                                 c.strafe = -c.strafe;
                             }
                             let side = DVec3::new(flat.z, 0.0, -flat.x).normalize_or_zero();
-                            wish = side * c.strafe as f64 * st.speed * 0.35;
+                            wish = side * c.strafe as f64 * st.speed * circle;
                             c.guarding = c.kind == CreatureKind::SkeletonGuard;
                         } else {
                             let goal = dungeon.and_then(|d| route(d, t.pos, p.pos)).unwrap_or(p.pos);
                             wish = (goal - t.pos).with_y(0.0).normalize_or_zero() * st.speed;
                             c.guarding = c.kind == CreatureKind::SkeletonGuard && dist < 6.0;
                         }
-                        if wish.length_squared() > 0.01 && c.kind != CreatureKind::SkeletonArcher {
+                        if wish.length_squared() > 0.01 && ranged.is_none() {
                             c.yaw = turn_toward(c.yaw, wish, 8.0 * dt);
                         }
                     }
@@ -578,7 +953,7 @@ impl Sim {
                     if map.in_bounds(next.x, next.z) && map.water_at(next.x, next.z).is_none() && !in_town(next) {
                         t.pos = next;
                     }
-                    t.pos.y = map.height_at(t.pos.x, t.pos.z) as f64;
+                    t.pos.y = map.height_at(t.pos.x, t.pos.z) as f64 - if c.burrowed { BURROW_DEPTH } else { 0.0 };
                 }
             }
             t.rot = Quat::from_rotation_y(c.yaw);

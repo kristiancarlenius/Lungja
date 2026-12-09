@@ -317,10 +317,18 @@ impl Sim {
     }
 
     pub fn snapshot(&self) -> Snapshot {
+        self.snapshot_near(true)
+    }
+
+    /// Creatures are only sent (if `near_only`) when someone is near enough to see them.
+    pub(crate) fn snapshot_near(&self, near_only: bool) -> Snapshot {
+        let players: Vec<DVec3> = self.world.query::<(&Transform, &Fighter)>().iter().map(|(t, _)| t.pos).collect();
+        let near = |p: DVec3| players.iter().any(|q| q.distance(p) < 300.0);
         let entities = self
             .world
             .query::<(&NetId, &Kind, &Transform, Option<&Door>, Option<&Creature>, Option<&Chest>, Option<&Fighter>)>()
             .iter()
+            .filter(|(_, _, t, _, creature, ..)| !near_only || creature.is_none_or(|c| c.spawn.tame || near(t.pos)))
             .map(|(id, kind, t, door, creature, chest, fighter)| {
                 let (state, hp, level) = match (door, creature, chest, fighter) {
                     (Some(d), ..) => (d.open as u16, 255, 0),
@@ -391,7 +399,7 @@ mod tests {
         let (mut server, mut client) = net::local::pair();
         client.send(ClientMsg::Hello { version: PROTOCOL_VERSION, name: "test".into(), character: Default::default() });
         pump(&mut sim, &mut server);
-        let skel = sim.snapshot().entities.into_iter().find(|e| e.kind == EntityKind::Creature(net::CreatureKind::Skeleton)).expect("skeleton");
+        let skel = sim.snapshot_near(false).entities.into_iter().find(|e| e.kind == EntityKind::Creature(net::CreatureKind::Skeleton)).expect("skeleton");
         let ahead = skel.rot * glam::Vec3::Z;
         let me = skel.pos + ahead.as_dvec3() * 1.6;
         let yaw = (-ahead.x).atan2(ahead.z);
