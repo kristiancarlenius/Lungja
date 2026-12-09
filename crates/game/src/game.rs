@@ -59,14 +59,19 @@ struct Session {
     player: Controller,
     send_timer: f32,
     map_texture: Option<egui::TextureHandle>,
+    /// Weapon set shown in the rolodex, and how far its cards are still sliding.
+    shown_set: u8,
+    roll: f32,
     show_map: bool,
     show_inventory: bool,
     inventory_slot: usize,
+    inventory_tab: usize,
     joined_at: Instant,
     target: Option<Target>,
     entities: Vec<RenderEntity>,
     placed: bool,
     bob_phase: f32,
+    eye: crate::eye::Eye,
     sprinting: bool,
     dash: Option<(Vec3, f32)>,
     dash_cooldown: f32,
@@ -87,6 +92,8 @@ pub struct GameApp {
     fly_speed: f32,
     time_override: Option<f32>,
     fog_density: f32,
+    /// Automated screenshot run (LUNGJA_CAPTURE).
+    script: Option<crate::capture::Script>,
 }
 
 fn door_box(e: &RenderEntity) -> Obb {
@@ -130,6 +137,7 @@ impl GameApp {
             fly_speed: 30.0,
             time_override: std::env::var("LUNGJA_TIME").ok().and_then(|t| t.parse().ok()),
             fog_density: 0.0007,
+            script: crate::capture::Script::from_env(),
         }
     }
 
@@ -179,6 +187,7 @@ impl GameApp {
                 _ => {}
             }
         }
+        let eye = crate::eye::Eye::new(player.feet.y);
         self.phase = Phase::Playing(Box::new(Session {
             map,
             client,
@@ -192,14 +201,18 @@ impl GameApp {
             player,
             send_timer: 0.0,
             map_texture: None,
+            shown_set: 0,
+            roll: 0.0,
             show_map: false,
             show_inventory: false,
             inventory_slot: 0,
+            inventory_tab: 0,
             joined_at: Instant::now(),
             target: None,
             entities: Vec::new(),
             placed,
             bob_phase: 0.0,
+            eye,
             sprinting: false,
             dash: None,
             dash_cooldown: 0.0,
@@ -352,7 +365,9 @@ impl Session {
         self.shake = (self.shake - dt).max(0.0);
         let s = self.shake as f64;
         let shake = DVec3::new((self.time * 61.0).sin() as f64, (self.time * 47.0).cos() as f64, (self.time * 53.0).sin() as f64) * s * 0.12;
-        eng.camera.pos = self.player.feet + DVec3::Y * (height - 0.02 + bob) + shake;
+        let grounded = self.player.on_ground && !self.player.flying && !self.player.swimming && !dead;
+        let eye_y = self.eye.update(self.player.feet.y, grounded, dt);
+        eng.camera.pos = self.player.feet.with_y(eye_y) + DVec3::Y * (height - 0.02 + bob) + shake;
     }
 
     fn view_bob(&self) -> Vec3 {
@@ -377,6 +392,37 @@ impl Session {
                 best = along;
                 self.target = Some(Target { entity: e.id, label });
             }
+        }
+    }
+
+    /// One step of an automated capture run.
+    fn apply(&mut self, step: &crate::capture::Step, eng: &mut Engine, dir: &Path) {
+        use crate::capture::Step;
+        match *step {
+            Step::Wait(_) => {}
+            Step::Equip { set, hand, item } => {
+                let item = item.and_then(sim::items::find);
+                self.client.send(ClientMsg::Equip { slot: set, hand: hand as u8, item });
+            }
+            Step::Select(set) => self.client.send(ClientMsg::SelectSlot(set)),
+            Step::Press(hand) => {
+                let status = self.status();
+                self.client.send(ClientMsg::Hand { hand: hand as u8, down: true });
+                self.view.press(hand, status.stamina, status.mana);
+            }
+            Step::Release(hand) => {
+                self.client.send(ClientMsg::Hand { hand: hand as u8, down: false });
+                self.view.release(hand);
+            }
+            Step::Inventory(open) => self.show_inventory = open,
+            Step::InventoryTab(tab) => self.inventory_tab = tab,
+            Step::Map(open) => self.show_map = open,
+            Step::Shot(name) => {
+                if !eng.renderer.capture(dir.join(format!("{name}.png"))) {
+                    log::warn!("this GPU cannot read back the screen, no screenshots");
+                }
+            }
+            Step::Quit => eng.quit(),
         }
     }
 
@@ -558,6 +604,18 @@ impl Session {
         self.combat_input(eng, was_captured);
         let status = self.status();
         self.view.update(dt, status.loadouts[status.active as usize], status.stamina, status.mana);
+        if status.active != self.shown_set {
+            let n = SLOTS as u8;
+            self.roll = if status.active == (self.shown_set + 1) % n {
+                1.0
+            } else if (status.active + 1) % n == self.shown_set {
+                -1.0
+            } else {
+                0.0
+            };
+            self.shown_set = status.active;
+        }
+        self.roll *= (-14.0 * dt).exp();
 
         self.send_timer += dt;
         if self.send_timer >= SEND_INTERVAL {
@@ -632,9 +690,10 @@ impl Session {
         hud::crosshair(ctx, self.view.bow_draw(), &self.marker);
         hud::hurt(ctx, status.hurt);
         if !self.player.flying {
-            hud::status_bars(ctx, &status);
-            hud::hotbar(ctx, &status);
+            hud::vitals(ctx, &status);
+            hud::rolodex(ctx, &status, self.roll);
         }
+        self.radar(ctx, eng);
         hud::enemies(ctx, &self.enemies, status.level);
         hud::toasts(ctx, &self.toasts);
         if let Some((text, t)) = &self.banner {
@@ -664,7 +723,7 @@ impl Session {
 
         if self.show_inventory {
             let mut open = true;
-            match hud::inventory(ctx, &status, &mut self.inventory_slot, &mut open) {
+            match hud::inventory(ctx, &status, &mut self.inventory_slot, &mut self.inventory_tab, &mut open) {
                 Some(InventoryAction::Equip { slot, hand, item }) => self.client.send(ClientMsg::Equip { slot, hand, item }),
                 Some(InventoryAction::Wear { slot, item }) => self.client.send(ClientMsg::Wear { slot, item }),
                 None => {}
@@ -681,12 +740,49 @@ impl Session {
         }
     }
 
+    /// The world map picture, made on first use and shared by the map window and the radar.
+    fn map_texture(&mut self, ctx: &egui::Context) -> egui::TextureHandle {
+        self.map_texture
+            .get_or_insert_with(|| {
+                let pixels = worldgen::preview::render(&self.map, worldgen::preview::Layer::Political, MAP_PX);
+                let img = egui::ColorImage::from_rgba_unmultiplied([MAP_PX, MAP_PX], &pixels);
+                ctx.load_texture("world-map", img, egui::TextureOptions::LINEAR)
+            })
+            .clone()
+    }
+
+    fn radar(&mut self, ctx: &egui::Context, eng: &Engine) {
+        let texture = self.map_texture(ctx).id();
+        let me = eng.camera.pos;
+        let near = |p: DVec3| p.with_y(0.0).distance(me.with_y(0.0)) < 400.0;
+        let dots: Vec<(DVec3, egui::Color32)> = self
+            .entities
+            .iter()
+            .filter(|e| e.state & FLAG_DEAD == 0 && near(e.pos))
+            .filter_map(|e| match e.kind {
+                EntityKind::Creature(CreatureKind::Dummy) => None,
+                EntityKind::Creature(_) => Some((e.pos, egui::Color32::from_rgb(235, 60, 50))),
+                EntityKind::Player if e.pos.distance(self.player.feet) > 1.0 => Some((e.pos, egui::Color32::from_rgb(90, 160, 255))),
+                _ => None,
+            })
+            .collect();
+        let places: Vec<(worldgen::glam::DVec2, &str)> = self
+            .map
+            .society
+            .sites
+            .iter()
+            .filter(|s| near(DVec3::new(s.pos.x, 0.0, s.pos.y)))
+            .map(|s| (s.pos, s.name.as_str()))
+            .collect();
+        let f = eng.camera.forward();
+        hud::radar(
+            ctx,
+            &hud::Radar { texture, world_size: self.map.size() as f64, pos: me, forward: (f.x as f64, f.z as f64), dots: &dots, places: &places },
+        );
+    }
+
     fn map_window(&mut self, ctx: &egui::Context, eng: &mut Engine) {
-        let tex = self.map_texture.get_or_insert_with(|| {
-            let pixels = worldgen::preview::render(&self.map, worldgen::preview::Layer::Political, MAP_PX);
-            let img = egui::ColorImage::from_rgba_unmultiplied([MAP_PX, MAP_PX], &pixels);
-            ctx.load_texture("world-map", img, egui::TextureOptions::LINEAR)
-        });
+        let tex = self.map_texture(ctx);
         let side = (ctx.content_rect().height() - 120.0).clamp(300.0, 900.0);
         let size = self.map.size() as f64;
         let mut open = self.show_map;
@@ -787,6 +883,12 @@ impl Game for GameApp {
                 }
             }
             session.update(eng, &mut self.fly_speed, was_captured, dt);
+            if let Some(script) = &mut self.script {
+                let dir = script.dir.clone();
+                for step in script.tick(dt) {
+                    session.apply(step, eng, &dir);
+                }
+            }
             server_time = session.client.latest().map_or(0.35, |s| s.time_of_day);
             under = session.underground;
         }

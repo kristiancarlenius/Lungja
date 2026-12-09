@@ -132,7 +132,7 @@ mod tests {
         assert!(!can_use(blade, &s, 1));
         s.set(Skill::LongSword, 20);
         assert!(can_use(blade, &s, 1));
-        let helm = get(find("iron_helm").unwrap()).unwrap();
+        let helm = get(find("steel_helm").unwrap()).unwrap();
         assert!(!can_use(helm, &s, 1));
         assert!(can_use(helm, &s, 5));
     }

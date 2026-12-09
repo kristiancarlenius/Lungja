@@ -10,6 +10,7 @@ egui = { version = "0.38.0", features = ["default_fonts"] }
 egui-wgpu = "0.38.0"
 egui-winit = "0.38.0"
 glam = { version = "0.34.3", features = ["serde"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 log = "0.4.35"
 pollster = "1.0.3"
 serde = { version = "1.0.229", features = ["derive"] }

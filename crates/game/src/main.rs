@@ -1,7 +1,9 @@
 mod assets;
+mod capture;
 mod client;
 mod config;
 mod creatures;
+mod eye;
 mod game;
 mod hud;
 mod sky;

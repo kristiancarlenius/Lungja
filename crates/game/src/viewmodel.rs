@@ -25,7 +25,8 @@ struct HandAnim {
 
 /// First person hands and weapons, animated locally so input feels immediate.
 pub struct Viewmodel {
-    models: HashMap<Model, MeshId>,
+    /// One mesh per model and material color.
+    models: HashMap<(Model, u32), MeshId>,
     arm: MeshId,
     fist: MeshId,
     string: MeshId,
@@ -44,13 +45,18 @@ fn cube(m: &mut MeshData, center: Vec3, half: Vec3, color: u32) {
 
 /// Item models: grip at the origin, blade or head along +y.
 pub fn model(kind: Model) -> MeshData {
+    model_in(kind, if kind == Model::Shield { 0x7a5230 } else { STEEL })
+}
+
+/// An item model with blades, heads and shield faces in the given material color.
+pub fn model_in(kind: Model, metal: u32) -> MeshData {
     let mut m = MeshData::default();
     let blade = |m: &mut MeshData, grip: f32, len: f32, width: f32| {
         cube(m, Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.022, grip, 0.022), LEATHER);
         cube(m, Vec3::new(0.0, -grip - 0.02, 0.0), Vec3::new(0.03, 0.025, 0.03), 0x8a7040);
         cube(m, Vec3::new(0.0, grip + 0.02, 0.0), Vec3::new(width * 3.2, 0.02, 0.03), 0x8a7040);
-        cube(m, Vec3::new(0.0, grip + 0.04 + len / 2.0, 0.0), Vec3::new(width, len / 2.0, 0.008), STEEL);
-        m.append(&MeshData::frustum(4, width * 1.41, 0.0, width * 2.0, rgb(STEEL)).translated(Vec3::new(0.0, grip + 0.04 + len, 0.0)));
+        cube(m, Vec3::new(0.0, grip + 0.04 + len / 2.0, 0.0), Vec3::new(width, len / 2.0, 0.008), metal);
+        m.append(&MeshData::frustum(4, width * 1.41, 0.0, width * 2.0, rgb(metal)).translated(Vec3::new(0.0, grip + 0.04 + len, 0.0)));
     };
     match kind {
         Model::Sword => blade(&mut m, 0.09, 0.72, 0.03),
@@ -58,17 +64,17 @@ pub fn model(kind: Model) -> MeshData {
         Model::BattleAxe => {
             cube(&mut m, Vec3::new(0.0, 0.35, 0.0), Vec3::new(0.024, 0.62, 0.024), 0x6e4a2c);
             for side in [1.0f32, -1.0] {
-                cube(&mut m, Vec3::new(0.11 * side, 0.85, 0.0), Vec3::new(0.11, 0.06, 0.012), STEEL);
-                cube(&mut m, Vec3::new(0.21 * side, 0.85, 0.0), Vec3::new(0.025, 0.15, 0.012), STEEL);
+                cube(&mut m, Vec3::new(0.11 * side, 0.85, 0.0), Vec3::new(0.11, 0.06, 0.012), metal);
+                cube(&mut m, Vec3::new(0.21 * side, 0.85, 0.0), Vec3::new(0.025, 0.15, 0.012), metal);
             }
         }
         Model::Warhammer => {
             cube(&mut m, Vec3::new(0.0, 0.35, 0.0), Vec3::new(0.024, 0.62, 0.024), 0x6e4a2c);
-            cube(&mut m, Vec3::new(0.0, 0.9, 0.0), Vec3::new(0.16, 0.08, 0.08), 0x6a6e74);
+            cube(&mut m, Vec3::new(0.0, 0.9, 0.0), Vec3::new(0.16, 0.08, 0.08), metal);
         }
         Model::Spear => {
             cube(&mut m, Vec3::new(0.0, 0.45, 0.0), Vec3::new(0.018, 0.85, 0.018), 0x6e4a2c);
-            m.append(&MeshData::frustum(4, 0.04, 0.0, 0.22, rgb(STEEL)).translated(Vec3::new(0.0, 1.3, 0.0)));
+            m.append(&MeshData::frustum(4, 0.04, 0.0, 0.22, rgb(metal)).translated(Vec3::new(0.0, 1.3, 0.0)));
         }
         // Shooters are modeled pointing forward along -z.
         Model::Crossbow => {
@@ -82,19 +88,19 @@ pub fn model(kind: Model) -> MeshData {
         Model::Greatsword => blade(&mut m, 0.2, 1.1, 0.04),
         Model::Axe => {
             cube(&mut m, Vec3::new(0.0, 0.25, 0.0), Vec3::new(0.022, 0.4, 0.022), 0x6e4a2c);
-            cube(&mut m, Vec3::new(0.09, 0.58, 0.0), Vec3::new(0.09, 0.05, 0.012), STEEL);
-            cube(&mut m, Vec3::new(0.17, 0.58, 0.0), Vec3::new(0.02, 0.11, 0.012), STEEL);
+            cube(&mut m, Vec3::new(0.09, 0.58, 0.0), Vec3::new(0.09, 0.05, 0.012), metal);
+            cube(&mut m, Vec3::new(0.17, 0.58, 0.0), Vec3::new(0.02, 0.11, 0.012), metal);
         }
         Model::Mace => {
             cube(&mut m, Vec3::new(0.0, 0.22, 0.0), Vec3::new(0.022, 0.36, 0.022), 0x6e4a2c);
-            m.append(&MeshData::icosphere(0.08, rgb(0x6a6e74)).translated(Vec3::new(0.0, 0.6, 0.0)));
+            m.append(&MeshData::icosphere(0.08, rgb(metal)).translated(Vec3::new(0.0, 0.6, 0.0)));
             for r in 0..4 {
                 let q = Quat::from_rotation_y(r as f32 * std::f32::consts::FRAC_PI_2);
-                m.append_transformed(&MeshData::cuboid(Vec3::new(0.11, 0.06, 0.012), rgb(STEEL)), q, 1.0, Vec3::new(0.0, 0.6, 0.0), Vec3::ONE);
+                m.append_transformed(&MeshData::cuboid(Vec3::new(0.11, 0.06, 0.012), rgb(metal)), q, 1.0, Vec3::new(0.0, 0.6, 0.0), Vec3::ONE);
             }
         }
         Model::Shield => {
-            let face = MeshData::frustum(8, 0.36, 0.36, 0.05, rgb(0x7a5230));
+            let face = MeshData::frustum(8, 0.36, 0.36, 0.05, rgb(metal));
             m.append_transformed(&face, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), 1.0, Vec3::new(0.0, 0.0, -0.06), Vec3::ONE);
             let rim = MeshData::frustum(8, 0.38, 0.38, 0.03, rgb(0x5a5e64));
             m.append_transformed(&rim, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), 1.0, Vec3::new(0.0, 0.0, -0.045), Vec3::ONE);
@@ -125,6 +131,11 @@ pub fn model(kind: Model) -> MeshData {
         Model::Armor => cube(&mut m, Vec3::ZERO, Vec3::splat(0.05), LEATHER),
     }
     m
+}
+
+/// The material color an item is drawn in.
+fn tint(d: &ItemDef) -> u32 {
+    d.color.unwrap_or(STEEL)
 }
 
 fn arm() -> MeshData {
@@ -183,7 +194,11 @@ fn swing_pose(p: f32, s: f32, step: u8) -> (Vec3, f32, f32) {
 
 impl Viewmodel {
     pub fn new(renderer: &mut Renderer) -> Self {
-        let models = Model::ALL.iter().map(|&k| (k, renderer.upload_mesh(&model(k)))).collect();
+        let mut models = HashMap::new();
+        for d in items::ITEMS.iter() {
+            let key = (d.model, tint(d));
+            models.entry(key).or_insert_with(|| renderer.upload_mesh(&model_in(key.0, key.1)));
+        }
         let mut string = MeshData::default();
         cube(&mut string, Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.004, 0.5, 0.004), 0xe8e0d0);
         let mut arrow = MeshData::default();
@@ -202,6 +217,10 @@ impl Viewmodel {
             hitstop: 0.0,
             recoil: 0.0,
         }
+    }
+
+    fn mesh(&self, d: &ItemDef) -> MeshId {
+        self.models[&(d.model, tint(d))]
     }
 
     fn item(&self, hand: usize) -> Option<&'static ItemDef> {
@@ -314,7 +333,7 @@ impl Viewmodel {
             if def.model == Model::Bow {
                 let bow_pos = Vec3::new(-0.26, -0.2, -0.85);
                 let bow_rot = Quat::from_rotation_z(0.55) * Quat::from_rotation_y(0.2);
-                put(renderer, self.models[&Model::Bow], bow_pos, bow_rot, Vec3::splat(0.75));
+                put(renderer, self.mesh(def), bow_pos, bow_rot, Vec3::splat(0.75));
                 put(renderer, self.fist, bow_pos, bow_rot, Vec3::ONE);
                 put(renderer, self.arm, bow_pos, bow_rot, Vec3::ONE);
                 let tip = |side: f32| bow_pos + bow_rot * (Vec3::new(0.0, side * 0.7, 0.22) * 0.75);
@@ -334,7 +353,7 @@ impl Viewmodel {
             }
             if let ItemKind::Shooter { .. } = def.kind {
                 let pos = Vec3::new(0.14, -0.24, -0.5);
-                put(renderer, self.models[&def.model], pos, Quat::IDENTITY, Vec3::ONE);
+                put(renderer, self.mesh(def), pos, Quat::IDENTITY, Vec3::ONE);
                 put(renderer, self.fist, pos + Vec3::new(0.0, -0.08, 0.0), Quat::IDENTITY, Vec3::ONE);
                 put(renderer, self.arm, pos + Vec3::new(0.0, -0.08, 0.0), Quat::IDENTITY, Vec3::ONE);
                 return lights;
@@ -343,7 +362,7 @@ impl Viewmodel {
             let guard = block;
             let pos = Vec3::new(0.28, -0.42, -0.78).lerp(Vec3::new(0.02, -0.26, -0.72), guard) + off;
             let rot = Quat::from_rotation_z(0.35 + roll + guard * 1.1) * Quat::from_rotation_x(-0.45 + pitch);
-            put(renderer, self.models[&def.model], pos, rot, Vec3::ONE);
+            put(renderer, self.mesh(def), pos, rot, Vec3::ONE);
             put(renderer, self.fist, pos, rot, Vec3::ONE);
             put(renderer, self.arm, pos, rot, Vec3::ONE);
             let lower = pos + rot * Vec3::new(0.0, -0.13, 0.0);
@@ -384,7 +403,7 @@ impl Viewmodel {
                     };
                     let grow = 1.0 + h.pulse * 0.8 + if spell == Spell::Heal { h.raise * 0.6 } else { 0.0 };
                     let orb = pos + Vec3::new(0.0, 0.075, -0.04);
-                    put(renderer, self.models[&def.model], orb, Quat::from_rotation_y(self.time * 3.0), Vec3::splat(grow));
+                    put(renderer, self.mesh(def), orb, Quat::from_rotation_y(self.time * 3.0), Vec3::splat(grow));
                     lights.push(PointLight {
                         pos: camera.pos + (cam_rot * (orb + base_off)).as_dvec3(),
                         color: color * (0.8 + h.pulse + h.raise * 0.5),
@@ -403,7 +422,7 @@ impl Viewmodel {
                 }
                 ItemKind::Bow { .. } | ItemKind::Armor { .. } => {}
             }
-            put(renderer, self.models[&def.model], pos, rot, Vec3::ONE);
+            put(renderer, self.mesh(def), pos, rot, Vec3::ONE);
             put(renderer, self.fist, pos, rot, Vec3::ONE);
             put(renderer, self.arm, pos, rot, Vec3::ONE);
         }

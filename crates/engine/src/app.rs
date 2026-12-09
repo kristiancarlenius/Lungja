@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
@@ -74,6 +74,13 @@ impl Engine {
     }
 }
 
+const BACKGROUND_POS: i32 = 30_000;
+
+/// True for automated runs that should stay out of the user's way.
+pub fn background() -> bool {
+    std::env::var_os("LUNGJA_CAPTURE").is_some()
+}
+
 type MakeGame<G> = Box<dyn FnOnce(&mut Engine) -> G>;
 
 struct Runner<G: Game> {
@@ -111,7 +118,11 @@ impl<G: Game> ApplicationHandler for Runner<G> {
         let mut attrs = Window::default_attributes()
             .with_title(&self.title)
             .with_inner_size(PhysicalSize::new(s.width, s.height));
-        if s.fullscreen {
+        // Automated capture runs (LUNGJA_CAPTURE) must not get in the way of whoever is using the screen:
+        // the window opens off screen, without focus.
+        if background() {
+            attrs = attrs.with_active(false).with_position(PhysicalPosition::new(BACKGROUND_POS, BACKGROUND_POS));
+        } else if s.fullscreen {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
         let window = Arc::new(event_loop.create_window(attrs).expect("failed to create window"));

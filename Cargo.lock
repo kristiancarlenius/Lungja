@@ -707,6 +707,7 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "glam",
+ "image",
  "log",
  "pollster",
  "serde",

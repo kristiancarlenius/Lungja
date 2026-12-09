@@ -129,6 +129,9 @@ pub struct Renderer {
     pub shadow_extent: f32,
     pub adapter_name: String,
     pub triangles_last_frame: u64,
+    /// Where to save the next frame as a PNG.
+    capture: Option<std::path::PathBuf>,
+    can_capture: bool,
 }
 
 fn vertex_layouts<'a>(v: &'a [wgpu::VertexAttribute], i: &'a [wgpu::VertexAttribute]) -> [Option<wgpu::VertexBufferLayout<'a>>; 2] {
@@ -169,8 +172,9 @@ impl Renderer {
         let caps = surface.get_capabilities(&adapter);
         let format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(caps.formats[0]).remove_srgb_suffix();
         let scene_format = format.add_srgb_suffix();
+        let can_capture = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: if can_capture { wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC } else { wgpu::TextureUsages::RENDER_ATTACHMENT },
             format,
             width: size.width.max(1),
             height: size.height.max(1),
@@ -359,6 +363,8 @@ impl Renderer {
             shadow_extent: 90.0,
             adapter_name,
             triangles_last_frame: 0,
+            capture: None,
+            can_capture,
         })
     }
 
@@ -389,6 +395,45 @@ impl Renderer {
         };
         let msaa_view = (msaa > 1).then(|| tex("msaa", color, msaa));
         (msaa_view, tex("depth", DEPTH_FORMAT, msaa))
+    }
+
+    /// Saves the next rendered frame (with the UI) to a PNG. Returns false if this GPU cannot read back the screen.
+    pub fn capture(&mut self, path: impl Into<std::path::PathBuf>) -> bool {
+        self.capture = Some(path.into());
+        self.can_capture
+    }
+
+    fn save_capture(&self, path: &std::path::Path, buf: &wgpu::Buffer, row: u32, w: u32, h: u32) {
+        let slice = buf.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        if let Err(e) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
+            log::warn!("capture failed: {e}");
+            return;
+        }
+        let data = match slice.get_mapped_range() {
+            Ok(d) => d,
+            Err(e) => {
+                log::warn!("capture failed: {e}");
+                return;
+            }
+        };
+        let bgra = matches!(self.config.format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h as usize {
+            for px in data[y * row as usize..y * row as usize + w as usize * 4].chunks_exact(4) {
+                if bgra {
+                    rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
+                } else {
+                    rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                }
+            }
+        }
+        drop(data);
+        buf.unmap();
+        match image::save_buffer(path, &rgba, w, h, image::ExtendedColorType::Rgba8) {
+            Ok(()) => log::info!("saved {}", path.display()),
+            Err(e) => log::warn!("could not save {}: {e}", path.display()),
+        }
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -699,7 +744,27 @@ impl Renderer {
             self.egui.render(&mut pass.forget_lifetime(), &e.primitives, screen);
         }
 
+        let readback = self.capture.take().filter(|_| self.can_capture).map(|path| {
+            let (w, h) = (self.config.width, self.config.height);
+            let row = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("capture"),
+                size: row as u64 * h as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo { texture: &frame.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+            (path, buf, row, w, h)
+        });
+
         self.queue.submit(egui_cmds.into_iter().chain(std::iter::once(encoder.finish())));
+        if let Some((path, buf, row, w, h)) = readback {
+            self.save_capture(&path, &buf, row, w, h);
+        }
         self.queue.present(frame);
         self.triangles_last_frame = triangles;
     }

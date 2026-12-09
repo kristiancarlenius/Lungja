@@ -4,21 +4,11 @@ use sim::items::{self, ArmorSlot, Hands, ItemDef, ItemKind, LEFT, RIGHT, Require
 
 use crate::viewmodel::slot_label;
 
-const BAR_W: f32 = 250.0;
-const BAR_H: f32 = 18.0;
 const MARKER_TIME: f32 = 0.28;
 
+/// HUD layer: above the 3D view, below windows like the inventory and the map.
 fn painter(ctx: &egui::Context, name: &str) -> egui::Painter {
-    ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique(name)))
-}
-
-fn bar(p: &egui::Painter, rect: Rect, f: f32, color: Color32, text: &str) {
-    p.rect_filled(rect.expand(2.0), CornerRadius::same(3), Color32::from_black_alpha(170));
-    let fill = Rect::from_min_size(rect.min, Vec2::new(rect.width() * f.clamp(0.0, 1.0), rect.height()));
-    p.rect_filled(fill, CornerRadius::same(2), color);
-    if !text.is_empty() {
-        p.text(rect.left_center() + Vec2::new(6.0, 0.0), Align2::LEFT_CENTER, text, FontId::proportional(13.0), Color32::from_rgb(245, 240, 230));
-    }
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique(name)))
 }
 
 pub fn tier_color(t: Tier) -> Color32 {
@@ -46,30 +36,55 @@ pub fn level_color(enemy: u8, me: u32) -> Color32 {
     }
 }
 
-/// Health, magicka and stamina stacked down the left side, with level and experience under them.
-pub fn status_bars(ctx: &egui::Context, s: &PlayerStatus) {
-    let p = painter(ctx, "bars");
+/// Dark panel filling a screen corner, rounded on the side facing the middle of the screen.
+fn corner_panel(p: &egui::Painter, rect: Rect, round: CornerRadius) {
+    p.rect_filled(rect, round, Color32::from_black_alpha(165));
+    p.rect_stroke(rect, round, Stroke::new(1.0, Color32::from_rgba_unmultiplied(230, 200, 120, 60)), StrokeKind::Inside);
+}
+
+const VITALS_W: f32 = 196.0;
+const VITALS_H: f32 = 222.0;
+const VITAL_BAR_W: f32 = 30.0;
+const VITAL_BAR_H: f32 = 124.0;
+
+/// Health, magic and stamina as vertical bars in the bottom left corner. They shrink downwards as they drain.
+/// Level, experience and armor underneath.
+pub fn vitals(ctx: &egui::Context, s: &PlayerStatus) {
+    let p = painter(ctx, "vitals");
     let r = ctx.content_rect();
-    let x = r.left() + 24.0;
-    let mut y = r.top() + 24.0;
-    for (label, v, max, color) in [
-        ("Health", s.health, s.max_health, Color32::from_rgb(190, 40, 36)),
-        ("Magic", s.mana, s.max_mana, Color32::from_rgb(55, 100, 215)),
-        ("Stamina", s.stamina, s.max_stamina, Color32::from_rgb(55, 160, 65)),
-    ] {
-        let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BAR_W, BAR_H));
-        bar(&p, rect, v / max.max(1.0), color, &format!("{label}  {:.0} / {:.0}", v.max(0.0), max));
-        y += BAR_H + 8.0;
+    let panel = Rect::from_min_max(Pos2::new(r.left(), r.bottom() - VITALS_H), Pos2::new(r.left() + VITALS_W, r.bottom()));
+    corner_panel(&p, panel, CornerRadius { ne: 22, ..Default::default() });
+    let top = panel.top() + 30.0;
+    let gap = (VITALS_W - 3.0 * VITAL_BAR_W) / 4.0;
+    for (k, (label, v, max, color)) in [
+        ("Health", s.health, s.max_health, Color32::from_rgb(200, 44, 38)),
+        ("Magic", s.mana, s.max_mana, Color32::from_rgb(60, 105, 225)),
+        ("Stamina", s.stamina, s.max_stamina, Color32::from_rgb(60, 170, 70)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = panel.left() + gap + k as f32 * (VITAL_BAR_W + gap);
+        let bar = Rect::from_min_size(Pos2::new(x, top), Vec2::new(VITAL_BAR_W, VITAL_BAR_H));
+        let f = (v / max.max(1.0)).clamp(0.0, 1.0);
+        p.rect_filled(bar.expand(2.0), CornerRadius::same(4), Color32::from_black_alpha(200));
+        let fill = Rect::from_min_max(Pos2::new(bar.left(), bar.bottom() - bar.height() * f), bar.max);
+        p.rect_filled(fill, CornerRadius::same(3), color);
+        p.text(Pos2::new(bar.center().x, top - 6.0), Align2::CENTER_BOTTOM, format!("{:.0}", v.max(0.0)), FontId::proportional(14.0), Color32::from_rgb(245, 240, 230));
+        p.text(Pos2::new(bar.center().x, bar.bottom() + 6.0), Align2::CENTER_TOP, label, FontId::proportional(11.0), Color32::from_gray(190));
     }
-    let rect = Rect::from_min_size(Pos2::new(x, y + 2.0), Vec2::new(BAR_W, 6.0));
-    bar(&p, rect, s.xp as f32 / s.xp_next.max(1) as f32, Color32::from_rgb(210, 180, 90), "");
+    let y = top + VITAL_BAR_H + 28.0;
     p.text(
-        Pos2::new(x, y + 14.0),
+        Pos2::new(panel.left() + gap, y),
         Align2::LEFT_TOP,
-        format!("Level {}    {} / {} xp    Armor {:.0}", s.level, s.xp, s.xp_next, s.armor),
+        format!("Level {}    Armor {:.0}", s.level, s.armor),
         FontId::proportional(13.0),
         Color32::from_rgb(230, 215, 170),
     );
+    let xp = Rect::from_min_size(Pos2::new(panel.left() + gap, y + 22.0), Vec2::new(VITALS_W - 2.0 * gap, 5.0));
+    p.rect_filled(xp, CornerRadius::same(2), Color32::from_black_alpha(200));
+    let f = s.xp as f32 / s.xp_next.max(1) as f32;
+    p.rect_filled(Rect::from_min_size(xp.min, Vec2::new(xp.width() * f.clamp(0.0, 1.0), xp.height())), CornerRadius::same(2), Color32::from_rgb(210, 180, 90));
 }
 
 pub struct EnemyBar {
@@ -105,30 +120,127 @@ pub fn enemies(ctx: &egui::Context, list: &[EnemyBar], my_level: u32) {
     }
 }
 
-pub fn hotbar(ctx: &egui::Context, s: &PlayerStatus) {
-    let p = painter(ctx, "hotbar");
+const ROLODEX_W: f32 = 300.0;
+const ROLODEX_H: f32 = 170.0;
+const ROLODEX_ROW: f32 = 44.0;
+
+/// The weapon sets as a rolodex in the bottom right corner: the equipped set in the middle with an arrow,
+/// the previous one above and the next one below in grey. `roll` (-1 to 1) slides the cards while switching.
+pub fn rolodex(ctx: &egui::Context, s: &PlayerStatus, roll: f32) {
+    let p = painter(ctx, "rolodex");
     let r = ctx.content_rect();
-    let (w, h, gap) = (150.0, 50.0, 8.0);
-    let total = SLOTS as f32 * w + (SLOTS - 1) as f32 * gap;
-    let x0 = r.center().x - total / 2.0;
-    let y = r.bottom() - 62.0;
-    for (i, slot) in s.loadouts.iter().enumerate() {
-        let rect = Rect::from_min_size(Pos2::new(x0 + i as f32 * (w + gap), y), Vec2::new(w, h));
-        let active = i == s.active as usize;
-        p.rect_filled(rect, CornerRadius::same(4), Color32::from_black_alpha(if active { 200 } else { 120 }));
-        if active {
-            p.rect_stroke(rect, CornerRadius::same(4), Stroke::new(2.0, Color32::from_rgb(230, 200, 120)), StrokeKind::Inside);
+    let panel = Rect::from_min_max(Pos2::new(r.right() - ROLODEX_W, r.bottom() - ROLODEX_H), r.max);
+    corner_panel(&p, panel, CornerRadius { nw: 22, ..Default::default() });
+    let clip = p.with_clip_rect(panel.shrink(4.0));
+    let mid = panel.center().y;
+    let x = panel.left() + 44.0;
+    let n = SLOTS as i32;
+    for k in -2..=2 {
+        let set = (s.active as i32 + k).rem_euclid(n) as usize;
+        let pos = k as f32 + roll;
+        let fade = (1.0 - pos.abs() * 0.55).clamp(0.0, 1.0);
+        if fade <= 0.0 {
+            continue;
         }
-        let text = if active { Color32::WHITE } else { Color32::from_gray(170) };
-        p.text(rect.left_top() + Vec2::new(6.0, 3.0), Align2::LEFT_TOP, format!("{}", i + 1), FontId::proportional(12.0), Color32::from_rgb(230, 200, 120));
-        let two = slot[RIGHT].and_then(items::get).is_some_and(|d| d.hands == Hands::Two);
-        if two {
-            p.text(rect.center() + Vec2::new(6.0, 0.0), Align2::CENTER_CENTER, slot_label(slot[RIGHT]), FontId::proportional(13.0), text);
-        } else {
-            p.text(rect.left_top() + Vec2::new(20.0, 8.0), Align2::LEFT_TOP, format!("L  {}", slot_label(slot[LEFT])), FontId::proportional(12.0), text);
-            p.text(rect.left_top() + Vec2::new(20.0, 27.0), Align2::LEFT_TOP, format!("R  {}", slot_label(slot[RIGHT])), FontId::proportional(12.0), text);
+        let y = mid + pos * ROLODEX_ROW;
+        let active = k == 0;
+        let grey = |c: Color32| if active { c } else { Color32::from_gray(150) };
+        let alpha = |c: Color32| c.gamma_multiply(fade);
+        let size = if active { 17.0 } else { 14.0 };
+        let slot = s.loadouts[set];
+        let (main, off) = match (slot[RIGHT].and_then(items::get), slot[LEFT].and_then(items::get)) {
+            (Some(r), l) => (Some(r), l),
+            (None, l) => (l, None),
+        };
+        clip.text(Pos2::new(x - 4.0, y), Align2::RIGHT_CENTER, format!("{}", set + 1), FontId::proportional(size - 2.0), alpha(Color32::from_rgb(230, 200, 120)));
+        let name = main.map_or_else(|| "Empty hands".to_string(), |d| d.name.clone());
+        let color = main.map_or(Color32::from_gray(150), |d| tier_color(d.tier));
+        let line = if off.is_some() { y - 8.0 } else { y };
+        clip.text(Pos2::new(x + 8.0, line), Align2::LEFT_CENTER, name, FontId::proportional(size), alpha(grey(color)));
+        if let Some(o) = off {
+            clip.text(Pos2::new(x + 8.0, y + 10.0), Align2::LEFT_CENTER, format!("+ {}", o.name), FontId::proportional(size - 4.0), alpha(grey(tier_color(o.tier))));
         }
     }
+    // The arrow stays put and points at whatever is equipped.
+    let tip = Pos2::new(panel.left() + 22.0, mid);
+    p.add(egui::Shape::convex_polygon(
+        vec![tip + Vec2::new(-9.0, -8.0), tip + Vec2::new(3.0, 0.0), tip + Vec2::new(-9.0, 8.0)],
+        Color32::from_rgb(240, 205, 110),
+        Stroke::NONE,
+    ));
+}
+
+/// A counter-strike style radar in the top left: the map turns with you, you are the arrow in the middle.
+pub struct Radar<'a> {
+    pub texture: egui::TextureId,
+    pub world_size: f64,
+    pub pos: engine::glam::DVec3,
+    /// Horizontal facing as (x, z).
+    pub forward: (f64, f64),
+    /// World positions and colors of dots (enemies, other players).
+    pub dots: &'a [(engine::glam::DVec3, Color32)],
+    /// Named places to mark.
+    pub places: &'a [(engine::glam::DVec2, &'a str)],
+}
+
+pub const RADAR_SIZE: f32 = 176.0;
+/// Meters from the center to the edge.
+const RADAR_RANGE: f64 = 220.0;
+
+pub fn radar(ctx: &egui::Context, r: &Radar) {
+    let p = painter(ctx, "radar");
+    let screen = ctx.content_rect();
+    let rect = Rect::from_min_size(screen.min + Vec2::splat(14.0), Vec2::splat(RADAR_SIZE));
+    let half = RADAR_SIZE / 2.0;
+    let c = rect.center();
+    let (fx, fz) = r.forward;
+    let len = (fx * fx + fz * fz).sqrt().max(1e-6);
+    let (fx, fz) = (fx / len, fz / len);
+    // Screen right is the player's right, screen up is where they look.
+    let (rx, rz) = (-fz, fx);
+    let to_world = |sx: f64, sy: f64| (r.pos.x + (rx * sx - fx * sy) * RADAR_RANGE, r.pos.z + (rz * sx - fz * sy) * RADAR_RANGE);
+    let to_screen = |x: f64, z: f64| -> Option<Pos2> {
+        let (dx, dz) = (x - r.pos.x, z - r.pos.z);
+        let (lx, ly) = ((dx * rx + dz * rz) / RADAR_RANGE, -(dx * fx + dz * fz) / RADAR_RANGE);
+        (lx.abs() <= 1.0 && ly.abs() <= 1.0).then(|| c + Vec2::new(lx as f32, ly as f32) * half)
+    };
+
+    p.rect_filled(rect.expand(4.0), CornerRadius::same(6), Color32::from_black_alpha(170));
+    let mut mesh = egui::Mesh::with_texture(r.texture);
+    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        let (wx, wz) = to_world(sx, sy);
+        let uv = Pos2::new((wx / r.world_size) as f32, (wz / r.world_size) as f32);
+        mesh.vertices.push(egui::epaint::Vertex { pos: c + Vec2::new(sx as f32, sy as f32) * half, uv, color: Color32::WHITE });
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    p.add(mesh);
+
+    let clip = p.with_clip_rect(rect);
+    for (pos, name) in r.places {
+        if let Some(at) = to_screen(pos.x, pos.y) {
+            clip.rect_filled(Rect::from_center_size(at, Vec2::splat(5.0)), CornerRadius::same(1), Color32::WHITE);
+            clip.text(at + Vec2::new(0.0, -5.0), Align2::CENTER_BOTTOM, *name, FontId::proportional(11.0), Color32::from_rgb(245, 240, 225));
+        }
+    }
+    for (pos, color) in r.dots {
+        if let Some(at) = to_screen(pos.x, pos.z) {
+            clip.circle_filled(at, 3.0, *color);
+        }
+    }
+    // North marker on the rim.
+    let (nx, ny) = (-rz, fz);
+    let k = 1.0 / nx.abs().max(ny.abs()).max(1e-6);
+    let n = c + Vec2::new((nx * k) as f32, (ny * k) as f32) * (half - 8.0);
+    p.circle_filled(n, 8.0, Color32::from_black_alpha(200));
+    p.text(n, Align2::CENTER_CENTER, "N", FontId::proportional(11.0), Color32::from_rgb(240, 205, 110));
+    // You.
+    p.add(egui::Shape::convex_polygon(
+        vec![c + Vec2::new(0.0, -8.0), c + Vec2::new(5.5, 6.0), c + Vec2::new(0.0, 3.0), c + Vec2::new(-5.5, 6.0)],
+        Color32::from_rgb(240, 70, 60),
+        Stroke::new(1.0, Color32::BLACK),
+    ));
+    p.rect_stroke(rect.expand(4.0), CornerRadius::same(6), Stroke::new(1.0, Color32::from_rgba_unmultiplied(230, 200, 120, 80)), StrokeKind::Inside);
 }
 
 #[derive(Default)]
@@ -294,10 +406,21 @@ pub enum InventoryAction {
 }
 
 /// Weapon sets on the left, worn armor on the right. Only items you own are listed.
-pub fn inventory(ctx: &egui::Context, s: &PlayerStatus, slot: &mut usize, open: &mut bool) -> Option<InventoryAction> {
+pub const INVENTORY_TABS: [&str; 3] = ["Weapons", "Armor", "Character"];
+
+/// The inventory window, with one tab each for weapon sets, armor, and attributes and skills.
+pub fn inventory(ctx: &egui::Context, s: &PlayerStatus, slot: &mut usize, tab: &mut usize, open: &mut bool) -> Option<InventoryAction> {
     let mut request = None;
+    let max_h = (ctx.content_rect().height() - 190.0).max(200.0);
     egui::Window::new("Inventory").open(open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-        ui.horizontal_top(|ui| {
+        ui.horizontal(|ui| {
+            for (k, name) in INVENTORY_TABS.iter().enumerate() {
+                ui.selectable_value(tab, k, egui::RichText::new(*name).size(16.0));
+            }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
+            if *tab == 0 {
             ui.vertical(|ui| {
                 ui.heading("Weapon sets");
                 ui.horizontal(|ui| {
@@ -358,7 +481,8 @@ pub fn inventory(ctx: &egui::Context, s: &PlayerStatus, slot: &mut usize, open: 
                     }
                 });
             });
-            ui.separator();
+            }
+            if *tab == 1 {
             ui.vertical(|ui| {
                 ui.heading("Armor");
                 ui.label(format!("Total armor {:.0}, damage taken x{:.2}", s.armor, sim::armor_factor(s.armor)));
@@ -398,8 +522,10 @@ pub fn inventory(ctx: &egui::Context, s: &PlayerStatus, slot: &mut usize, open: 
                     }
                 }
             });
-            ui.separator();
-            ui.vertical(|ui| character(ui, s));
+            }
+            if *tab == 2 {
+                character(ui, s);
+            }
         });
         ui.separator();
         ui.label("Using a weapon or spell trains its skill. Higher skill hits harder and unlocks better tiers.");

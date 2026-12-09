@@ -194,6 +194,108 @@ pub struct ItemDef {
     pub skill: Option<Skill>,
     pub model: Model,
     pub kind: ItemKind,
+    /// sRGB tint for the model (the metal of a blade), if not the default.
+    #[serde(default)]
+    pub color: Option<u32>,
+    /// Material id for forged items.
+    #[serde(default)]
+    pub material: Option<String>,
+    /// Multiplies damage, block and armor rating: the material's power, or the tier's for hand-written items.
+    #[serde(skip)]
+    pub power: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum MaterialClass {
+    Cloth,
+    Mail,
+    Metal,
+}
+
+/// What gear is made of: cloth, chainmail, iron, steel and the fantasy metals.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Material {
+    pub id: String,
+    pub name: String,
+    pub tier: Tier,
+    pub class: MaterialClass,
+    pub power: f32,
+    pub color: u32,
+}
+
+/// A weapon type that is made in every metal.
+#[derive(Debug, Clone, Deserialize)]
+struct Forged {
+    id: String,
+    name: String,
+    hands: Hands,
+    skill: Skill,
+    model: Model,
+    kind: ItemKind,
+}
+
+/// An armor piece that is made in every material, with its name per class of material.
+#[derive(Debug, Clone, Deserialize)]
+struct ArmorPiece {
+    slot: ArmorSlot,
+    rating: f32,
+    cloth: String,
+    mail: String,
+    metal: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ItemData {
+    materials: Vec<Material>,
+    forged: Vec<Forged>,
+    armor: Vec<ArmorPiece>,
+    items: Vec<ItemDef>,
+}
+
+/// Expands materials x weapon types and materials x armor pieces into items, after the hand-written ones.
+fn build(data: ItemData) -> (Vec<Material>, Vec<ItemDef>) {
+    let mut out: Vec<ItemDef> = data.items;
+    for item in &mut out {
+        item.power = item.tier.power();
+    }
+    for m in &data.materials {
+        if m.class == MaterialClass::Metal {
+            for f in &data.forged {
+                out.push(ItemDef {
+                    id: format!("{}_{}", m.id, f.id),
+                    name: format!("{} {}", m.name, f.name),
+                    hands: f.hands,
+                    tier: m.tier,
+                    skill: Some(f.skill),
+                    model: f.model,
+                    kind: f.kind,
+                    color: Some(m.color),
+                    material: Some(m.id.clone()),
+                    power: m.power,
+                });
+            }
+        }
+        for a in &data.armor {
+            let piece = match m.class {
+                MaterialClass::Cloth => &a.cloth,
+                MaterialClass::Mail => &a.mail,
+                MaterialClass::Metal => &a.metal,
+            };
+            out.push(ItemDef {
+                id: format!("{}_{}", m.id, piece.to_lowercase()),
+                name: format!("{} {piece}", m.name),
+                hands: Hands::Worn,
+                tier: m.tier,
+                skill: None,
+                model: Model::Armor,
+                kind: ItemKind::Armor { slot: a.slot, rating: a.rating },
+                color: Some(m.color),
+                material: Some(m.id.clone()),
+                power: m.power,
+            });
+        }
+    }
+    (data.materials, out)
 }
 
 /// What it takes to use an item.
@@ -206,7 +308,7 @@ pub enum Requirement {
 impl ItemDef {
     /// Damage after tier, for weapons and attack spells (healing per second for heals, seconds for fear).
     pub fn damage(&self) -> f32 {
-        let q = self.tier.power();
+        let q = self.power;
         match self.kind {
             ItemKind::Melee { damage, .. } | ItemKind::Bow { damage, .. } | ItemKind::Shooter { damage, .. } => damage * q,
             ItemKind::Spell { power, .. } => power * q,
@@ -216,7 +318,7 @@ impl ItemDef {
 
     pub fn armor(&self) -> Option<(ArmorSlot, f32)> {
         match self.kind {
-            ItemKind::Armor { slot, rating } => Some((slot, rating * self.tier.power())),
+            ItemKind::Armor { slot, rating } => Some((slot, rating * self.power)),
             _ => None,
         }
     }
@@ -224,7 +326,7 @@ impl ItemDef {
     /// Share of damage a shield stops, after tier.
     pub fn block(&self) -> Option<f32> {
         match self.kind {
-            ItemKind::Shield { block } => Some((block * self.tier.power()).min(0.95)),
+            ItemKind::Shield { block } => Some((block * self.power).min(0.95)),
             _ => None,
         }
     }
@@ -238,7 +340,17 @@ impl ItemDef {
     }
 }
 
-pub static ITEMS: LazyLock<Vec<ItemDef>> = LazyLock::new(|| ron::from_str(include_str!("../../../data/items.ron")).unwrap_or_else(|e| panic!("data/items.ron is invalid: {e}")));
+static DATA: LazyLock<(Vec<Material>, Vec<ItemDef>)> =
+    LazyLock::new(|| build(ron::from_str(include_str!("../../../data/items.ron")).unwrap_or_else(|e| panic!("data/items.ron is invalid: {e}"))));
+pub static ITEMS: LazyLock<&'static [ItemDef]> = LazyLock::new(|| &DATA.1);
+
+pub fn materials() -> &'static [Material] {
+    &DATA.0
+}
+
+pub fn material(id: &str) -> Option<&'static Material> {
+    materials().iter().find(|m| m.id == id)
+}
 
 pub fn get(id: ItemId) -> Option<&'static ItemDef> {
     ITEMS.get(id as usize)
@@ -259,20 +371,21 @@ pub fn starting_loadouts() -> Loadouts {
     let f = |k: &str| find(k);
     [
         [f("oak_shield"), f("iron_sword")],
-        [f("steel_dagger"), f("war_axe")],
+        [f("iron_dagger"), f("iron_axe")],
         [None, f("hunting_bow")],
         [f("firebolt"), f("iron_spear")],
         [f("healing"), f("frostbite")],
     ]
 }
 
-/// One common piece of every weapon type and spell, and a set of leather armor.
+/// Every common weapon type and spell, and a set of cloth clothes.
 pub fn starting_inventory() -> Vec<ItemId> {
-    ITEMS.iter().enumerate().filter(|(_, d)| d.tier == Tier::Common).map(|(k, _)| k as ItemId).collect()
+    let wanted = |d: &ItemDef| d.skill.is_some() || d.material.as_deref() == Some("cloth");
+    ITEMS.iter().enumerate().filter(|(_, d)| d.tier == Tier::Common && wanted(d)).map(|(k, _)| k as ItemId).collect()
 }
 
 pub fn starting_worn() -> Worn {
-    [find("leather_cap"), find("leather_armor"), find("leather_gloves"), find("leather_pants"), find("leather_boots")]
+    [find("cloth_hood"), find("cloth_tunic"), find("cloth_gloves"), find("cloth_trousers"), find("cloth_shoes")]
 }
 
 pub fn armor_rating(worn: &Worn) -> f32 {
@@ -319,7 +432,7 @@ mod tests {
         for slot in starting_loadouts() {
             assert!(slot.iter().any(|i| i.is_some()));
         }
-        assert!(armor_rating(&starting_worn()) > 20.0);
+        assert!(armor_rating(&starting_worn()) > 10.0);
         assert!(starting_worn().iter().all(|w| w.is_some()), "a starting piece for every armor slot");
     }
 
@@ -341,8 +454,8 @@ mod tests {
     #[test]
     fn two_handed_clears_other_hand() {
         let mut slot = [find("oak_shield"), find("iron_sword")];
-        equip(&mut slot, RIGHT, find("greatsword"));
-        assert_eq!(slot, [None, find("greatsword")]);
+        equip(&mut slot, RIGHT, find("iron_greatsword"));
+        assert_eq!(slot, [None, find("iron_greatsword")]);
         equip(&mut slot, LEFT, find("firebolt"));
         assert_eq!(slot, [find("firebolt"), None]);
     }
@@ -353,5 +466,30 @@ mod tests {
         let skilled = get(find("barrow_blade").unwrap()).unwrap();
         assert!(skilled.damage() > common.damage() * 1.2);
         assert_eq!(skilled.requirement(), Requirement::Skill(Skill::LongSword, 20));
+    }
+
+    #[test]
+    fn materials_make_every_weapon_and_armor_piece() {
+        for m in materials() {
+            for slot in ArmorSlot::ALL {
+                let made = ITEMS.iter().any(|d| d.material.as_deref() == Some(m.id.as_str()) && d.armor().is_some_and(|(s, _)| s == slot));
+                assert!(made, "no {} armor for {:?}", m.id, slot);
+            }
+            let weapons = ITEMS.iter().filter(|d| d.material.as_deref() == Some(m.id.as_str()) && d.skill.is_some()).count();
+            assert_eq!(weapons > 0, m.class == MaterialClass::Metal, "{} weapons", m.id);
+            assert!(ITEMS.iter().filter(|d| d.material.as_deref() == Some(m.id.as_str())).all(|d| d.tier == m.tier));
+        }
+        let ids: std::collections::HashSet<&str> = ITEMS.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids.len(), ITEMS.len(), "item ids must be unique");
+        let steel = get(find("steel_sword").unwrap()).unwrap();
+        let iron = get(find("iron_sword").unwrap()).unwrap();
+        assert_eq!(steel.tier, Tier::Skilled);
+        assert!(steel.damage() > iron.damage());
+        // Everything forged above Skilled is a fantasy metal.
+        for d in ITEMS.iter().filter(|d| d.tier > Tier::Skilled) {
+            if let Some(m) = d.material.as_deref() {
+                assert!(!["cloth", "chainmail", "iron", "steel"].contains(&m), "{}", d.id);
+            }
+        }
     }
 }

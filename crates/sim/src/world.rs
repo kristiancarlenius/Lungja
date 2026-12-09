@@ -134,7 +134,7 @@ impl Sim {
 
     fn spawn_chests(&mut self) {
         let map = self.map.clone();
-        let loot: Vec<ItemId> = ["barrow_blade", "barrow_greatsword", "bronze_shield", "iron_helm", "iron_cuirass"].iter().filter_map(|k| items::find(k)).collect();
+        let loot: Vec<ItemId> = ["barrow_blade", "barrow_greatsword", "steel_shield", "steel_helm", "steel_cuirass"].iter().filter_map(|k| items::find(k)).collect();
         for d in &map.dungeons {
             let (pos, yaw) = d.chest;
             let e = self.spawn_entity(EntityKind::Chest, d.to_world(pos), Quat::from_rotation_y(yaw + d.yaw));
@@ -180,7 +180,19 @@ impl Sim {
                         return;
                     }
                     let e = self.spawn_entity(EntityKind::Player, self.spawn, Quat::IDENTITY);
-                    let _ = self.world.insert_one(e, Fighter::new(c));
+                    let mut fighter = Fighter::new(c);
+                    // Developer shortcut: every item, every skill at 100, level 25.
+                    if std::env::var_os("LUNGJA_ALL_ITEMS").is_some() {
+                        fighter.inventory = (0..items::ITEMS.len() as items::ItemId).collect();
+                        for s in items::Skill::ALL {
+                            fighter.skills.set(s, crate::stats::MAX_SKILL);
+                        }
+                        fighter.level = 25;
+                        fighter.health = fighter.max_health();
+                        fighter.stamina = fighter.max_stamina();
+                        fighter.mana = fighter.max_mana();
+                    }
+                    let _ = self.world.insert_one(e, fighter);
                     self.players.insert(c, e);
                     let id = self.world.get::<&NetId>(e).unwrap().0;
                     log::info!("{name} joined as entity {id}");

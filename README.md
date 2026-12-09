@@ -63,6 +63,8 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `LUNGJA_START_AT=tavern` (or `house`, `smithy`, `"general store"`, `"town hall"`, `temple`) starts you in front of that building. `LUNGJA_START_AT=wolves` starts you near a wolf pack.
 - `LUNGJA_TIME=0.9` fixes the time of day (0 midnight, 0.5 noon).
 - `cargo run -p tools --release -- worldgen --seed 1 --town --out maps` writes a plan view of the town.
+- `LUNGJA_ALL_ITEMS=1` starts you with every item, every skill at 100 and level 25, for trying out gear.
+- `LUNGJA_CAPTURE=maps/capture` runs an automated screenshot pass: the window opens off screen without focus, equips every weapon type, swings, casts, opens each inventory tab and the map, saves a PNG of each into that folder, and quits. The steps are in `crates/game/src/capture.rs`.
 
 ## Layout
 
