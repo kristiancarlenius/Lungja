@@ -175,11 +175,13 @@ pub(crate) struct Spawn {
     pub body: bool,
     /// Stands for show (the bestiary): never fights, just plays its moves.
     pub tame: bool,
+    /// A named person who was talked into a fight: never respawns.
+    pub person: Option<u32>,
 }
 
 impl Spawn {
     pub fn new(kind: CreatureKind, pos: DVec3, yaw: f32) -> Self {
-        Self { kind, pos, yaw, dungeon: None, tier: 0, body: false, tame: false }
+        Self { kind, pos, yaw, dungeon: None, tier: 0, body: false, tame: false, person: None }
     }
 }
 
@@ -450,7 +452,7 @@ fn show(c: &mut Creature, dt: f32, rng: &mut Rng) {
     }
 }
 
-fn turn_toward(yaw: f32, dir: DVec3, rate: f32) -> f32 {
+pub(crate) fn turn_toward(yaw: f32, dir: DVec3, rate: f32) -> f32 {
     if dir.with_y(0.0).length_squared() < 1e-6 {
         return yaw;
     }
@@ -709,6 +711,7 @@ impl Sim {
 
             let valid = |p: &Seen| match dungeon {
                 Some(d) => d.tile_at(p.pos).is_some() && p.pos.distance(t.pos) < 55.0,
+                None if c.spawn.person.is_some() => p.pos.distance(t.pos) < 40.0,
                 None => !in_town(p.pos) && p.pos.distance(c.spawn.pos) < 70.0,
             };
             if c.target.is_some_and(|te| !players.iter().any(|p| p.entity == te && valid(p))) {
@@ -977,6 +980,10 @@ impl Sim {
         }
         for (e, spawn) in despawn {
             let _ = self.world.despawn(e);
+            if let Some(n) = spawn.person {
+                self.society.npcs[n as usize].alive = false;
+                continue;
+            }
             let wait = if spawn.dungeon.is_some() { DUNGEON_RESPAWN } else { WOLF_RESPAWN };
             self.respawns.push((wait, spawn));
         }

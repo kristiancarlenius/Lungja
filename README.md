@@ -10,6 +10,18 @@ Needs Rust (stable) and a GPU with Vulkan, DX12 or Metal.
 cargo run -p game --release
 ```
 
+People in towns answer in their own words through a small local language model. Put a GGUF model in `models/` (the game picks the first one, or the file named by `LUNGJA_MODEL`); we use Qwen3 4B Instruct 2507 at Q4_K_M:
+
+```
+curl -L -o models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+```
+
+By default the model runs on the CPU (a few seconds per answer). On an NVIDIA card build with `--features cuda` (answers in a fraction of a second, about 3.5 GB of VRAM). That needs CUDA 12.8 or newer with its cuBLAS development files (`sudo apt install libcublas-dev-12-8`); `.cargo/config.toml` points the build at `/usr/local/cuda-12.8` and the RTX 50 series (`CMAKE_CUDA_ARCHITECTURES = "120"`), change both for another machine.
+
+```
+cargo run -p game --release --features cuda
+```
+
 `settings.ron` is created on first run next to where you start the game. Edit it for window size, vsync, FOV, mouse sensitivity, player name, world seed and world size (meters per side).
 
 ## World maps without starting the game
@@ -68,7 +80,7 @@ Edit these to change what worlds contain; no code changes needed. `cargo test -p
 | Right mouse | Use the item in your right hand |
 | Mouse wheel or 1-5 | Switch between the five weapon sets |
 | Tab | Inventory: put items in the left or right hand of a weapon set |
-| E | Use (open and close doors) |
+| E | Use (open and close doors), talk to a person (type and press Enter to speak, Esc to leave) |
 | F | Toggle flying (Space/Ctrl up and down, scroll for speed) |
 | M | World map with territories (hover for biome, region, realm and place, click to teleport) |
 | F1 | Debug panel (time of day, fog, FOV, vsync) |
@@ -84,6 +96,7 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `LUNGJA_TIME=0.9` fixes the time of day (0 midnight, 0.5 noon).
 - `cargo run -p tools --release -- worldgen --seed 1 --town --out maps` writes a plan view of the town.
 - `LUNGJA_GALLERY=1` lays out every prop and material in rows near the spawn. With `LUNGJA_CAPTURE` it becomes an art review: a picture of each row, a river, a swamp, a forest, a mountain, the town by day and night, and a room. `LUNGJA_GALLERY=characters` shows the rigged characters (with `LUNGJA_START_AT=skeletons`, the crypt's skeletons instead). `LUNGJA_GALLERY=bestiary` lines up every kind of enemy near the spawn (they stand still and show their moves) and takes a picture of each beast and monster and of the races' warriors, mages and assassins. `LUNGJA_GALLERY=goblins` reviews the first goblin cove: its props, the gate, the causeway and boardwalks, the boss's shack inside and out, a shack, the pier, workshop and shaman. `LUNGJA_GALLERY=orcs` reviews the first orc stronghold: its props, the gate, the walls, the war fire, the hall and throne, a hut inside and out, the fighting pit, forge and pens. `LUNGJA_GALLERY=city` reviews the first elven city, on the ground, up the trees and across the bridges. `LUNGJA_GALLERY=hold` reviews the first dwarven stronghold, outside and through every hall. `LUNGJA_GALLERY=town` instead reviews the town: house styles, castle pieces and props in rows, then the gate, market, each house style, stairs, inn (down and upstairs), shop, forge, bridge and mine. Add `LUNGJA_ONLY=<name>` (for example `mine`) to take only the pictures whose name contains it.
+- `LUNGJA_GALLERY=talk` with `LUNGJA_CAPTURE` walks up to someone in the town, records their greeting and two answers, then leaves. `cargo run -p dialog --release --example converse -- [seed] [people] [--card]` holds the same kind of scripted conversations in the terminal and prints each person's card, answers, timings and the memory they keep (`LUNGJA_LINES="first|second"` sets what the player says).
 - `LUNGJA_PERF=1` with `LUNGJA_CAPTURE` measures frame rate and draw counts in the town, a forest, by a river and on a mountain, with culling off and on, and writes them to the log (lines starting with PERF).
 - `LUNGJA_ALL_ITEMS=1` starts you with every item, every skill at 100 and level 25, for trying out gear.
 - `LUNGJA_CAPTURE=maps/capture` runs an automated screenshot pass: the window opens off screen without focus, equips every weapon type, swings, casts, opens each inventory tab and the map, saves a PNG of each into that folder, and quits. The steps are in `crates/game/src/capture.rs`.
@@ -95,6 +108,7 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `crates/worldgen/src/society`: the living world on top of the terrain: regions, factions and territory, organizations, characters, enemy camps, the relation graph and the chronicle
 - `crates/tools`: command line tools, currently the map generator
 - `crates/net`: protocol and transports (in-process for now)
+- `crates/dialog`: conversations: the local language model (llama.cpp) on its own thread, and the character cards and answer format
 - `crates/sim`: authoritative simulation on the host thread: combat, creatures, doors, collision, items
 - `crates/game`: the client binary
 

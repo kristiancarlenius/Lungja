@@ -310,22 +310,73 @@ fn ground_mesh(map: &WorldMap, town: &Settlement) -> MeshData {
     let mut paved = MeshData::default();
     let mut tracks = MeshData::default();
     for road in &town.roads {
-        let (m, color, lift) = if road.paved { (&mut paved, cobble, 0.1) } else { (&mut tracks, dirt, 0.08) };
         let len = road.a.distance(road.b);
         let dir = (road.b - road.a) / len;
         let side = engine::glam::DVec2::new(-dir.y, dir.x);
         let steps = (len / 2.0).ceil() as i32;
+        // Across a dirt track: a ragged verge, two wheel ruts and a grassy hump between them.
+        let strips: &[(f64, f64, f32, Vec3)] = if road.paved {
+            &[(-1.0, 0.0, 0.1, Vec3::ONE), (0.0, 1.0, 0.1, Vec3::ONE)]
+        } else {
+            &[
+                (-1.0, -0.62, 0.075, Vec3::new(0.92, 0.98, 0.82)),
+                (-0.62, -0.28, 0.05, Vec3::new(0.78, 0.74, 0.7)),
+                (-0.28, 0.28, 0.09, Vec3::new(0.85, 1.0, 0.72)),
+                (0.28, 0.62, 0.05, Vec3::new(0.78, 0.74, 0.7)),
+                (0.62, 1.0, 0.075, Vec3::new(0.92, 0.98, 0.82)),
+            ]
+        };
+        let ragged = |k: i32, s: f64| {
+            let h = hash3(17, (road.a.x * 3.0) as i64 + k as i64, (road.a.y * 3.0) as i64 + (s > 0.0) as i64);
+            if road.paved { 1.0 } else { 1.0 + (unit(h) as f64 - 0.5) * 0.35 }
+        };
         for k in 0..steps {
             let p0 = road.a + dir * (len * k as f64 / steps as f64);
             let p1 = road.a + dir * (len * (k + 1) as f64 / steps as f64);
-            for (s0, s1) in [(-half, 0.0), (0.0, half)] {
-                let a = p0 + side * s0;
-                let b = p0 + side * s1;
-                let c = p1 + side * s1;
-                let d = p1 + side * s0;
-                let shade = 0.94 + 0.12 * unit(hash3(7, (p0.x * 2.0) as i64, (p0.y * 2.0 + s0) as i64));
+            for &(s0, s1, lift, tone) in strips {
+                let w = |s: f64, kk: i32| s * half * if s.abs() > 0.99 { ragged(kk, s) } else { 1.0 };
+                let a = p0 + side * w(s0, k);
+                let b = p0 + side * w(s1, k);
+                let c = p1 + side * w(s1, k + 1);
+                let d = p1 + side * w(s0, k + 1);
+                let shade = 0.92 + 0.16 * unit(hash3(7, (p0.x * 2.0) as i64, (p0.y * 2.0 + s0 * 10.0) as i64));
+                let (m, color) = if road.paved { (&mut paved, cobble) } else { (&mut tracks, dirt * tone) };
                 m.quad(local(a.x, a.y, lift), local(b.x, b.y, lift), local(c.x, c.y, lift), local(d.x, d.y, lift), color * shade);
             }
+        }
+    }
+    // Footpaths worn from each door to the nearest road, wandering a little.
+    for bld in &town.buildings {
+        let front = bld.to_world(Vec3::new(0.0, 0.0, bld.depth / 2.0 + 0.4));
+        let from = engine::glam::DVec2::new(front.x, front.z);
+        let nearest = town
+            .roads
+            .iter()
+            .map(|r| {
+                let ab = r.b - r.a;
+                let t = ((from - r.a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                r.a + ab * t
+            })
+            .min_by(|p, q| p.distance(from).total_cmp(&q.distance(from)));
+        let Some(to) = nearest else { continue };
+        let len = from.distance(to);
+        if !(1.0..14.0).contains(&len) {
+            continue;
+        }
+        let dir = (to - from) / len;
+        let side = engine::glam::DVec2::new(-dir.y, dir.x);
+        let n = (len / 0.8).ceil() as i32;
+        let wobble = |k: i32| (unit(hash3(bld.seed, k as i64, 3)) as f64 - 0.5) * 0.35 * (k > 0 && k < n) as u8 as f64;
+        let width = |k: i32| 0.45 + unit(hash3(bld.seed, k as i64, 9)) as f64 * 0.2;
+        for k in 0..n {
+            let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
+            let c0 = from + dir * len * t0 + side * wobble(k);
+            let c1 = from + dir * len * t1 + side * wobble(k + 1);
+            let (w0, w1) = (width(k), width(k + 1));
+            let shade = 0.9 + 0.2 * unit(hash3(bld.seed, k as i64, 5));
+            let color = dirt * Vec3::new(0.95, 0.98, 0.85) * shade;
+            let (a, b, c, d) = (c0 - side * w0, c0 + side * w0, c1 + side * w1, c1 - side * w1);
+            tracks.quad(local(a.x, a.y, 0.06), local(b.x, b.y, 0.06), local(c.x, c.y, 0.06), local(d.x, d.y, 0.06), color);
         }
     }
     let mut m = paved.with_material(mat::COBBLE);

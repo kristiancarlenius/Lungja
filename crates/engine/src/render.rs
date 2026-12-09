@@ -1034,3 +1034,13 @@ impl Renderer {
         self.stats = RenderStats { drawn: main.len() as u32, culled, shadow_drawn: shadow.len() as u32, triangles, shadow_triangles };
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The mesh shader parses and validates, so a mistake shows up in the tests rather than at startup.
+    #[test]
+    fn mesh_shader_validates() {
+        let module = naga::front::wgsl::parse_str(include_str!("shaders/mesh.wgsl")).unwrap_or_else(|e| panic!("{}", e.emit_to_string(include_str!("shaders/mesh.wgsl"))));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
+    }
+}

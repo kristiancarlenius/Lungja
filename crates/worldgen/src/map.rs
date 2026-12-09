@@ -99,7 +99,10 @@ impl WorldMap {
         let shore = smoothstep(0.5, 4.0, base - water);
         let (fx, fz) = (x as f32, z as f32);
         let d = self.detail.fbm(fx / 37.0, fz / 37.0, 3);
-        base + d * rough * shore * (1.0 - self.flat_influence(x, z))
+        // Small rises and dips a few meters across, so open ground is never a smooth sheet.
+        let micro = self.detail.fbm(fx / 7.3 + 91.0, fz / 7.3 - 37.0, 2) * 0.34 + self.detail.get(fx / 2.7 + 13.0, fz / 2.7 + 7.0) * 0.06;
+        let uneven = (0.35 + rough * 0.35).min(1.0);
+        base + (d * rough + micro * uneven) * shore * (1.0 - self.flat_influence(x, z))
     }
 
     pub fn biome_at(&self, x: f64, z: f64) -> Biome {

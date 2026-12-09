@@ -60,7 +60,11 @@ pub struct Sim {
     pub(crate) outbox: Vec<(ClientId, ServerMsg)>,
     pub tick: u64,
     pub time_of_day: f32,
-    players: HashMap<ClientId, hecs::Entity>,
+    pub(crate) players: HashMap<ClientId, hecs::Entity>,
+    pub(crate) names: HashMap<ClientId, String>,
+    /// The world's people and their opinions, changed by play.
+    pub(crate) society: worldgen::society::Society,
+    pub(crate) talks: crate::folk::Talks,
     next_id: u64,
     pub(crate) spawn: DVec3,
     pub(crate) spawn_dir: DVec3,
@@ -75,6 +79,7 @@ impl Sim {
             .first()
             .map(|t| DVec3::new(t.center.x - spawn.x, 0.0, t.center.y - spawn.z).normalize_or(DVec3::Z))
             .unwrap_or(DVec3::Z);
+        let society = map.society.clone();
         let mut sim = Self {
             cfg,
             colliders: Arc::new(Colliders::for_world(&map)),
@@ -87,6 +92,9 @@ impl Sim {
             tick: 0,
             time_of_day: 0.42,
             players: HashMap::new(),
+            names: HashMap::new(),
+            society,
+            talks: Default::default(),
             next_id: 1,
             spawn,
             spawn_dir,
@@ -97,6 +105,7 @@ impl Sim {
         sim.spawn_doors();
         sim.spawn_chests();
         sim.spawn_creatures();
+        sim.spawn_folk();
         sim
     }
 
@@ -171,6 +180,12 @@ impl Sim {
                 if let Some(e) = self.players.remove(&c) {
                     let _ = self.world.despawn(e);
                 }
+                for f in self.world.query_mut::<&mut crate::folk::Folk>() {
+                    if f.talking == Some(c) {
+                        f.talking = None;
+                    }
+                }
+                self.names.remove(&c);
                 log::info!("client {c} disconnected");
             }
             ServerEvent::Message(c, msg) => match msg {
@@ -196,6 +211,7 @@ impl Sim {
                     }
                     let _ = self.world.insert_one(e, fighter);
                     self.players.insert(c, e);
+                    self.names.insert(c, name.clone());
                     let id = self.world.get::<&NetId>(e).unwrap().0;
                     log::info!("{name} ({}, {:.2} m) joined as entity {id}", character.race, character.height);
                     out.send(c, ServerMsg::Welcome { player: id, tick_rate: self.cfg.tick_rate, world: self.world_info() });
@@ -260,6 +276,9 @@ impl Sim {
                         f.dodge();
                     }
                 }
+                ClientMsg::Talk { entity } => self.talk(c, entity),
+                ClientMsg::Said { entity, acts } => self.said(c, entity, acts),
+                ClientMsg::TalkEnd { entity, memory } => self.talk_end(c, entity, memory),
                 ClientMsg::Goodbye => self.handle(ServerEvent::Disconnected(c), out),
             },
         }
@@ -314,6 +333,7 @@ impl Sim {
             tr.pos.y = bob.base + (t * 1.3 + bob.phase).sin() * bob.amp;
         }
         self.step_combat(dt);
+        self.step_folk(dt);
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -326,11 +346,12 @@ impl Sim {
         let near = |p: DVec3| players.iter().any(|q| q.distance(p) < 300.0);
         let entities = self
             .world
-            .query::<(&NetId, &Kind, &Transform, Option<&Door>, Option<&Creature>, Option<&Chest>, Option<&Fighter>)>()
+            .query::<(&NetId, &Kind, &Transform, Option<&Door>, Option<&Creature>, Option<&Chest>, Option<&Fighter>, Option<&crate::folk::Folk>)>()
             .iter()
-            .filter(|(_, _, t, _, creature, ..)| !near_only || creature.is_none_or(|c| c.spawn.tame || near(t.pos)))
-            .map(|(id, kind, t, door, creature, chest, fighter)| {
+            .filter(|(_, _, t, _, creature, _, _, folk)| !near_only || (creature.is_none_or(|c| c.spawn.tame || near(t.pos)) && folk.is_none_or(|_| near(t.pos))))
+            .map(|(id, kind, t, door, creature, chest, fighter, folk)| {
                 let (state, hp, level) = match (door, creature, chest, fighter) {
+                    _ if folk.is_some() => (folk.unwrap().flags(), 255, 0),
                     (Some(d), ..) => (d.open as u16, 255, 0),
                     (_, Some(c), ..) => (c.flags(), c.hp(), c.stats().level as u8),
                     (_, _, Some(c), _) => (c.open as u16, 255, 0),

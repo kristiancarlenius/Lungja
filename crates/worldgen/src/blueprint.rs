@@ -427,19 +427,139 @@ fn wall(bp: &mut Blueprint, w: &WallSpec, openings: &[Opening]) {
     piece(cursor, w.span.1, 0.0, w.height);
 }
 
-fn window_frames(bp: &mut Blueprint, w: &WallSpec, openings: &[Opening], shutter: u32) {
-    let out = T / 2.0 + 0.05;
+/// A vertical face to put stone and timber detail on: `o` lies on the face at y = 0, `u` runs along it, `n` points out.
+#[derive(Clone, Copy)]
+struct Face {
+    o: Vec3,
+    u: Vec3,
+    n: Vec3,
+}
+
+impl Face {
+    fn of(w: &WallSpec, out: f32) -> Self {
+        let (u, n) = if w.along_x { (Vec3::X, Vec3::Z * w.outward) } else { (Vec3::Z, Vec3::X * w.outward) };
+        Self { o: w.at(0.0, 0.0, out), u, n }
+    }
+
+    /// The face of an upright prism turned to `a`, `out` from its axis.
+    fn round(a: f32, out: f32) -> Self {
+        let n = Vec3::new(a.sin(), 0.0, a.cos());
+        Self { o: n * out, u: Vec3::new(a.cos(), 0.0, -a.sin()), n }
+    }
+
+    fn yaw(&self) -> f32 {
+        (-self.u.z).atan2(self.u.x)
+    }
+
+    fn at(&self, along: f32, y: f32, out: f32) -> Vec3 {
+        self.o + self.u * along + Vec3::Y * y + self.n * out
+    }
+
+    /// A block `half` in size (along, up, deep) standing `proud` out of the face, turned by `roll` in its plane.
+    #[allow(clippy::too_many_arguments)]
+    fn block(&self, bp: &mut Blueprint, along: f32, y: f32, proud: f32, half: Vec3, roll: f32, color: u32) {
+        let rot = Quat::from_rotation_y(self.yaw()) * Quat::from_rotation_z(roll);
+        bp.add(Shape::Box(half), self.at(along, y, proud - half.z), rot, color, false, PartKind::Exterior);
+    }
+}
+
+/// Holes in a face that detail keeps clear of: (along, half width, bottom, top).
+type Holes<'a> = &'a [(f32, f32, f32, f32)];
+
+/// Stones standing a few centimeters out of a face here and there.
+fn proud_stones(bp: &mut Blueprint, f: &Face, span: (f32, f32), ys: (f32, f32), count: usize, holes: Holes, rng: &mut Rng) {
+    for _ in 0..count {
+        let (hx, hy) = (rng.range(0.13, 0.3), rng.range(0.07, 0.13));
+        let (a, y) = (rng.range(span.0 + hx + 0.1, span.1 - hx - 0.1), rng.range(ys.0 + hy, ys.1 - hy));
+        let (proud, color) = (rng.range(0.02, 0.05), if rng.chance(0.5) { STONE } else { STONE_WALL });
+        let clear = span.1 - span.0 > 2.0 * hx + 0.3 && ys.1 - ys.0 > 2.0 * hy;
+        if clear && !holes.iter().any(|&(c, w, b, t)| (a - c).abs() < w + hx + 0.1 && y + hy > b - 0.2 && y - hy < t + 0.2) {
+            f.block(bp, a, y, proud, Vec3::new(hx, hy, 0.06), 0.0, color);
+        }
+    }
+}
+
+/// Dressed corner stones from `ys.0` to `ys.1`, long and short in turn. (`sx`, `sz`) points out of the corner and
+/// `short` is how far a stone reaches along the side it shows least of.
+#[allow(clippy::too_many_arguments)]
+fn quoins(bp: &mut Blueprint, x: f32, z: f32, sx: f32, sz: f32, ys: (f32, f32), course: f32, short: f32, rng: &mut Rng) {
+    let n = ((ys.1 - ys.0) / course).round().max(1.0) as i32;
+    let h = (ys.1 - ys.0) / n as f32;
+    for k in 0..n {
+        let long = rng.range(0.55, 0.75);
+        let (lx, lz) = if k % 2 == 0 { (long, short) } else { (short, long) };
+        let (p, y) = (rng.range(0.03, 0.06), ys.0 + k as f32 * h);
+        bp.cube(Vec3::new(x - sx * lx, y + 0.015, z - sz * lz), Vec3::new(x + sx * p, y + h - 0.015, z + sz * p), STONE, false, PartKind::Exterior);
+    }
+}
+
+/// A few fallen stones lying at the foot of a face, on the ground at `y`.
+fn rubble(bp: &mut Blueprint, f: &Face, span: (f32, f32), y: f32, count: usize, rng: &mut Rng) {
+    for _ in 0..count {
+        let s = rng.range(0.07, 0.15);
+        let c = f.at(rng.range(span.0, span.1), y + s * 0.4, rng.range(0.15, 0.55));
+        let rot = Quat::from_euler(glam::EulerRot::YXZ, rng.range(0.0, std::f32::consts::TAU), rng.range(-0.3, 0.3), rng.range(-0.3, 0.3));
+        bp.add(Shape::Box(Vec3::new(s * 1.3, s, s * 0.9)), c, rot, STONE, false, PartKind::Exterior);
+    }
+}
+
+/// A thin slit window with a dressed stone surround standing out of the face, so the slit sits in a recess.
+fn arrow_slit(bp: &mut Blueprint, f: &Face, along: f32, y: f32, half_h: f32) {
+    f.block(bp, along, y, 0.01, Vec3::new(0.07, half_h, 0.03), 0.0, SLIT);
+    for side in [-1.0f32, 1.0] {
+        f.block(bp, along + side * 0.17, y, 0.1, Vec3::new(0.1, half_h + 0.08, 0.12), 0.0, STONE);
+    }
+    for (dy, h) in [(half_h + 0.13, 0.1), (-half_h - 0.11, 0.07)] {
+        f.block(bp, along, y + dy, 0.12, Vec3::new(0.3, h, 0.14), 0.0, STONE);
+    }
+}
+
+/// A stone spout sticking out of a face with a dark wet streak down the wall under it.
+fn spout(bp: &mut Blueprint, f: &Face, along: f32, y: f32, streak: f32) {
+    f.block(bp, along, y, 0.5, Vec3::new(0.1, 0.08, 0.26), 0.0, STONE);
+    f.block(bp, along, y - 0.1 - streak / 2.0, 0.006, Vec3::new(0.14, streak / 2.0, 0.01), 0.0, 0x55504a);
+}
+
+fn window_frames(bp: &mut Blueprint, w: &WallSpec, openings: &[Opening], shutter: u32, framed: bool, rng: &mut Rng) {
+    let masonry = matches!(w.color, STONE_WALL | BRICK);
+    let (sill, lintel) = if masonry { (STONE, STONE) } else { (DARK_WOOD, TIMBER) };
+    let face = Face::of(w, T / 2.0);
     for o in openings.iter().filter(|o| o.bottom > 0.1) {
-        let c = w.at(o.center, w.y0 + o.bottom - 0.06, out);
-        let h = w.half(o.width / 2.0 + 0.12, 0.06, 0.1);
-        bp.cube(c - h, c + h, DARK_WOOD, false, PartKind::Exterior);
-        let c = w.at(o.center, w.y0 + o.top + 0.08, out - 0.02);
-        let h = w.half(o.width / 2.0 + 0.15, 0.08, 0.06);
-        bp.cube(c - h, c + h, TIMBER, false, PartKind::Exterior);
+        let (bottom, top, mid, hh) = (w.y0 + o.bottom, w.y0 + o.top, w.y0 + (o.bottom + o.top) / 2.0, (o.top - o.bottom) / 2.0);
+        face.block(bp, o.center, bottom - 0.07, 0.16, Vec3::new(o.width / 2.0 + 0.16, 0.07, 0.14), 0.0, sill);
+        let lh = if masonry { 0.12 } else { 0.08 };
+        face.block(bp, o.center, top + lh, 0.07, Vec3::new(o.width / 2.0 + 0.2, lh, 0.1), 0.0, lintel);
         for side in [-1.0f32, 1.0] {
-            let c = w.at(o.center + side * (o.width / 2.0 + 0.3), w.y0 + (o.bottom + o.top) / 2.0, out);
-            let h = w.half(0.27, (o.top - o.bottom) / 2.0, 0.03);
-            bp.cube(c - h, c + h, shutter, false, PartKind::Exterior);
+            face.block(bp, o.center + side * (o.width / 2.0 + 0.05), mid, 0.05, Vec3::new(0.05, hh, 0.08), 0.0, if masonry { STONE } else { DARK_WOOD });
+        }
+        // Shutters: mostly folded back, some standing ajar, now and then one hanging loose or gone.
+        let hinge = o.width / 2.0 + 0.1;
+        for side in [-1.0f32, 1.0] {
+            let roll = rng.range(0.0, 1.0);
+            if roll < 0.04 {
+                continue;
+            }
+            let angle = if roll > 0.7 { rng.range(0.35, 1.1) } else { 0.0 };
+            let (sag, drop) = if roll > 0.04 && roll < 0.09 { (side * 0.16, 0.06) } else { (0.0, 0.0) };
+            let dir = face.u * side * angle.cos() + face.n * angle.sin();
+            let normal = face.n * angle.cos() - face.u * side * angle.sin();
+            let c = face.at(o.center + side * hinge, mid - drop, if framed { 0.13 } else { 0.06 }) + dir * 0.27;
+            let rot = Quat::from_rotation_y((-dir.z).atan2(dir.x)) * Quat::from_rotation_z(sag);
+            bp.add(Shape::Box(Vec3::new(0.27, hh, 0.03)), c, rot, shutter, false, PartKind::Exterior);
+            for k in [-0.55f32, 0.55] {
+                let l = c + normal * 0.04 + rot * Vec3::new(0.0, k * hh, 0.0);
+                bp.add(Shape::Box(Vec3::new(0.24, 0.045, 0.015)), l, rot, DARK_WOOD, false, PartKind::Exterior);
+            }
+        }
+        if !masonry && rng.chance(0.18) {
+            // A flower box on the sill.
+            face.block(bp, o.center, bottom + 0.09, 0.34, Vec3::new(o.width / 2.0, 0.1, 0.13), 0.0, PLANKS);
+            face.block(bp, o.center, bottom + 0.22, 0.32, Vec3::new(o.width / 2.0 - 0.04, 0.06, 0.1), 0.0, 0x4a6a2e);
+            let bloom = [0xc0403a, 0xd8b040, 0xa060a0, 0xe8e0d0][rng.below(4)];
+            for _ in 0..3 {
+                let a = o.center + rng.range(-o.width / 2.0 + 0.1, o.width / 2.0 - 0.1);
+                face.block(bp, a, bottom + 0.3, rng.range(0.24, 0.36), Vec3::splat(0.06), rng.range(0.0, 1.0), bloom);
+            }
         }
         // Glass in the middle of the wall, with a cross of glazing bars.
         let mid = (o.bottom + o.top) / 2.0;
@@ -455,13 +575,21 @@ fn window_frames(bp: &mut Blueprint, w: &WallSpec, openings: &[Opening], shutter
 
 /// Exposed timber frame on the outside of a wall: rails, studs and corner braces.
 fn timber(bp: &mut Blueprint, w: &WallSpec, openings: &[Opening], from: f32) {
-    let out = T / 2.0 + 0.03;
+    let out = T / 2.0 + 0.04;
     let (a, b) = w.span;
     let ext = PartKind::Exterior;
-    for y in [from + 0.08, w.height - 0.1] {
-        let c = w.at((a + b) / 2.0, w.y0 + y, out);
-        let h = w.half((b - a) / 2.0, 0.09, 0.05);
-        bp.cube(c - h, c + h, TIMBER, false, ext);
+    // Sill and wall plate, broken at doors; the wall plate's ends poke out past the corners.
+    for (y, past) in [(from + 0.08, 0.0), (w.height - 0.1, if w.along_x { 0.28 } else { 0.0 })] {
+        let mut cuts: Vec<(f32, f32)> = openings.iter().filter(|o| y > o.bottom && y < o.top).map(|o| (o.center - o.width / 2.0, o.center + o.width / 2.0)).collect();
+        cuts.sort_by(|p, q| p.0.total_cmp(&q.0));
+        cuts.push((b + past, b + past));
+        let mut lo = a - past;
+        for (l, r) in cuts {
+            if l - lo > 0.05 {
+                bp.cube(w.at(lo, w.y0 + y - 0.1, out - 0.055), w.at(l, w.y0 + y + 0.1, out + 0.055), TIMBER, false, ext);
+            }
+            lo = r;
+        }
     }
     let blocked = |x: f32, margin: f32| openings.iter().any(|o| (x - o.center).abs() < o.width / 2.0 + margin);
     let mut studs = Vec::new();
@@ -479,7 +607,7 @@ fn timber(bp: &mut Blueprint, w: &WallSpec, openings: &[Opening], from: f32) {
     let (y_lo, y_hi) = (from + 0.08, w.height - 0.1);
     for x in studs {
         let c = w.at(x, w.y0 + (y_lo + y_hi) / 2.0, out);
-        let h = w.half(0.09, (y_hi - y_lo) / 2.0, 0.05);
+        let h = w.half(0.09, (y_hi - y_lo) / 2.0, 0.055);
         bp.cube(c - h, c + h, TIMBER, false, ext);
     }
     let panel = 1.3f32.min((b - a) / 3.0);
@@ -492,8 +620,31 @@ fn timber(bp: &mut Blueprint, w: &WallSpec, openings: &[Opening], from: f32) {
         let len = (dx * dx + dy * dy).sqrt();
         let c = w.at((end + x1) / 2.0, w.y0 + (y_lo + y_hi) / 2.0, out);
         let rot = if w.along_x { Quat::from_rotation_z(dy.atan2(dx)) } else { Quat::from_rotation_x(-dy.atan2(dx)) };
-        let half = if w.along_x { Vec3::new(len / 2.0, 0.08, 0.04) } else { Vec3::new(0.04, 0.08, len / 2.0) };
+        let half = if w.along_x { Vec3::new(len / 2.0, 0.08, 0.045) } else { Vec3::new(0.045, 0.08, len / 2.0) };
         bp.add(Shape::Box(half), c, rot, TIMBER, false, ext);
+    }
+}
+
+/// Cover battens over the joints of a board wall, a loose or broken one here and there.
+fn battens(bp: &mut Blueprint, w: &WallSpec, openings: &[Opening], rng: &mut Rng) {
+    let face = Face::of(w, T / 2.0);
+    let (a, b) = w.span;
+    let n = ((b - a) / 1.0).round() as i32;
+    for k in 0..n {
+        let x = a + (k as f32 + 0.5) * (b - a) / n as f32;
+        let mut runs = vec![(0.9f32, w.height - 0.22)];
+        for o in openings.iter().filter(|o| (x - o.center).abs() < o.width / 2.0 + 0.1) {
+            runs = runs.into_iter().flat_map(|(lo, hi)| [(lo, hi.min(o.bottom - 0.2)), (lo.max(o.top + 0.22), hi)]).filter(|(lo, hi)| hi - lo > 0.2).collect();
+        }
+        let roll = rng.range(0.0, 1.0);
+        for (lo, hi) in runs {
+            let (lo, tilt) = match roll {
+                r if r < 0.06 => (lo + (hi - lo) * rng.range(0.3, 0.6), 0.0),
+                r if r < 0.11 => (lo + 0.15, if rng.chance(0.5) { 0.07 } else { -0.07 }),
+                _ => (lo, 0.0),
+            };
+            face.block(bp, x, w.y0 + (lo + hi) / 2.0, 0.035, Vec3::new(0.05, (hi - lo) / 2.0, 0.05), tilt, PLANKS);
+        }
     }
 }
 
@@ -644,25 +795,38 @@ pub fn building(b: &Building) -> Blueprint {
         (WallSpec { along_x: false, fixed: -hw + T / 2.0, span: (-hd + T, hd - T), y0: 0.0, height: ground_h, color: wall_color, outward: -1.0 }, left),
         (WallSpec { along_x: false, fixed: hw - T / 2.0, span: (-hd + T, hd - T), y0: 0.0, height: ground_h, color: wall_color, outward: 1.0 }, right),
     ];
+    let mut wear = Rng::new(b.seed ^ 0x5eed_0f57_0e50);
     for (w, ops) in &ground_walls {
         wall(&mut bp, w, ops);
-        window_frames(&mut bp, w, ops, shutter);
+        window_frames(&mut bp, w, ops, shutter, framed, &mut wear);
         if framed {
             timber(&mut bp, w, ops, 0.9);
         }
+        if wall_color == BOARDS {
+            battens(&mut bp, w, ops, &mut wear);
+        }
+        let holes: Vec<(f32, f32, f32, f32)> = ops.iter().map(|o| (o.center, o.width / 2.0 + 0.1, w.y0 + o.bottom, w.y0 + o.top + 0.15)).collect();
+        // A stone plinth with a capping course, broken at the door, some of its stones standing out.
         let doors: Vec<&Opening> = ops.iter().filter(|o| o.bottom < 0.1).collect();
-        if doors.is_empty() {
-            let band = w.half((w.span.1 - w.span.0) / 2.0 + 0.06, 0.5, T / 2.0 + 0.06);
-            let c = w.at((w.span.0 + w.span.1) / 2.0, 0.38, 0.0);
-            bp.cube(c - band, c + band, STONE, false, PartKind::Exterior);
-        } else {
-            for d in doors {
-                for (lo, hi) in [(w.span.0, d.center - d.width / 2.0), (d.center + d.width / 2.0, w.span.1)] {
-                    let c = w.at((lo + hi) / 2.0, 0.38, 0.0);
-                    let h = w.half((hi - lo) / 2.0, 0.5, T / 2.0 + 0.06);
-                    bp.cube(c - h, c + h, STONE, false, PartKind::Exterior);
-                }
-            }
+        let mut runs = vec![(w.span.0 - 0.06, w.span.1 + 0.06)];
+        for d in doors {
+            runs = runs.into_iter().flat_map(|(lo, hi)| [(lo, hi.min(d.center - d.width / 2.0)), (lo.max(d.center + d.width / 2.0), hi)]).filter(|(lo, hi)| hi > lo).collect();
+        }
+        for &(lo, hi) in &runs {
+            bp.cube(w.at(lo, -0.12, -T / 2.0 + 0.02), w.at(hi, 0.82, T / 2.0 + 0.06), STONE, false, PartKind::Exterior);
+            let e = if lo < w.span.0 { 0.04 } else { 0.0 };
+            let f = if hi > w.span.1 { 0.04 } else { 0.0 };
+            bp.cube(w.at(lo - e, 0.8, T / 2.0 - 0.02), w.at(hi + f, 0.9, T / 2.0 + 0.1), STONE, false, PartKind::Exterior);
+        }
+        let len = w.span.1 - w.span.0;
+        let plinth = Face::of(w, T / 2.0 + 0.06);
+        proud_stones(&mut bp, &plinth, w.span, (-0.05, 0.76), (len / 1.1) as usize, &holes, &mut wear);
+        if wall_color == STONE_WALL {
+            proud_stones(&mut bp, &Face::of(w, T / 2.0), w.span, (0.95, ground_h - 0.3), (len * ground_h / 7.0) as usize, &holes, &mut wear);
+        }
+        if holes.iter().all(|h| h.2 > 0.1) {
+            let n = wear.below(4);
+            rubble(&mut bp, &plinth, w.span, -0.12, n, &mut wear);
         }
     }
     bp.cube(Vec3::new(door_x - DOOR_WIDTH / 2.0, -0.12, hd - T), Vec3::new(door_x + DOOR_WIDTH / 2.0, 0.0, hd), DARK_WOOD, true, PartKind::Structure);
@@ -683,6 +847,17 @@ pub fn building(b: &Building) -> Blueprint {
                     let x = -hw + 0.15 + k as f32 * (b.width - 0.3) / n as f32;
                     bp.cube(Vec3::new(x - 0.08, ground_h - 0.4, z + s * jetty - 0.06), Vec3::new(x + 0.08, ground_h - 0.2, z + s * jetty + 0.06), TIMBER, false, PartKind::Exterior);
                 }
+                // Curved brackets under the overhang, from the wall below up to the joists.
+                let mut xs = vec![-hw + 0.5, hw - 0.5];
+                if b.width > 9.0 {
+                    xs.extend([-hw / 2.0, hw / 2.0]);
+                }
+                let (from, to) = (Vec3::new(0.0, ground_h - 1.15, z), Vec3::new(0.0, ground_h - 0.3, z + s * (jetty - 0.05)));
+                let d = to - from;
+                for x in xs {
+                    let rot = Quat::from_rotation_arc(Vec3::Z, d.normalize());
+                    bp.add(Shape::Box(Vec3::new(0.07, 0.07, d.length() / 2.0 + 0.05)), Vec3::X * x + (from + to) / 2.0, rot, TIMBER, false, PartKind::Exterior);
+                }
             }
         } else {
             // A stone string course between the floors.
@@ -698,7 +873,7 @@ pub fn building(b: &Building) -> Blueprint {
         ];
         for (w, ops) in &upper {
             wall(&mut bp, w, ops);
-            window_frames(&mut bp, w, ops, shutter);
+            window_frames(&mut bp, w, ops, shutter, true, &mut wear);
             timber(&mut bp, w, ops, 0.0);
         }
         (uhd, wall_top)
@@ -708,13 +883,27 @@ pub fn building(b: &Building) -> Blueprint {
 
     let stone_corners = style == Style::Stone || wall_color == STONE_WALL;
     for (x, z) in [(-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)] {
+        if stone_corners {
+            let top = if two_storey { ground_h - 0.2 } else { ground_h };
+            quoins(&mut bp, x, z, x.signum(), z.signum(), (0.9, top), if ground_h > 5.0 { 0.6 } else { 0.45 }, T - 0.04, &mut wear);
+            continue;
+        }
         let c = Vec3::new(x - x.signum() * 0.12, ground_h / 2.0, z - z.signum() * 0.12);
-        let color = if stone_corners { STONE } else { TIMBER };
-        let thick = if stone_corners { 0.35 } else { 0.2 };
-        bp.cube(c - Vec3::new(thick, ground_h / 2.0, thick), c + Vec3::new(thick, ground_h / 2.0, thick), color, false, PartKind::Exterior);
+        bp.cube(c - Vec3::new(0.2, ground_h / 2.0, 0.2), c + Vec3::new(0.2, ground_h / 2.0, 0.2), TIMBER, false, PartKind::Exterior);
     }
+    // The door: a frame standing out of the wall, a lintel over it and a worn step before it.
+    let masonry = matches!(wall_color, STONE_WALL | BRICK);
+    let frame = if masonry { STONE } else { TIMBER };
     let dc = Vec3::new(door_x, DOOR_HEIGHT + 0.15, hd + 0.04);
-    bp.cube(dc - Vec3::new(0.9, 0.12, 0.12), dc + Vec3::new(0.9, 0.12, 0.12), TIMBER, false, PartKind::Exterior);
+    bp.cube(dc - Vec3::new(0.9, 0.12, 0.12), dc + Vec3::new(0.9, 0.12, 0.12), frame, false, PartKind::Exterior);
+    for side in [-1.0f32, 1.0] {
+        let x = door_x + side * (DOOR_WIDTH / 2.0 + 0.13);
+        bp.cube(Vec3::new(x - 0.08, 0.0, hd - 0.04), Vec3::new(x + 0.08, DOOR_HEIGHT + 0.05, hd + 0.08), frame, false, PartKind::Exterior);
+    }
+    if b.door_drop <= 0.3 {
+        let tilt = Quat::from_rotation_y(wear.range(-0.04, 0.04));
+        bp.add(Shape::Box(Vec3::new(0.95, 0.13, 0.26)), Vec3::new(door_x, -0.17, hd + 0.26), tilt, STONE, false, PartKind::Exterior);
+    }
 
     if b.door_drop > 0.3 {
         let n = (b.door_drop / 0.28).floor() as i32;
@@ -741,7 +930,7 @@ pub fn building(b: &Building) -> Blueprint {
         _ => tiles[(rng.next_u64() % 4) as usize],
     };
     if house && matches!(hs, HouseStyle::Longhouse | HouseStyle::Manor) {
-        hip_roof(&mut bp, b.width, 2.0 * top_hd, roof_base, roof_color, rng.range(0.6, 0.72));
+        hip_roof(&mut bp, b.width, 2.0 * top_hd, roof_base, roof_color, rng.range(0.6, 0.72), b.seed);
         if hs == HouseStyle::Manor {
             for x in [-b.width / 4.0, b.width / 4.0] {
                 dormer(&mut bp, x, top_hd, roof_base, roof_color, shutter);
@@ -749,7 +938,7 @@ pub fn building(b: &Building) -> Blueprint {
         }
     } else {
         let pitch = if house && hs == HouseStyle::Townhouse { 0.98 } else { rng.range(0.7, 0.85) };
-        roof(&mut bp, b.width, 2.0 * top_hd, roof_base, roof_color, wall_color, pitch);
+        roof(&mut bp, b.width, 2.0 * top_hd, roof_base, roof_color, wall_color, pitch, b.seed);
     }
 
     if matches!(b.kind, BuildingKind::House | BuildingKind::Tavern | BuildingKind::Smithy | BuildingKind::Hall | BuildingKind::Shop) {
@@ -757,6 +946,13 @@ pub fn building(b: &Building) -> Blueprint {
         let top = bp.roofs[0].eave + bp.roofs[0].rise + 1.2;
         bp.cube(Vec3::new(c.x - 0.5, roof_base - 0.5, c.z - 0.5), Vec3::new(c.x + 0.5, top, c.z + 0.5), BRICK, false, PartKind::Exterior);
         bp.cube(Vec3::new(c.x - 0.6, top - 0.2, c.z - 0.6), Vec3::new(c.x + 0.6, top, c.z + 0.6), STONE, false, PartKind::Exterior);
+        bp.cube(Vec3::new(c.x - 0.56, top - 0.62, c.z - 0.56), Vec3::new(c.x + 0.56, top - 0.48, c.z + 0.56), BRICK, false, PartKind::Exterior);
+        let pots = if wear.chance(0.5) { vec![-0.2f32, 0.2] } else { vec![wear.range(-0.15, 0.15)] };
+        for dx in pots {
+            let h = wear.range(0.18, 0.28);
+            bp.add(Shape::Prism { sides: 6, radius: 0.13, half_h: h }, Vec3::new(c.x + dx, top + h, c.z), Quat::IDENTITY, 0x9a5a3a, false, PartKind::Exterior);
+            bp.add(Shape::Prism { sides: 6, radius: 0.16, half_h: 0.04 }, Vec3::new(c.x + dx, top + 2.0 * h - 0.04, c.z), Quat::IDENTITY, 0x9a5a3a, false, PartKind::Exterior);
+        }
     }
 
     if b.kind == BuildingKind::Temple {
@@ -790,7 +986,8 @@ pub fn building(b: &Building) -> Blueprint {
 }
 
 /// A hipped roof: sloped on all four sides, the ridge along the longer side. Its slopes meet the top of the walls.
-fn hip_roof(bp: &mut Blueprint, width: f32, depth: f32, base: f32, color: u32, pitch: f32) {
+fn hip_roof(bp: &mut Blueprint, width: f32, depth: f32, base: f32, color: u32, pitch: f32, seed: u64) {
+    let mut rng = Rng::new(seed ^ 0x41b_5eed);
     let ridge_x = width >= depth;
     let (length, span) = if ridge_x { (width, depth) } else { (depth, width) };
     let frame = if ridge_x { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
@@ -801,9 +998,50 @@ fn hip_roof(bp: &mut Blueprint, width: f32, depth: f32, base: f32, color: u32, p
     let drop = overhang * slope;
     let shape = Shape::Hip { half_len: length / 2.0 + overhang, half_span: span / 2.0 + overhang, rise: rise + drop, thick };
     bp.add(shape, Vec3::new(0.0, base - drop - thick, 0.0), frame, color, false, PartKind::Roof);
-    if !thatch && length > span {
-        let ridge = Vec3::new(0.0, base + rise + 0.02, 0.0);
-        bp.add(Shape::Box(Vec3::new((length - span) / 2.0 + 0.1, 0.09, 0.12)), frame * ridge, frame, TIMBER, false, PartKind::Roof);
+    let ext = PartKind::Exterior;
+    let ridge_len = ((length - span) / 2.0).max(0.0);
+    // Rafter ends under the eaves all round, kept clear of the door and its torch.
+    let under = base - drop - thick - 0.07;
+    for (len, out, along_len) in [(length, span / 2.0, true), (span, length / 2.0, false)] {
+        let n = (len / 1.1).round().max(1.0) as i32;
+        for side in [-1.0f32, 1.0] {
+            for k in 0..=n {
+                let a = -len / 2.0 + 0.25 + k as f32 * (len - 0.5) / n as f32;
+                let r = out + overhang / 2.0 - 0.03;
+                let (c, half) = if along_len { (Vec3::new(a, under, side * r), Vec3::new(0.06, 0.07, overhang / 2.0 - 0.03)) } else { (Vec3::new(side * r, under, a), Vec3::new(overhang / 2.0 - 0.03, 0.07, 0.06)) };
+                let c = frame * c;
+                if c.z > 0.0 && c.x.abs() < 1.6 && under < DOOR_HEIGHT + 0.6 {
+                    continue;
+                }
+                bp.add(Shape::Box(half), c, frame, TIMBER, false, ext);
+            }
+        }
+    }
+    if thatch {
+        if ridge_len > 0.3 {
+            bp.add(Shape::Box(Vec3::new(ridge_len + 0.2, 0.14, 0.18)), frame * Vec3::new(0.0, base + rise + 0.04, 0.0), frame, 0x8a7040, false, PartKind::Roof);
+        }
+    } else {
+        if ridge_len > 0.3 {
+            ridge_tiles(bp, frame, Vec3::new(0.0, base + rise + 0.05, 0.0), ridge_len, color, &mut rng);
+        }
+        // Hip tiles down each corner.
+        for (sx, sz) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let a = Vec3::new(sx * ridge_len, base + rise + 0.05, 0.0);
+            let b = Vec3::new(sx * (length / 2.0 + overhang - 0.05), base - drop + 0.05, sz * (span / 2.0 + overhang - 0.05));
+            let d = b - a;
+            let rot = Quat::from_rotation_arc(Vec3::Z, d.normalize()) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_4);
+            bp.add(Shape::Box(Vec3::new(0.1, 0.1, d.length() / 2.0)), frame * ((a + b) / 2.0), frame * rot, color, false, PartKind::Roof);
+        }
+        for _ in 0..rng.below(3) {
+            let side = if rng.chance(0.5) { 1.0f32 } else { -1.0 };
+            let z = rng.range(0.9, span / 2.0);
+            let x = rng.range(-ridge_len - 0.3, ridge_len + 0.3);
+            let normal = Vec3::new(0.0, pitch.cos(), side * pitch.sin());
+            let p = Vec3::new(x, base + rise - z * slope, side * z) + normal * 0.04;
+            let tile = Quat::from_rotation_x(side * pitch) * Quat::from_rotation_y(rng.range(-0.5, 0.5)) * Quat::from_rotation_x(-side * 0.12);
+            bp.add(Shape::Box(Vec3::new(0.17, 0.02, 0.22)), frame * p, frame * tile, color, false, PartKind::Roof);
+        }
     }
     bp.roofs.push(RoofSpec { ridge_x, half_len: length / 2.0, half_span: span / 2.0, eave: base, rise, overhang, thickness: thick * 2.0, hip: true });
 }
@@ -831,7 +1069,11 @@ fn dormer(bp: &mut Blueprint, x: f32, front: f32, base: f32, roof_color: u32, sh
     for side in [-1.0f32, 1.0] {
         let center = Vec3::new(x + side * half_w / 2.0, base + h + peak / 2.0 + 0.07, z - depth / 2.0 + 0.1);
         bp.add(Shape::Box(Vec3::new(slab / 2.0 + 0.12, 0.06, depth / 2.0 + 0.25)), center, Quat::from_rotation_z(-side * angle), roof_color, false, PartKind::Roof);
+        let edge = Vec3::new(x + side * (half_w / 2.0 + 0.02), base + h + peak / 2.0 - 0.02, z + 0.31);
+        bp.add(Shape::Box(Vec3::new(slab / 2.0 + 0.1, 0.1, 0.03)), edge, Quat::from_rotation_z(-side * angle), DARK_WOOD, false, ext);
     }
+    let ridge = Vec3::new(x, base + h + peak + 0.1, z - depth / 2.0 + 0.1);
+    bp.add(Shape::Box(Vec3::new(0.09, 0.09, depth / 2.0 + 0.25)), ridge, Quat::from_rotation_z(std::f32::consts::FRAC_PI_4), roof_color, false, PartKind::Roof);
 }
 
 const SLATE: u32 = 0x4e5258;
@@ -894,7 +1136,7 @@ pub fn crypt(seed: u64) -> Blueprint {
     bp.cube(Vec3::new(-DOOR_WIDTH / 2.0, DOOR_HEIGHT + 0.05, hd - t), Vec3::new(DOOR_WIDTH / 2.0, height, hd), wall, true, s);
     bp.cube(Vec3::new(-1.2, DOOR_HEIGHT + 0.05, hd), Vec3::new(1.2, DOOR_HEIGHT + 0.45, hd + 0.25), STONE, false, e);
     bp.doors.push(DoorSlot { hinge: Vec3::new(-DOOR_WIDTH / 2.0, 0.0, hd - t / 2.0), yaw: 0.0, width: DOOR_WIDTH, height: DOOR_HEIGHT });
-    roof(&mut bp, hw * 2.0, hd * 2.0, height, SLATE, STONE_WALL, rng.range(0.7, 0.85));
+    roof(&mut bp, hw * 2.0, hd * 2.0, height, SLATE, STONE_WALL, rng.range(0.7, 0.85), seed);
     bp
 }
 
@@ -908,6 +1150,19 @@ fn bell_tower(bp: &mut Blueprint, c: Vec3) {
     }
     bp.cube(Vec3::new(c.x - 0.5, height - 2.6, c.z - 0.5), Vec3::new(c.x + 0.5, height - 1.4, c.z + 0.5), 0xa07a30, false, solid);
     bp.cube(Vec3::new(c.x - half - 0.2, height - 0.2, c.z - half - 0.2), Vec3::new(c.x + half + 0.2, height, c.z + half + 0.2), STONE, false, solid);
+    // A ledge under the belfry, low walls between its pillars and quoins where the tower rises out of the roof.
+    bp.cube(Vec3::new(c.x - half - 0.12, height - 3.15, c.z - half - 0.12), Vec3::new(c.x + half + 0.12, height - 2.95, c.z + half + 0.12), STONE, false, solid);
+    for (a, b) in [(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 0.0, -0.8)), (Vec3::new(-1.0, 0.0, 0.8), Vec3::new(1.0, 0.0, 1.0)), (Vec3::new(-1.0, 0.0, -1.0), Vec3::new(-0.8, 0.0, 1.0)), (Vec3::new(0.8, 0.0, -1.0), Vec3::new(1.0, 0.0, 1.0))] {
+        bp.cube(c + a * (half - 0.05) + Vec3::Y * (height - 2.95), c + b * (half - 0.05) + Vec3::Y * (height - 2.3), STONE_WALL, false, solid);
+    }
+    let mut rng = Rng::new((c.x * 97.0 + c.z * 31.0) as u64);
+    for (sx, sz) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        let (x, z) = (c.x + sx * half, c.z + sz * half);
+        let from = bp.roofs.first().and_then(|r| r.underside(x, z)).map_or(0.9, |y| y + 0.35);
+        if from < height - 3.6 {
+            quoins(bp, x, z, sx, sz, (from, height - 3.15), 0.5, 0.45, &mut rng);
+        }
+    }
     for k in 0..4 {
         let rot = Quat::from_rotation_y(k as f32 * std::f32::consts::FRAC_PI_2);
         let rise: f32 = 4.5;
@@ -918,7 +1173,9 @@ fn bell_tower(bp: &mut Blueprint, c: Vec3) {
     }
 }
 
-fn roof(bp: &mut Blueprint, width: f32, depth: f32, base: f32, color: u32, gable_color: u32, pitch: f32) {
+#[allow(clippy::too_many_arguments)]
+fn roof(bp: &mut Blueprint, width: f32, depth: f32, base: f32, color: u32, gable_color: u32, pitch: f32, seed: u64) {
+    let mut rng = Rng::new(seed ^ 0x700f_5eed);
     let ridge_x = width >= depth;
     let (length, span) = if ridge_x { (width, depth) } else { (depth, width) };
     let rise = span / 2.0 * pitch.tan();
@@ -926,23 +1183,70 @@ fn roof(bp: &mut Blueprint, width: f32, depth: f32, base: f32, color: u32, gable
     let frame = if ridge_x { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
     let thatch = color == THATCH;
     let (overhang, thick) = if thatch { (0.7, 0.2) } else { (0.5, 0.12) };
+    let (reach, half_run) = (length / 2.0 + overhang * 0.7, slope / 2.0 + overhang / 2.0);
+    let ext = PartKind::Exterior;
 
     for side in [1.0f32, -1.0] {
         let rot = Quat::from_rotation_x(pitch * side);
         let outward = Vec3::new(0.0, -rise, side * span / 2.0) / slope;
         let center = Vec3::new(0.0, base + rise / 2.0 + thick, side * span / 4.0) + outward * overhang / 2.0;
-        let half = Vec3::new(length / 2.0 + overhang * 0.7, thick, slope / 2.0 + overhang / 2.0);
-        bp.add(Shape::Box(half), frame * center, frame * rot, color, false, PartKind::Roof);
+        bp.add(Shape::Box(Vec3::new(reach, thick, half_run)), frame * center, frame * rot, color, false, PartKind::Roof);
+        // A point `down` the slope from the ridge, `up` out of the slab's middle.
+        let on = |x: f32, down: f32, up: f32| frame * (center + rot * Vec3::new(x, up, side * (down - half_run)));
+        let n = (length / 1.1).round().max(1.0) as i32;
+        for k in 0..=n {
+            let x = -length / 2.0 + 0.2 + k as f32 * (length - 0.4) / n as f32;
+            bp.add(Shape::Box(Vec3::new(0.06, 0.07, overhang / 2.0 - 0.04)), on(x, slope + overhang / 2.0 - 0.04, -thick - 0.07), frame * rot, TIMBER, false, ext);
+        }
+        if thatch {
+            // Hazel rods pegging the thatch down along the ridge.
+            for d in [0.35f32, 0.6] {
+                bp.add(Shape::Box(Vec3::new(reach - 0.15, 0.025, 0.025)), on(0.0, d, thick + 0.01), frame * rot, 0x6a5530, false, ext);
+            }
+            continue;
+        }
+        for end in [-1.0f32, 1.0] {
+            bp.add(Shape::Box(Vec3::new(0.04, 0.15, half_run)), on(end * (reach + 0.04), half_run, thick - 0.13), frame * rot, DARK_WOOD, false, ext);
+        }
+        // Now and then a tile has slipped down, leaving a gap above it.
+        for _ in 0..rng.below(3) {
+            let (x, down) = (rng.range(-length / 2.0 + 0.6, length / 2.0 - 0.6), rng.range(1.0, slope));
+            let tile = frame * rot * Quat::from_rotation_y(rng.range(-0.5, 0.5)) * Quat::from_rotation_x(-side * 0.12);
+            bp.add(Shape::Box(Vec3::new(0.17, 0.02, 0.22)), on(x, down, thick + 0.04), tile, color, false, PartKind::Roof);
+            if rng.chance(0.6) {
+                bp.add(Shape::Box(Vec3::new(0.18, 0.005, 0.2)), on(x + rng.range(-0.15, 0.15), down - 0.55, thick + 0.004), frame * rot, DARK_WOOD, false, ext);
+            }
+        }
     }
     for end in [1.0f32, -1.0] {
         let pos = Vec3::new(end * (length / 2.0 - T / 2.0), base, 0.0);
         let rot = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         bp.add(Shape::Gable { half_w: span / 2.0, height: rise, half_t: T / 2.0 }, frame * pos, frame * rot, gable_color, false, PartKind::Structure);
+        if matches!(gable_color, PLASTER | 0xefe6d2 | 0xd9c49a | 0xe0c8b8 | 0xd8d2bc) {
+            // A king post and collar beam showing on a plastered gable.
+            let x = end * (length / 2.0 + 0.04);
+            bp.add(Shape::Box(Vec3::new(0.05, rise * 0.44, 0.09)), frame * Vec3::new(x, base + rise * 0.44, 0.0), frame, TIMBER, false, ext);
+            bp.add(Shape::Box(Vec3::new(0.05, 0.09, span / 2.0 * 0.58 - 0.08)), frame * Vec3::new(x, base + rise * 0.42, 0.0), frame, TIMBER, false, ext);
+        }
     }
     let ridge = Vec3::new(0.0, base + rise + thick, 0.0);
-    let ridge_color = if thatch { 0x8a7040 } else { TIMBER };
-    bp.add(Shape::Box(Vec3::new(length / 2.0 + overhang * 0.7, 0.16, 0.16)), frame * ridge, frame, ridge_color, false, PartKind::Roof);
+    if thatch {
+        bp.add(Shape::Box(Vec3::new(reach, 0.16, 0.16)), frame * ridge, frame, 0x8a7040, false, PartKind::Roof);
+    } else {
+        ridge_tiles(bp, frame, ridge + Vec3::Y * 0.03, reach, color, &mut rng);
+    }
     bp.roofs.push(RoofSpec { ridge_x, half_len: length / 2.0, half_span: span / 2.0, eave: base, rise, overhang: overhang * 0.7, thickness: thick * 2.0, hip: false });
+}
+
+/// Ridge tiles laid end to end along x from `-reach` to `reach`, each sitting a little differently.
+fn ridge_tiles(bp: &mut Blueprint, frame: Quat, at: Vec3, reach: f32, color: u32, rng: &mut Rng) {
+    let n = (2.0 * reach / 0.75).round().max(1.0) as i32;
+    let seg = 2.0 * reach / n as f32;
+    for k in 0..n {
+        let x = -reach + (k as f32 + 0.5) * seg;
+        let rot = frame * Quat::from_rotation_x(std::f32::consts::FRAC_PI_4 + rng.range(-0.06, 0.06));
+        bp.add(Shape::Box(Vec3::new(seg / 2.0 - 0.015, 0.13, 0.13)), frame * (at + Vec3::new(x, rng.range(-0.01, 0.02), 0.0)), rot, color, false, PartKind::Roof);
+    }
 }
 
 fn hearth(bp: &mut Blueprint, b: &Building, color: [f32; 3]) {
@@ -1435,24 +1739,28 @@ const SLIT: u32 = 0x1a1714;
 
 pub fn structure(s: &Structure) -> Blueprint {
     match &s.kind {
-        StructureKind::Wall { length, pieces } => town_wall(*length, pieces),
-        StructureKind::Tower { low, roofed } => tower(*low, *roofed),
+        StructureKind::Wall { length, pieces } => town_wall(*length, pieces, s.seed),
+        StructureKind::Tower { low, roofed } => tower(*low, *roofed, s.seed),
         StructureKind::Gate { low } => gatehouse(*low, s.seed),
-        StructureKind::Bridge { length, ground, wet } => bridge(*length, ground, *wet),
+        StructureKind::Bridge { length, ground, wet } => bridge(*length, ground, *wet, s.seed),
         StructureKind::Mine => mine(s.seed),
     }
 }
 
 /// A stretch of curtain wall with a walkway, a crenellated parapet on the outside and a battered foot. Each piece
 /// stands on its own ground, so the top steps with the land.
-fn town_wall(length: f32, pieces: &[Option<(f32, f32)>]) -> Blueprint {
+fn town_wall(length: f32, pieces: &[Option<(f32, f32)>], seed: u64) -> Blueprint {
     let mut bp = Blueprint::default();
+    let mut rng = Rng::new(seed);
     let ext = PartKind::Exterior;
     let t = WALL_THICKNESS / 2.0;
     let piece = length / pieces.len().max(1) as f32;
+    let outer = Face { o: Vec3::Z * t, u: Vec3::X, n: Vec3::Z };
+    let inner = Face { o: Vec3::Z * -t, u: Vec3::X, n: Vec3::NEG_Z };
     for (j, p) in pieces.iter().enumerate() {
         let Some((low, mean)) = *p else { continue };
         let (x0, x1) = (j as f32 * piece, (j + 1) as f32 * piece + 0.02);
+        let mid = (x0 + x1) / 2.0;
         let top = ((mean + WALL_HEIGHT) * 2.0).round() / 2.0;
         let bottom = low - 1.5;
         bp.cube(Vec3::new(x0, bottom, -t - 0.35), Vec3::new(x1, low + 1.0, t + 0.35), STONE, true, ext);
@@ -1460,10 +1768,38 @@ fn town_wall(length: f32, pieces: &[Option<(f32, f32)>]) -> Blueprint {
         bp.cube(Vec3::new(x0, top - 0.25, t), Vec3::new(x1, top, t + 0.12), STONE, false, ext);
         bp.cube(Vec3::new(x0, top, t - 0.5), Vec3::new(x1, top + 1.1, t), STONE_WALL, true, ext);
         bp.cube(Vec3::new(x0, top, -t), Vec3::new(x1, top + 0.45, -t + 0.35), STONE_WALL, true, ext);
+        // Sloped weathering over the battered foot.
+        for s in [1.0f32, -1.0] {
+            bp.add(Shape::Box(Vec3::new((x1 - x0) / 2.0, 0.07, 0.22)), Vec3::new(mid, low + 1.08, s * (t + 0.16)), Quat::from_rotation_x(s * 0.5), STONE, false, ext);
+        }
         let m = (piece / 1.6).round().max(1.0) as i32;
         for k in 0..m {
             let cx = x0 + (k as f32 + 0.5) * piece / m as f32;
-            bp.cube(Vec3::new(cx - 0.38, top + 1.1, t - 0.5), Vec3::new(cx + 0.38, top + 1.8, t), STONE_WALL, false, ext);
+            let (hw, h) = (rng.range(0.35, 0.41), rng.range(0.62, 0.76));
+            bp.cube(Vec3::new(cx - hw, top + 1.1, t - 0.5), Vec3::new(cx + hw, top + 1.1 + h, t), STONE_WALL, false, ext);
+            if rng.chance(0.35) {
+                outer.block(&mut bp, cx, top + 1.1 + h / 2.0, 0.005, Vec3::new(0.05, 0.2, 0.02), 0.0, SLIT);
+            }
+        }
+        let n = (piece * 1.5) as usize;
+        proud_stones(&mut bp, &outer, (x0, x1), (low + 1.4, top - 0.4), n, &[], &mut rng);
+        proud_stones(&mut bp, &inner, (x0, x1), (low + 1.4, top - 0.2), n / 2, &[], &mut rng);
+        // Putlog holes left by the scaffolding.
+        for y in [low + 3.1, low + 5.3] {
+            if y < top - 0.6 {
+                outer.block(&mut bp, x0 + rng.range(0.4, piece - 0.4), y, 0.004, Vec3::new(0.09, 0.09, 0.02), 0.0, SLIT);
+            }
+        }
+        if j % 2 == 0 && rng.chance(0.7) {
+            spout(&mut bp, &Face { o: Vec3::Z * (t + 0.12), ..outer }, mid + rng.range(-1.0, 1.0), top + 0.12, 1.4);
+        }
+        if j % 3 == 1 {
+            // A buttress, stepped back once, with a sloped cap.
+            let set = low + 2.6;
+            bp.cube(Vec3::new(mid - 0.5, bottom + 1.0, t), Vec3::new(mid + 0.5, set, t + 0.85), STONE_WALL, false, ext);
+            bp.add(Shape::Box(Vec3::new(0.5, 0.06, 0.2)), Vec3::new(mid, set + 0.08, t + 0.68), Quat::from_rotation_x(0.6), STONE, false, ext);
+            bp.cube(Vec3::new(mid - 0.45, set, t), Vec3::new(mid + 0.45, top - 2.0, t + 0.55), STONE_WALL, false, ext);
+            bp.add(Shape::Gable { half_w: 0.6, height: 0.55, half_t: 0.47 }, Vec3::new(mid, top - 2.0, t), Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), STONE, false, ext);
         }
     }
     bp
@@ -1475,7 +1811,8 @@ fn prism(bp: &mut Blueprint, radius: f32, y0: f32, y1: f32, color: u32, solid: b
 }
 
 /// A round (eight sided) tower on the wall, with a conical roof or open battlements and a flag.
-fn tower(low: f32, roofed: bool) -> Blueprint {
+fn tower(low: f32, roofed: bool, seed: u64) -> Blueprint {
+    let mut rng = Rng::new(seed ^ 0x70e7);
     let mut bp = Blueprint::default();
     let ext = PartKind::Exterior;
     let r = 3.8f32;
@@ -1495,23 +1832,51 @@ fn tower(low: f32, roofed: bool) -> Blueprint {
         let ap = (r + 0.4) * (std::f32::consts::FRAC_PI_8).cos() - 0.25;
         for k in 0..8 {
             let a = k as f32 * std::f32::consts::FRAC_PI_4;
-            bp.rotated(face(a, ap, top + 1.35), Vec3::new(0.45, 0.35, 0.25), a, STONE_WALL, false, ext);
+            let h = rng.range(0.3, 0.4);
+            bp.rotated(face(a, ap, top + 1.0 + h), Vec3::new(rng.range(0.42, 0.48), h, 0.25), a, STONE_WALL, false, ext);
         }
         bp.cube(Vec3::new(-0.06, top + 1.0, -0.06), Vec3::new(0.06, top + 6.0, 0.06), DARK_WOOD, false, ext);
         bp.cube(Vec3::new(0.06, top + 4.8, -0.02), Vec3::new(1.5, top + 5.8, 0.02), BANNER_RED, false, ext);
     }
     // Arrow slits on the outer half, a door on the town side.
-    for a in [0.0f32, 0.785, -0.785, 1.571, -1.571] {
-        for y in [3.0f32, 6.5, top - 2.0] {
-            if y < low + 1.5 {
-                continue;
+    let slit_ys: Vec<f32> = [3.0f32, 6.5, top - 2.0].into_iter().filter(|y| *y >= low + 1.5).collect();
+    let pi = std::f32::consts::PI;
+    prism(&mut bp, r + 0.12, 7.9, 8.12, STONE, false);
+    for k in 0..8 {
+        let a = k as f32 * std::f32::consts::FRAC_PI_4 - if k > 4 { 2.0 * pi } else { 0.0 };
+        let f = Face::round(a, apothem);
+        let slits = a.abs() < 1.6;
+        if slits {
+            for &y in &slit_ys {
+                arrow_slit(&mut bp, &f, 0.0, y, 0.5);
             }
-            bp.rotated(face(a, apothem + 0.01, y), Vec3::new(0.08, 0.5, 0.03), a, SLIT, false, ext);
+        }
+        // Corbels under the parapet.
+        for off in [-0.75f32, 0.75] {
+            f.block(&mut bp, off, top - 0.68, 0.38, Vec3::new(0.13, 0.28, 0.25), 0.0, STONE);
+        }
+        let mut holes: Vec<(f32, f32, f32, f32)> = vec![(0.0, 2.0, 7.8, 8.2)];
+        if slits {
+            holes.extend(slit_ys.iter().map(|&y| (0.0, 0.35, y - 0.65, y + 0.65)));
+        }
+        if k == 4 {
+            holes.push((0.0, 0.9, 0.0, 3.0));
+        }
+        proud_stones(&mut bp, &f, (-1.4, 1.4), (low + 1.4, top - 1.2), 3, &holes, &mut rng);
+        if rng.chance(0.4) {
+            rubble(&mut bp, &Face::round(a, apothem + 0.42), (-1.0, 1.0), low, 2, &mut rng);
         }
     }
-    let pi = std::f32::consts::PI;
-    bp.rotated(face(pi, apothem + 0.03, 1.3), Vec3::new(0.65, 1.3, 0.05), pi, DARK_WOOD, false, ext);
-    bp.rotated(face(pi, apothem + 0.06, 2.75), Vec3::new(0.85, 0.15, 0.08), pi, STONE, false, ext);
+    for a in [std::f32::consts::FRAC_PI_4, -std::f32::consts::FRAC_PI_2] {
+        spout(&mut bp, &Face::round(a, (r + 0.4) * (std::f32::consts::FRAC_PI_8).cos()), 0.0, top + 0.15, 1.2);
+    }
+    let door = Face::round(pi, apothem);
+    door.block(&mut bp, 0.0, 1.3, 0.03, Vec3::new(0.65, 1.3, 0.05), 0.0, DARK_WOOD);
+    door.block(&mut bp, 0.0, 2.75, 0.1, Vec3::new(0.85, 0.15, 0.12), 0.0, STONE);
+    for side in [-1.0f32, 1.0] {
+        door.block(&mut bp, side * 0.75, 1.3, 0.08, Vec3::new(0.1, 1.3, 0.1), 0.0, STONE);
+    }
+    door.block(&mut bp, 0.0, -0.1, 0.4, Vec3::new(0.85, 0.12, 0.25), 0.0, STONE);
     bp
 }
 
@@ -1535,23 +1900,51 @@ fn gatehouse(low: f32, seed: u64) -> Blueprint {
         bp.cube(Vec3::new(x0, top, z0 - 0.15), Vec3::new(x1 + side * 0.15, top + 1.0, z0 + 0.45), STONE_WALL, true, ext);
         bp.cube(Vec3::new(x1 - side * 0.45, top, z0), Vec3::new(x1 + side * 0.15, top + 1.0, z1), STONE_WALL, true, ext);
         for k in 0..3 {
-            let cx = side * (pw + 0.6 + k as f32 * 1.25);
-            bp.cube(Vec3::new(cx - 0.35, top + 1.0, z1 - 0.45), Vec3::new(cx + 0.35, top + 1.7, z1 + 0.15), STONE_WALL, false, ext);
+            let (cx, h) = (side * (pw + 0.6 + k as f32 * 1.25), rng.range(0.62, 0.76));
+            bp.cube(Vec3::new(cx - 0.35, top + 1.0, z1 - 0.45), Vec3::new(cx + 0.35, top + 1.0 + h, z1 + 0.15), STONE_WALL, false, ext);
         }
         for k in 0..5 {
-            let cz = z0 + 0.6 + k as f32 * 1.3;
-            bp.cube(Vec3::new(x1 - side * 0.45, top + 1.0, cz - 0.35), Vec3::new(x1 + side * 0.15, top + 1.7, cz + 0.35), STONE_WALL, false, ext);
+            let (cz, h) = (z0 + 0.6 + k as f32 * 1.3, rng.range(0.62, 0.76));
+            bp.cube(Vec3::new(x1 - side * 0.45, top + 1.0, cz - 0.35), Vec3::new(x1 + side * 0.15, top + 1.0 + h, cz + 0.35), STONE_WALL, false, ext);
         }
         let sx = side * (pw + 1.85);
+        let tx = side * (pw + 0.6);
+        let (front, back, flank) = (Face { o: Vec3::Z * z1, u: Vec3::X, n: Vec3::Z }, Face { o: Vec3::Z * z0, u: Vec3::X, n: Vec3::NEG_Z }, Face { o: Vec3::X * x1, u: Vec3::Z, n: Vec3::X * side });
         for y in [2.6f32, 5.6] {
-            bp.cube(Vec3::new(sx - 0.07, y - 0.55, z1 - 0.02), Vec3::new(sx + 0.07, y + 0.55, z1 + 0.03), SLIT, false, ext);
+            arrow_slit(&mut bp, &front, sx, y, 0.55);
         }
+        for z in [-1.2f32, 1.6] {
+            arrow_slit(&mut bp, &flank, z, 4.6, 0.5);
+        }
+        // Dressed quoins on the outer corners and round the passage, corbels under the parapet, a string course.
+        quoins(&mut bp, x1, z1, side, 1.0, (low + 1.0, top - 0.35), 0.7, 0.45, &mut rng);
+        quoins(&mut bp, x1, z0, side, -1.0, (low + 1.0, top - 0.35), 0.7, 0.45, &mut rng);
+        for z in [z0, z1] {
+            quoins(&mut bp, x0, z, -side, z.signum(), (0.0, 2.75), 0.55, 0.45, &mut rng);
+        }
+        for k in 0..3 {
+            let x = side * (pw + 0.6 + k as f32 * 1.25);
+            if k != 1 {
+                front.block(&mut bp, x, top - 0.6, 0.15, Vec3::new(0.12, 0.25, 0.17), 0.0, STONE);
+            }
+            back.block(&mut bp, x, top - 0.6, 0.15, Vec3::new(0.12, 0.25, 0.17), 0.0, STONE);
+        }
+        for k in 0..5 {
+            flank.block(&mut bp, z0 + 0.6 + k as f32 * 1.3, top - 0.6, 0.15, Vec3::new(0.12, 0.25, 0.17), 0.0, STONE);
+        }
+        bp.cube(Vec3::new(x0, 4.0, z0 - 0.12), Vec3::new(x1 + side * 0.12, 4.2, z1 + 0.12), STONE, false, ext);
+        let (lo, hi) = (x0.min(x1), x0.max(x1));
+        let band = (0.0, 9.0, 3.9, 4.3);
+        proud_stones(&mut bp, &front, (lo, hi), (low + 1.2, top - 1.0), 8, &[band, (sx, 0.35, 1.8, 6.5), (sx, 0.7, top - 3.7, top), (tx, 0.35, 2.5, 3.7)], &mut rng);
+        proud_stones(&mut bp, &back, (lo, hi), (low + 1.2, top - 1.0), 6, &[band, (tx, 0.35, 2.5, 3.7)], &mut rng);
+        proud_stones(&mut bp, &flank, (z0, z1), (low + 1.2, top - 1.0), 8, &[band, (-1.2, 0.35, 3.9, 5.3), (1.6, 0.35, 3.9, 5.3)], &mut rng);
+        spout(&mut bp, &Face { o: Vec3::Z * (z1 + 0.15), ..front }, side * (pw + 3.0), top + 0.15, 1.6);
+        rubble(&mut bp, &Face { o: Vec3::X * (x1 + side * 0.3), ..flank }, (z0, z1), low, 3, &mut rng);
         // A banner on each tower's face.
         bp.cube(Vec3::new(sx - 0.7, top - 0.65, z1 + 0.02), Vec3::new(sx + 0.7, top - 0.55, z1 + 0.14), DARK_WOOD, false, ext);
         bp.cube(Vec3::new(sx - 0.55, top - 3.6, z1 + 0.04), Vec3::new(sx + 0.55, top - 0.6, z1 + 0.08), banner, false, ext);
         bp.cube(Vec3::new(sx - 0.2, top - 2.4, z1 + 0.08), Vec3::new(sx + 0.2, top - 1.8, z1 + 0.1), GOLD, false, ext);
         // Torches beside the arch, outside and in.
-        let tx = side * (pw + 0.6);
         bp.prop(Vec3::new(tx, 2.9, z1 + 0.2), Vec3::new(0.1, 0.25, 0.2), 0.0, PropShape::Torch, false);
         bp.light(Vec3::new(tx, 3.27, z1 + 0.4), [1.0, 0.68, 0.36], 9.0, false, true);
         bp.prop(Vec3::new(tx, 2.9, z0 - 0.2), Vec3::new(0.1, 0.25, 0.2), std::f32::consts::PI, PropShape::Torch, false);
@@ -1597,15 +1990,21 @@ fn gatehouse(low: f32, seed: u64) -> Blueprint {
     bp.cube(Vec3::new(-pw, block_top, iz1 - 0.45), Vec3::new(pw, block_top + 1.0, iz1), STONE_WALL, true, ext);
     bp.cube(Vec3::new(-pw, block_top, iz0), Vec3::new(pw, block_top + 0.45, iz0 + 0.35), STONE_WALL, true, ext);
     for k in 0..4 {
-        let cx = -pw + 0.7 + k as f32 * 1.35;
-        bp.cube(Vec3::new(cx - 0.35, block_top + 1.0, iz1 - 0.45), Vec3::new(cx + 0.35, block_top + 1.7, iz1), STONE_WALL, false, ext);
+        let (cx, h) = (-pw + 0.7 + k as f32 * 1.35, rng.range(0.62, 0.76));
+        bp.cube(Vec3::new(cx - 0.35, block_top + 1.0, iz1 - 0.45), Vec3::new(cx + 0.35, block_top + 1.0 + h, iz1), STONE_WALL, false, ext);
     }
+    let over = Face { o: Vec3::Z * iz1, u: Vec3::X, n: Vec3::Z };
+    for k in 0..4 {
+        over.block(&mut bp, -pw + 0.7 + k as f32 * 1.35, block_top - 0.25, 0.15, Vec3::new(0.12, 0.25, 0.17), 0.0, STONE);
+    }
+    bp.cube(Vec3::new(-pw, block_top - 0.05, iz1), Vec3::new(pw, block_top + 0.05, iz1 + 0.15), STONE, false, ext);
     bp
 }
 
 /// A stone bridge along z: arches over the water on piers with cutwaters, abutments on the banks, a cobbled deck
 /// that rises from the banks and parapets on both sides. The origin is on the water surface.
-fn bridge(length: f32, ground: &[f32], wet: (f32, f32)) -> Blueprint {
+fn bridge(length: f32, ground: &[f32], wet: (f32, f32), seed: u64) -> Blueprint {
+    let mut rng = Rng::new(seed ^ 0xb81d);
     let mut bp = Blueprint::default();
     let ext = PartKind::Exterior;
     let half = length / 2.0;
@@ -1639,6 +2038,8 @@ fn bridge(length: f32, ground: &[f32], wet: (f32, f32)) -> Blueprint {
 
     let slice = 0.8f32;
     let count = (length / slice).ceil() as usize;
+    // Runs of slices at one height, for a string course along each face.
+    let mut runs: Vec<(f32, f32, f32)> = Vec::new();
     for i in 0..count {
         let (z0, z1) = (-half + i as f32 * slice, (-half + (i + 1) as f32 * slice).min(half));
         let zc = (z0 + z1) / 2.0;
@@ -1652,7 +2053,35 @@ fn bridge(length: f32, ground: &[f32], wet: (f32, f32)) -> Blueprint {
         bp.cube(Vec3::new(-2.5, top - 0.15, z0), Vec3::new(2.5, top, z1 + 0.01), COBBLE, true, ext);
         for side in [-1.0f32, 1.0] {
             bp.cube(Vec3::new(side * 2.5, top - 0.15, z0), Vec3::new(side * 2.9, top + 0.95, z1 + 0.01), STONE_WALL, true, ext);
-            bp.cube(Vec3::new(side * 2.45, top + 0.95, z0), Vec3::new(side * 2.98, top + 1.08, z1 + 0.01), STONE, false, ext);
+            let (lift, wide) = (rng.range(0.0, 0.03), rng.range(0.0, 0.03));
+            bp.cube(Vec3::new(side * (2.45 - wide), top + 0.95, z0 + 0.01), Vec3::new(side * (2.98 + wide), top + 1.08 + lift, z1), STONE, false, ext);
+        }
+        match runs.last_mut() {
+            Some(r) if (r.2 - top).abs() < 0.005 => r.1 = z1,
+            _ => runs.push((z0, z1, top)),
+        }
+    }
+    for (z0, z1, top) in runs {
+        for side in [-1.0f32, 1.0] {
+            bp.cube(Vec3::new(side * 2.88, top - 0.38, z0), Vec3::new(side * 3.0, top - 0.18, z1 + 0.01), STONE, false, ext);
+        }
+    }
+    // Stones standing proud on the spandrels, drain spouts at the deck.
+    for side in [-1.0f32, 1.0] {
+        let f = Face { o: Vec3::X * side * 2.9, u: Vec3::Z, n: Vec3::X * side };
+        for _ in 0..(length * 0.8) as usize {
+            let z = rng.range(-half + 0.8, half - 0.8);
+            let (hx, hy) = (rng.range(0.15, 0.3), rng.range(0.08, 0.13));
+            let floor = [z - hx, z, z + hx].into_iter().map(|z| under(z).unwrap_or(spring).max(g(z)).max(0.0)).fold(f32::MIN, f32::max) + 0.75;
+            let ceil = deck(z) - 0.55;
+            if ceil - floor > 2.0 * hy {
+                f.block(&mut bp, z, rng.range(floor + hy, ceil - hy), rng.range(0.02, 0.05), Vec3::new(hx, hy, 0.06), 0.0, if rng.chance(0.5) { STONE } else { STONE_WALL });
+            }
+        }
+        let n = (length / 6.0).floor() as i32;
+        for k in 0..n {
+            let z = -half + (k as f32 + 0.5) * length / n as f32;
+            spout(&mut bp, &f, z, deck(z) - 0.08, 0.9);
         }
     }
     // Arch rings of wedge stones on both faces.
@@ -1667,9 +2096,12 @@ fn bridge(length: f32, ground: &[f32], wet: (f32, f32)) -> Blueprint {
             for w in pts.windows(2) {
                 let mid = (w[0] + w[1]) / 2.0;
                 let d = w[1] - w[0];
-                let out = Vec3::new(0.0, mid.y - spring, (mid.z - c) * rise / hw.max(0.01)).normalize_or_zero() * 0.28;
+                let key = (mid.z - c).abs() < hw * 0.15;
+                let reach = if key { 0.38 } else { rng.range(0.22, 0.34) };
+                let out = Vec3::new(0.0, mid.y - spring, (mid.z - c) * rise / hw.max(0.01)).normalize_or_zero() * reach;
                 let rot = Quat::from_rotation_arc(Vec3::Z, d.normalize());
-                bp.add(Shape::Box(Vec3::new(0.06, 0.28, d.length() / 2.0 - 0.02)), Vec3::new(side * 2.93, mid.y + out.y, mid.z + out.z), rot, STONE, false, ext);
+                let proud = if key { 0.06 } else { rng.range(0.0, 0.04) };
+                bp.add(Shape::Box(Vec3::new(0.06 + proud / 2.0, reach, d.length() / 2.0 - 0.02)), Vec3::new(side * (2.93 + proud / 2.0), mid.y + out.y, mid.z + out.z), rot, STONE, false, ext);
             }
         }
     }
@@ -1711,6 +2143,14 @@ fn mine(seed: u64) -> Blueprint {
             bp.cube(Vec3::new(side * 1.7 - 0.12, 0.0, z - 0.12), Vec3::new(side * 1.7 + 0.12, 2.75, z + 0.12), DARK_WOOD, false, cave);
         }
         bp.cube(Vec3::new(-1.9, 2.75, z - 0.14), Vec3::new(1.9, 3.0, z + 0.14), DARK_WOOD, false, cave);
+        for side in [-1.0f32, 1.0] {
+            bp.cube(Vec3::new(side * 1.7 - 0.17, 2.6, z - 0.17), Vec3::new(side * 1.7 + 0.17, 2.75, z + 0.17), DARK_WOOD, false, cave);
+        }
+    }
+    // Braces tying the two sets of props together.
+    for side in [-1.0f32, 1.0] {
+        let (a, b) = (Vec3::new(side * 1.72, 0.4, -1.62), Vec3::new(side * 1.72, 2.55, -2.98));
+        bp.add(Shape::Box(Vec3::new(0.06, 0.08, (b - a).length() / 2.0)), (a + b) / 2.0, Quat::from_rotation_arc(Vec3::Z, (b - a).normalize()), DARK_WOOD, false, cave);
     }
     bp.prop(Vec3::new(0.0, 2.3, -2.3), Vec3::new(0.15, 0.225, 0.15), 0.0, PropShape::Lantern, false);
     bp.light(Vec3::new(0.0, 2.35, -2.3), [1.0, 0.7, 0.4], 6.0, true, true);
@@ -1720,6 +2160,12 @@ fn mine(seed: u64) -> Blueprint {
         bp.add(Shape::Box(Vec3::new(0.07, 0.45, 0.07)), Vec3::new(side * 1.5, 2.9, 0.2), Quat::from_rotation_z(side * 0.8), TIMBER, false, ext);
     }
     bp.cube(Vec3::new(-2.6, 3.2, -0.05), Vec3::new(2.6, 3.6, 0.45), TIMBER, false, ext);
+    // Stone pads under the posts, pegs through the lintel and a timber wedged in under it.
+    for side in [-1.0f32, 1.0] {
+        bp.cube(Vec3::new(side * 1.65, -0.3, -0.06), Vec3::new(side * 2.25, 0.06, 0.52), STONE, false, ext);
+        bp.cube(Vec3::new(side * 1.95 - 0.05, 3.35, 0.44), Vec3::new(side * 1.95 + 0.05, 3.45, 0.5), DARK_WOOD, false, ext);
+        bp.cube(Vec3::new(side * 1.75 - side * 0.3, 3.05, 0.02), Vec3::new(side * 1.75, 3.2, 0.38), DARK_WOOD, false, ext);
+    }
     bp.cube(Vec3::new(-2.9, 3.6, -0.15), Vec3::new(2.9, 3.85, 0.3), DARK_WOOD, false, ext);
     bp.cube(Vec3::new(-2.8, 3.85, -0.4), Vec3::new(2.8, 5.4, -0.1), PLANKS, false, ext);
     // Rock outcrops over and around the tunnel, so the entrance is dug into the hill.
@@ -1730,9 +2176,21 @@ fn mine(seed: u64) -> Blueprint {
     for side in [-1.0f32, 1.0] {
         let yaw = side * 0.65;
         let dir = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+        let across = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+        let mut rng = Rng::new(seed ^ side.to_bits() as u64);
         for (t, height) in [(0.9f32, 3.8f32), (2.7, 2.2)] {
             let c = Vec3::new(side * 2.45, 0.0, 0.0) + dir * t;
             bp.rotated(Vec3::new(c.x, (height - 1.5) / 2.0, c.z), Vec3::new(0.45, (height + 1.5) / 2.0, 0.92), yaw, STONE, true, ext);
+            // Rough stones standing out of the face, irregular capstones along the top, a few fallen at the foot.
+            let f = Face { o: c - across * side * 0.45, u: dir, n: -across * side };
+            proud_stones(&mut bp, &f, (-0.92, 0.92), (0.1, height - 0.2), 7, &[], &mut rng);
+            for k in 0..3 {
+                let a = -0.6 + k as f32 * 0.6 + rng.range(-0.08, 0.08);
+                let cap = f.at(a, height + 0.06, -0.45) + Vec3::Y * rng.range(-0.03, 0.04);
+                let rot = Quat::from_rotation_y(f.yaw() + rng.range(-0.15, 0.15)) * Quat::from_rotation_z(rng.range(-0.08, 0.08));
+                bp.add(Shape::Box(Vec3::new(rng.range(0.25, 0.32), rng.range(0.1, 0.15), 0.52)), cap, rot, STONE, false, ext);
+            }
+            rubble(&mut bp, &f, (-0.9, 0.9), 0.0, 2, &mut rng);
         }
     }
     // Rails on sleepers from deep inside out onto the spoil ground.

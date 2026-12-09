@@ -43,6 +43,12 @@ pub enum Step {
     InventoryTab(usize),
     Map(bool),
     Shot(&'static str),
+    /// Walk up to the nearest person in town and start talking.
+    TalkNearest,
+    /// Say something in the open conversation.
+    Say(&'static str),
+    /// End the conversation.
+    Leave,
     Quit,
 }
 
@@ -64,6 +70,8 @@ impl Script {
             dir,
             steps: if std::env::var_os("LUNGJA_PERF").is_some() {
                 perf_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("talk") {
+                talk_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("characters") {
                 character_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("bestiary") {
@@ -123,6 +131,35 @@ fn perf_steps() -> Vec<Step> {
     }
     v.push(Quit);
     v
+}
+
+/// Dialog: walk up to someone in town, hear their greeting, ask two things, leave, and talk to someone else.
+fn talk_steps() -> Vec<Step> {
+    use crate::gallery::Spot;
+    use Step::*;
+    vec![
+        NewGame,
+        Wait(0.3),
+        Begin,
+        WaitForWorld,
+        Wait(4.0),
+        Spot(Spot::Town),
+        Wait(4.0),
+        Shot("t_town"),
+        TalkNearest,
+        Wait(9.0),
+        Shot("t_greet"),
+        Say("Good day to you. What is your trade, and how is business?"),
+        Wait(9.0),
+        Shot("t_trade"),
+        Say("Is there any danger around here a traveller should know about?"),
+        Wait(9.0),
+        Shot("t_danger"),
+        Leave,
+        Wait(6.0),
+        Shot("t_after"),
+        Quit,
+    ]
 }
 
 /// Art review: every row of the gallery, then places in the world by day and the town by night.

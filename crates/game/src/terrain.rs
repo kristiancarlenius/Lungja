@@ -122,6 +122,8 @@ pub struct Terrain {
     ocean: MeshId,
     frame: u64,
     pub stats: TerrainStats,
+    /// Grass tufts near the camera, in chunks: mesh (None where nothing grows) and the frame it was last drawn.
+    grass: HashMap<(i32, i32), (Option<MeshId>, u64)>,
 }
 
 impl Terrain {
@@ -163,12 +165,53 @@ impl Terrain {
             ocean: renderer.upload_mesh(&ocean_mesh()),
             frame: 0,
             stats: TerrainStats::default(),
+            grass: HashMap::new(),
         };
         for key in roots {
             let (terrain, water) = build_node(&world, &protos, key);
             t.install(renderer, Built { key, terrain, water });
         }
         t
+    }
+
+    /// Builds grass chunks around the camera a few at a time, draws them, and drops ones left far behind.
+    fn grass(&mut self, renderer: &mut Renderer, camera: &Camera) {
+        let (cx, cz) = ((camera.pos.x / GRASS_CHUNK).floor() as i32, (camera.pos.z / GRASS_CHUNK).floor() as i32);
+        let reach = (GRASS_RADIUS / GRASS_CHUNK).ceil() as i32;
+        let mut built = 0;
+        let pal = palette();
+        for dz in -reach..=reach {
+            for dx in -reach..=reach {
+                let key = (cx + dx, cz + dz);
+                let center = DVec3::new((key.0 as f64 + 0.5) * GRASS_CHUNK, camera.pos.y, (key.1 as f64 + 0.5) * GRASS_CHUNK);
+                let dist = center.with_y(0.0).distance(camera.pos.with_y(0.0));
+                if dist > GRASS_RADIUS + GRASS_CHUNK * 0.7 {
+                    continue;
+                }
+                if !self.grass.contains_key(&key) {
+                    if built >= 2 {
+                        continue;
+                    }
+                    built += 1;
+                    let m = grass_chunk(&self.world, &pal, key, dist > GRASS_RADIUS * 0.6);
+                    let mesh = (!m.is_empty()).then(|| renderer.upload_mesh(&m));
+                    self.grass.insert(key, (mesh, self.frame));
+                }
+                let entry = self.grass.get_mut(&key).expect("just inserted");
+                entry.1 = self.frame;
+                if let Some(mesh) = entry.0 {
+                    let pos = DVec3::new(key.0 as f64 * GRASS_CHUNK, 0.0, key.1 as f64 * GRASS_CHUNK);
+                    renderer.draw_no_shadow(camera, mesh, pos, Quat::IDENTITY, Vec3::ONE, Vec4::ONE);
+                }
+            }
+        }
+        let frame = self.frame;
+        let old: Vec<(i32, i32)> = self.grass.iter().filter(|(_, v)| frame - v.1 > 120).map(|(k, _)| *k).collect();
+        for k in old {
+            if let Some((Some(mesh), _)) = self.grass.remove(&k) {
+                renderer.free_mesh(mesh);
+            }
+        }
     }
 
     fn install(&mut self, renderer: &mut Renderer, b: Built) {
@@ -221,6 +264,7 @@ impl Terrain {
                 renderer.draw_water(camera, w, pos, Vec4::ONE);
             }
         }
+        self.grass(renderer, camera);
         let snap = DVec3::new((camera.pos.x / 1000.0).round() * 1000.0, 0.0, (camera.pos.z / 1000.0).round() * 1000.0);
         renderer.draw_water(camera, self.ocean, snap, Vec4::ONE);
 
@@ -352,11 +396,220 @@ fn ground_surface(world: &WorldMap, pal: &[Vec3], x: f64, z: f64, y: f32, normal
     (c * (0.92 + 0.16 * unit(h)), m)
 }
 
+const GRASS_CHUNK: f64 = 16.0;
+const GRASS_RADIUS: f64 = 42.0;
+
+/// Tufts of grass over a chunk, wherever the ground is grassy and nothing is built: a few blades each, colored like
+/// the ground under them, lit as if they were the ground (their normals point up). Sparser when `far`.
+fn grass_chunk(world: &WorldMap, pal: &[Vec3], key: (i32, i32), far: bool) -> MeshData {
+    let mut m = MeshData::default();
+    let (ox, oz) = (key.0 as f64 * GRASS_CHUNK, key.1 as f64 * GRASS_CHUNK);
+    let spacing = if far { 0.9 } else { 0.55 };
+    let n = (GRASS_CHUNK / spacing) as i32;
+    let seed = world.cfg.seed ^ 0x6A55;
+    for j in 0..n {
+        for i in 0..n {
+            let h = hash3(seed, key.0 as i64 * 1000 + i as i64, key.1 as i64 * 1000 + j as i64);
+            let x = ox + (i as f64 + unit(h.rotate_left(7)) as f64) * spacing;
+            let z = oz + (j as f64 + unit(h.rotate_left(19)) as f64) * spacing;
+            let density = match world.biome_at(x, z) {
+                Biome::Grassland => 0.95,
+                Biome::Steppe => 0.75,
+                Biome::Forest => 0.6,
+                Biome::Swamp => 0.55,
+                Biome::Taiga => 0.4,
+                Biome::Tundra => 0.35,
+                Biome::Alpine => 0.2,
+                Biome::Badlands | Biome::Beach => 0.08,
+                _ => 0.0,
+            };
+            // Thicker and thinner patches.
+            let patch = unit(hash3(seed ^ 0x1F, (x / 5.0) as i64, (z / 5.0) as i64)) * 0.5 + 0.5;
+            if unit(h) > density * patch || world.keeps_clear(x, z) || world.water_at(x, z).is_some() || world.flat_influence(x, z) > 0.3 {
+                continue;
+            }
+            let y = world.height_at(x, z);
+            let slope = world.height_at(x + 0.5, z) - y;
+            if slope.abs() > 0.35 {
+                continue;
+            }
+            let (ground, material) = ground_surface(world, pal, x, z, y, 0.95, h);
+            if material != mat::GRASS && material != mat::MOSS_GROUND && material != mat::SWAMP {
+                continue;
+            }
+            let at = Vec3::new((x - ox) as f32, y, (z - oz) as f32);
+            let tall = 0.22 + unit(h.rotate_left(29)) * 0.3;
+            let blades = 3 + (h % 3) as usize;
+            let dry = unit(h.rotate_left(41));
+            for b in 0..blades {
+                let a = (b as f32 / blades as f32 + unit(h.rotate_left(3 + b as u32 * 5)) * 0.3) * std::f32::consts::TAU;
+                let dir = Vec3::new(a.cos(), 0.0, a.sin());
+                let side = Vec3::new(-dir.z, 0.0, dir.x) * 0.025;
+                let lean = dir * tall * (0.25 + 0.3 * unit(h.rotate_left(13 + b as u32)));
+                let top = at + Vec3::Y * tall * (0.75 + 0.25 * unit(h.rotate_left(23 + b as u32))) + lean;
+                let base = at + dir * 0.03;
+                let tone = ground * (1.05 + 0.25 * dry) * Vec3::new(1.0 + 0.15 * dry, 1.0, 1.0 - 0.2 * dry);
+                m.tri(base - side, base + side, top, tone);
+                m.tri(base + side, base - side, top, tone);
+            }
+        }
+    }
+    for v in &mut m.vertices {
+        v.normal = [0.0, 1.0, 0.0];
+    }
+    m.append(&ground_cover(world, key, ox, oz));
+    m
+}
+
+/// Small things lying about over a grass chunk, by biome and in patches: pebbles and stones, fallen leaves and twigs
+/// and ferns and mushrooms under the trees, flowers in meadows, shells on beaches.
+fn ground_cover(world: &WorldMap, key: (i32, i32), ox: f64, oz: f64) -> MeshData {
+    let mut m = MeshData::default();
+    let seed = world.cfg.seed ^ 0xC0EE;
+    let spacing = 2.0;
+    let n = (GRASS_CHUNK / spacing) as i32;
+    for j in 0..n {
+        for i in 0..n {
+            let h = hash3(seed, key.0 as i64 * 100 + i as i64, key.1 as i64 * 100 + j as i64);
+            let x = ox + (i as f64 + unit(h.rotate_left(7)) as f64) * spacing;
+            let z = oz + (j as f64 + unit(h.rotate_left(19)) as f64) * spacing;
+            if world.keeps_clear(x, z) || world.water_at(x, z).is_some() || world.flat_influence(x, z) > 0.3 {
+                continue;
+            }
+            let biome = world.biome_at(x, z);
+            let y = world.height_at(x, z);
+            let at = Vec3::new((x - ox) as f32, y, (z - oz) as f32);
+            let mut r = worldgen::rng::Rng::new(h);
+            // Patches: thick in some places, none in others.
+            let patch = |salt: u64, scale: f64| unit(hash3(seed ^ salt, (x / scale).floor() as i64, (z / scale).floor() as i64));
+            let roll = r.f32();
+            let (stones, leaves, ferns, shrooms, flowers) = match biome {
+                Biome::Forest => (0.06, 0.45, 0.16, 0.05, 0.03),
+                Biome::Taiga => (0.08, 0.2, 0.1, 0.04, 0.0),
+                Biome::Swamp => (0.03, 0.15, 0.14, 0.07, 0.0),
+                Biome::Grassland => (0.05, 0.0, 0.0, 0.01, 0.2),
+                Biome::Steppe => (0.12, 0.0, 0.0, 0.0, 0.06),
+                Biome::Tundra | Biome::Alpine => (0.22, 0.0, 0.0, 0.0, 0.03),
+                Biome::Badlands => (0.25, 0.0, 0.0, 0.0, 0.0),
+                Biome::Beach => (0.1, 0.0, 0.0, 0.0, 0.0),
+                _ => (0.0, 0.0, 0.0, 0.0, 0.0),
+            };
+            let mut acc = 0.0;
+            let mut pick = |p: f32| {
+                acc += p;
+                roll < acc
+            };
+            if pick(stones * (0.4 + patch(1, 9.0) * 1.2)) {
+                pebbles(&mut m, at, &mut r, biome == Biome::Beach);
+            } else if pick(leaves * patch(2, 7.0) * 1.6) {
+                fallen_leaves(&mut m, at, &mut r);
+            } else if pick(ferns * (patch(3, 11.0) * 1.8)) {
+                fern(&mut m, at, &mut r);
+            } else if pick(shrooms * patch(4, 6.0) * 2.0) {
+                mushrooms(&mut m, at, &mut r);
+            } else if pick(flowers * (patch(5, 14.0) * 2.0).powi(2)) {
+                flower_clump(&mut m, at, &mut r);
+            }
+        }
+    }
+    m
+}
+
+fn pebbles(m: &mut MeshData, at: Vec3, r: &mut worldgen::rng::Rng, beach: bool) {
+    let count = 1 + r.below(4);
+    for k in 0..count {
+        let size = if k == 0 { r.range(0.08, 0.28) } else { r.range(0.04, 0.12) };
+        let off = Vec3::new(r.range(-0.5, 0.5), -size * 0.35, r.range(-0.5, 0.5));
+        let tone = if beach { [0xd8d0c0, 0xa8a090, 0x8a8478][r.below(3)] } else { [0x7a746c, 0x8a8278, 0x6a6660, 0x948a7a][r.below(4)] };
+        let stone = props::lumpy(MeshData::icosphere(1.0, rgb(tone) * r.range(0.85, 1.1)), 0.3, r.next_u64()).scaled(Vec3::new(size, size * r.range(0.5, 0.8), size * r.range(0.8, 1.2)));
+        props::place(m, stone, mat::ROCK, Quat::from_rotation_y(r.range(0.0, 6.0)), at + off);
+    }
+}
+
+fn fallen_leaves(m: &mut MeshData, at: Vec3, r: &mut worldgen::rng::Rng) {
+    let colors = [0x8a5a2a, 0xa86a28, 0xc8a040, 0x6a4a2a, 0x7a7a3a, 0x9a3a1a];
+    for _ in 0..8 + r.below(8) {
+        let p = at + Vec3::new(r.range(-0.9, 0.9), 0.03, r.range(-0.9, 0.9));
+        let rot = Quat::from_rotation_y(r.range(0.0, 6.3)) * Quat::from_rotation_x(r.range(-0.25, 0.25));
+        let c = rgb(colors[r.below(colors.len())]) * r.range(0.8, 1.1);
+        let s = r.range(0.05, 0.09);
+        let (a, b, cc, d) = (rot * Vec3::new(0.0, 0.0, -s * 1.4), rot * Vec3::new(s, 0.0, 0.0), rot * Vec3::new(0.0, 0.0, s * 1.4), rot * Vec3::new(-s, 0.0, 0.0));
+        m.quad(p + a, p + b, p + cc, p + d, c);
+        m.quad(p + d, p + cc, p + b, p + a, c);
+    }
+    if r.chance(0.35) {
+        // A twig.
+        let a = at + Vec3::new(r.range(-0.6, 0.6), 0.03, r.range(-0.6, 0.6));
+        let dir = Quat::from_rotation_y(r.range(0.0, 6.3)) * Vec3::Z;
+        props::limb(m, a, a + dir * r.range(0.3, 0.7) + Vec3::Y * 0.02, 0.018, 0.01, 4, rgb(0x5a4430), mat::BARK);
+    }
+}
+
+fn fern(m: &mut MeshData, at: Vec3, r: &mut worldgen::rng::Rng) {
+    let green = rgb([0x3e6a2a, 0x4a7a30, 0x56802e][r.below(3)]);
+    let fronds = 5 + r.below(4);
+    let size = r.range(0.45, 0.85);
+    for k in 0..fronds {
+        let a = k as f32 / fronds as f32 * std::f32::consts::TAU + r.range(-0.3, 0.3);
+        let out = Vec3::new(a.cos(), 0.0, a.sin());
+        let side = Vec3::new(-out.z, 0.0, out.x);
+        // An arching frond in four steps, narrowing to its tip.
+        let mut prev = at;
+        let mut prev_w = 0.02;
+        for s in 1..=4 {
+            let t = s as f32 / 4.0;
+            let p = at + out * size * t + Vec3::Y * size * (0.9 * t - 0.75 * t * t);
+            let w = 0.12 * size * (1.0 - t * 0.85) * (t * 3.0).min(1.0);
+            let c = green * (0.85 + 0.25 * t);
+            m.quad(prev - side * prev_w, prev + side * prev_w, p + side * w, p - side * w, c);
+            m.quad(p - side * w, p + side * w, prev + side * prev_w, prev - side * prev_w, c);
+            prev = p;
+            prev_w = w;
+        }
+    }
+    let from = m.vertices.len() - fronds * 4 * 12;
+    for v in &mut m.vertices[from..] {
+        v.normal = [0.0, 1.0, 0.0];
+    }
+}
+
+fn mushrooms(m: &mut MeshData, at: Vec3, r: &mut worldgen::rng::Rng) {
+    let caps = [0x8a5a3a, 0xb8865a, 0xa83a2a, 0xd8c8a8];
+    let cap = rgb(caps[r.below(caps.len())]);
+    for _ in 0..1 + r.below(4) {
+        let p = at + Vec3::new(r.range(-0.3, 0.3), 0.0, r.range(-0.3, 0.3));
+        let h = r.range(0.05, 0.14);
+        let w = r.range(0.04, 0.09);
+        props::limb(m, p, p + Vec3::Y * h, w * 0.3, w * 0.25, 5, rgb(0xe8e0d0), mat::PLAIN);
+        props::place(m, MeshData::frustum(7, w, w * 0.2, w * 0.7, cap * r.range(0.85, 1.1)), mat::PLAIN, Quat::IDENTITY, p + Vec3::Y * h * 0.9);
+    }
+}
+
+fn flower_clump(m: &mut MeshData, at: Vec3, r: &mut worldgen::rng::Rng) {
+    let petals = [0xf0e8f0, 0xe8c840, 0xb890e0, 0xe86a7a, 0x7a9ae8];
+    let main = petals[r.below(petals.len())];
+    let from = m.vertices.len();
+    for k in 0..6 + r.below(8) {
+        let p = at + Vec3::new(r.range(-0.5, 0.5), 0.0, r.range(-0.5, 0.5));
+        let h = r.range(0.2, 0.45);
+        let top = p + Vec3::new(r.range(-0.05, 0.05), h, r.range(-0.05, 0.05));
+        props::limb(m, p, top, 0.008, 0.006, 3, rgb(0x4a7a35), mat::PLAIN);
+        let c = if k % 5 == 0 { petals[r.below(petals.len())] } else { main };
+        let head = MeshData::icosphere(r.range(0.025, 0.045), rgb(c)).scaled(Vec3::new(1.0, 0.55, 1.0));
+        m.append(&head.translated(top));
+    }
+    for v in &mut m.vertices[from..] {
+        v.normal = [0.0, 1.0, 0.0];
+    }
+}
+
 fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, MeshData) {
     let (ox, oz) = key.origin();
     let size = key.size();
-    let step = size / CELLS as f64;
-    let n = CELLS + 1;
+    // The nearest level is finer, so the small rises and dips of the ground show.
+    let cells = if key.level == 0 { CELLS * 2 } else { CELLS };
+    let step = size / cells as f64;
+    let n = cells + 1;
     let seed = world.cfg.seed;
     let pal = palette();
 
@@ -375,8 +628,8 @@ fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, Mes
     let mut water = MeshData::default();
 
     let holes = world.hole_distance(ox + size / 2.0, oz + size / 2.0) < size as f32;
-    for j in 0..CELLS {
-        for i in 0..CELLS {
+    for j in 0..cells {
+        for i in 0..cells {
             if holes {
                 let corner = |ci: usize, cj: usize| world.terrain_hole(ox + ci as f64 * step, oz + cj as f64 * step);
                 if corner(i, j) && corner(i + 1, j) && corner(i, j + 1) && corner(i + 1, j + 1) {
@@ -431,7 +684,7 @@ fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, Mes
         }
     }
 
-    add_skirts(&mut m, &local, step as f32);
+    add_skirts(&mut m, &local, step as f32, cells);
 
     if key.level <= LOW_VEG_LEVEL {
         add_vegetation(world, protos, key, &mut m);
@@ -439,18 +692,18 @@ fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, Mes
     (m, water)
 }
 
-fn add_skirts(m: &mut MeshData, local: &dyn Fn(usize, usize) -> Vec3, step: f32) {
+fn add_skirts(m: &mut MeshData, local: &dyn Fn(usize, usize) -> Vec3, step: f32, cells: usize) {
     let depth = Vec3::Y * step * 1.5;
     let color = rgb(0x6a6052);
     let mut edge = |p: Vec3, q: Vec3| {
         m.quad(p, q, q - depth, p - depth, color);
         m.quad(q, p, p - depth, q - depth, color);
     };
-    for k in 0..CELLS {
+    for k in 0..cells {
         edge(local(k, 0), local(k + 1, 0));
-        edge(local(k, CELLS), local(k + 1, CELLS));
+        edge(local(k, cells), local(k + 1, cells));
         edge(local(0, k), local(0, k + 1));
-        edge(local(CELLS, k), local(CELLS, k + 1));
+        edge(local(cells, k), local(cells, k + 1));
     }
 }
 

@@ -349,6 +349,34 @@ impl Creatures {
         self.library.draw_look(r, camera, model, &anim, e.pos, e.rot, Look { race: race.name(), height, width }, tint, items, light)
     }
 
+    /// Draws one of the world's people going about their day, dressed for their trade.
+    pub fn draw_person(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, npc: &worldgen::society::Npc, dt: f32, light: Option<f32>) -> bool {
+        let pick = npc.id.0 as usize;
+        let (model, items): (&str, &[&str]) = match npc.occupation.as_str() {
+            "guard" | "soldier of the Host" => ("Knight", &["1H_Sword", "Round_Shield"]),
+            "ruler" | "leader" => ("Knight", &[]),
+            "innkeeper" | "brewer" | "minstrel" => ("Barbarian", &["Mug"]),
+            "priest" | "healer" => ("Mage", &["2H_Staff"]),
+            "scholar" => ("Mage", &["Spellbook_open"]),
+            "hunter" => ("Rogue", &["1H_Crossbow"]),
+            "thief" => ("Rogue_Hooded", &[]),
+            "merchant" | "weaver" | "baker" => ("Rogue", &[]),
+            _ => (["Barbarian", "Rogue", "Barbarian"][pick % 3], &[]),
+        };
+        if !self.library.models.contains_key(model) {
+            return false;
+        }
+        let moves = Moves { idle: if pick % 2 == 0 { "Idle" } else { "Unarmed_Idle" }, walk: "Walking_B", ..MOVES };
+        let anim = self.animate_with(e, model, moves, dt).clone();
+        let race = sim_race(npc.race);
+        let def = worldgen::society::data::race(npc.race);
+        let k = ((pick.wrapping_mul(2654435761) >> 8) % 1000) as f32 / 1000.0;
+        let height = def.height.0 + (def.height.1 - def.height.0) * (0.25 + 0.5 * k);
+        let (_, width) = race.build();
+        let width = width * (0.92 + 0.16 * ((pick * 7919 % 100) as f32 / 100.0));
+        self.library.draw_look(r, camera, model, &anim, e.pos, e.rot, Look { race: race.name(), height, width }, Vec4::ONE, items, light)
+    }
+
     /// Draws a skeleton with its rigged model. False if the model is missing (the caller then uses the old one).
     fn draw_rigged_skeleton(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32, light: Option<f32>) -> bool {
         let (model, items, height) = skeleton_look(kind);
@@ -491,5 +519,15 @@ impl Creatures {
             r.draw(camera, self.eyes, world, base * upper, Vec3::splat(scale * glow), Vec4::ONE);
         }
         true
+    }
+}
+
+fn sim_race(id: worldgen::society::RaceId) -> Race {
+    match worldgen::society::data::race(id).id.as_str() {
+        "dwarf" => Race::Dwarf,
+        "elf" => Race::Elf,
+        "orc" | "hellborn" => Race::Orc,
+        "goblin" => Race::Goblin,
+        _ => Race::Human,
     }
 }

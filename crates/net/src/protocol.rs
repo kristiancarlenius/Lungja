@@ -1,7 +1,7 @@
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// What a player chose at character creation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -31,7 +31,34 @@ pub enum ClientMsg {
     /// Put on an armor piece, or take off whatever is worn in that armor slot.
     Wear { slot: u8, item: Option<u16> },
     Dodge,
+    /// Start a conversation with a person.
+    Talk { entity: u64 },
+    /// What the person chose to do after their last line, from the talking player's model. The host decides.
+    Said { entity: u64, acts: Vec<TalkAct> },
+    /// The conversation is over; `memory` is the person's note about it, which may come a little later.
+    TalkEnd { entity: u64, memory: Option<String> },
     Goodbye,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TalkAct {
+    /// How much the player's words pleased (+) or offended (-) them, 1 to 5.
+    Opinion(i8),
+    End,
+    /// Will not talk to this player for a while.
+    Refuse,
+    Flee,
+    Attack,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum TalkEvent {
+    /// The person will talk: their opinion of the player and what they remember of earlier talks.
+    Opened { entity: u64, npc: u32, opinion: i16, memories: Vec<String> },
+    Refused { entity: u64, reason: String },
+    /// The host ended it: the player walked off, or the person fled or attacked.
+    Closed { entity: u64 },
+    Opinion { entity: u64, opinion: i16 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,6 +71,7 @@ pub enum ServerMsg {
     /// Velocity change for the local player, for knockback.
     Impulse(Vec3),
     Event(GameEvent),
+    Talk(TalkEvent),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +160,8 @@ pub const FLAG_MOVING: u16 = 256;
 pub const FLAG_BURROW: u16 = 512;
 /// Rushing at its target (assassins, charging beasts).
 pub const FLAG_DASH: u16 = 1024;
+/// A person in a conversation.
+pub const FLAG_TALKING: u16 = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EntityKind {
@@ -141,6 +171,8 @@ pub enum EntityKind {
     Creature(CreatureKind),
     Projectile(ProjectileKind),
     Chest,
+    /// A named person of the world (index into the society's characters).
+    Person(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

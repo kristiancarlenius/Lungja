@@ -267,110 +267,237 @@ struct Surf {
     color: vec3<f32>,
     spec: f32,
     glow: vec3<f32>,
+    /// Height of the surface detail in meters, turned into lighting relief after the material is worked out.
+    h: f32,
 };
 
-fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec3<f32>, ln: vec3<f32>) -> Surf {
+/// Running bond of bricks or blocks: x is the distance to the nearest joint in meters, y an id per brick, z its row.
+fn bond(uv: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
+    var b = uv / size;
+    let row = floor(b.y);
+    b.x += row * 0.5 + (hash2(vec2<f32>(row, 3.1)) - 0.5) * 0.2;
+    let f = fract(b);
+    let e = min(min(f.x, 1.0 - f.x) * size.x, min(f.y, 1.0 - f.y) * size.y);
+    return vec3<f32>(e, hash2(floor(b)), row);
+}
+
+/// A thin wandering crack where `p` crosses a noise contour; 1 on the crack.
+fn crack(p: vec2<f32>, width: f32) -> f32 {
+    let v = abs(vnoise(p) + vnoise(p * 2.1 + 3.7) * 0.5 - 0.75);
+    return 1.0 - smoothstep(0.0, width, v);
+}
+
+/// Moss growing on top of things and in hollows: 0 to 1.
+fn moss_amount(world: vec3<f32>, n: vec3<f32>, hollow: f32) -> f32 {
+    let spots = smoothstep(0.52, 0.72, fbm(world.xz * 0.6 + world.y * 0.9));
+    return clamp(spots * (smoothstep(0.1, 0.7, n.y) * 0.8 + hollow), 0.0, 1.0);
+}
+
+fn moss_color(world: vec3<f32>) -> vec3<f32> {
+    return mix(vec3<f32>(0.16, 0.26, 0.07), vec3<f32>(0.3, 0.38, 0.12), vnoise(world.xz * 6.0 + world.y * 3.0));
+}
+
+/// Weathering for building surfaces: broad uneven tone, rain streaks running down, grime near the ground.
+fn weather(c: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    var out = c * (0.92 + 0.16 * fbm(world.xz * 0.15 + world.y * 0.2));
+    if (abs(n.y) < 0.6) {
+        let streak = smoothstep(0.55, 0.85, vnoise(vec2<f32>((world.x + world.z) * 3.0, world.y * 0.25)));
+        out *= 1.0 - 0.13 * streak;
+        out *= mix(0.72, 1.0, smoothstep(-0.1, 1.1, local.y + 0.25 * fbm(world.xz * 2.0)));
+    }
+    return out;
+}
+
+/// `far` is 0 close up and 1 in the distance: fine detail fades out there so it does not shimmer.
+fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec3<f32>, ln: vec3<f32>, far: f32) -> Surf {
+    let near = 1.0 - far;
     var s: Surf;
     s.color = base;
     s.spec = 0.0;
     s.glow = vec3<f32>(0.0);
+    s.h = 0.0;
     let uv = planar(local, ln);
     switch mat {
-        case 1u: { // grass: mottled with patches of darker and yellower blades and the odd flower
-            let m = fbm(world.xz * 0.35);
-            s.color = base * (0.82 + 0.32 * m) * mix(vec3<f32>(1.0), vec3<f32>(1.08, 1.04, 0.85), smoothstep(0.55, 0.8, vnoise(world.xz * 0.07)));
-            // The odd tiny flower: a round dot in a few cells.
-            let fp = world.xz * 6.0;
+        case 1u: { // grass: tufts, tones at several scales, dry patches, clover, bare spots, the odd flower
+            let p = world.xz;
+            let broad = fbm(p * 0.045);
+            let meso = fbm(p * 0.35);
+            let micro = vnoise(p * 7.0);
+            let blades = vnoise(vec2<f32>(p.x * 31.0 + p.y * 13.0, p.y * 29.0 - p.x * 11.0));
+            var c = base * (0.8 + 0.26 * broad) * (0.86 + 0.22 * meso) * (1.0 + (blades - 0.5) * 0.18 * near);
+            let dry = smoothstep(0.58, 0.78, vnoise(p * 0.08 + 4.0));
+            c = mix(c, c * vec3<f32>(1.25, 1.12, 0.62), dry * 0.75);
+            let clover = smoothstep(0.62, 0.72, vnoise(p * 0.9 + 11.0));
+            c = mix(c, base * vec3<f32>(0.62, 0.8, 0.55), clover * 0.6);
+            let bare = smoothstep(0.72, 0.82, fbm(p * 0.25 + 7.0) * 0.75 + micro * 0.25 * near);
+            c = mix(c, vec3<f32>(0.33, 0.27, 0.18) * (0.85 + 0.3 * micro * near), bare * 0.8);
+            s.h = (meso * 0.05 + blades * 0.025) * (1.0 - bare) + micro * 0.01;
+            let fp = p * 6.0;
             let cell = floor(fp);
             let centre = cell + 0.5 + (vec2<f32>(hash2(cell + 1.7), hash2(cell + 9.1)) - 0.5) * 0.5;
-            if (hash2(cell) > 0.985 && length(fp - centre) < 0.16) {
-                s.color = mix(vec3<f32>(0.95, 0.9, 0.55), vec3<f32>(0.85, 0.6, 0.85), hash2(cell + 5.0));
+            if (hash2(cell) > 0.985 && length(fp - centre) < 0.16 && bare < 0.3 && far < 0.5) {
+                c = mix(vec3<f32>(0.95, 0.9, 0.55), vec3<f32>(0.85, 0.6, 0.85), hash2(cell + 5.0));
+                s.h += 0.02;
+            }
+            s.color = c;
+        }
+        case 2u: { // dirt: pebbles poking out, ruts and clods, damp darker patches
+            let p = world.xz;
+            let pebbles = cells(p * 4.0);
+            let stone = step(0.78, pebbles.y) * smoothstep(0.0, 0.25, pebbles.x) * near;
+            let lumps = fbm(p * 1.3);
+            var c = base * (0.75 + 0.4 * lumps) * (1.0 + (vnoise(p * 9.0) - 0.5) * 0.15 * near);
+            c = mix(c, mix(base, vec3<f32>(0.4, 0.38, 0.35), 0.5) * (0.85 + 0.3 * pebbles.y), stone * 0.8);
+            let damp = smoothstep(0.6, 0.75, vnoise(p * 0.2 + 2.0));
+            c *= 1.0 - 0.25 * damp;
+            s.color = c;
+            s.h = lumps * 0.04 + stone * 0.02 + vnoise(p * 9.0) * 0.008;
+        }
+        case 3u: { // sand: wind ripples, finer grains, shells and pebbles here and there
+            let p = world.xz;
+            let r = sin(dot(p, vec2<f32>(0.8, 0.6)) * 5.0 + fbm(p * 0.3) * 6.0);
+            s.color = base * (0.93 + 0.07 * r) * (0.9 + 0.14 * vnoise(p * 2.0)) * (0.95 + 0.08 * hash2(floor(p * 40.0)));
+            s.h = r * 0.012 + fbm(p * 0.5) * 0.04;
+            if (hash2(floor(p * 3.0)) > 0.985) {
+                s.color *= vec3<f32>(1.1, 1.05, 1.0);
+                s.h += 0.01;
             }
         }
-        case 2u: { // dirt with pebbles
-            s.color = base * (0.8 + 0.35 * fbm(world.xz * 0.9));
-            if (hash2(floor(world.xz * 7.0)) > 0.94) {
-                s.color *= 0.7;
-            }
-        }
-        case 3u: { // sand with wind ripples
-            let r = sin(dot(world.xz, vec2<f32>(0.8, 0.6)) * 5.0 + fbm(world.xz * 0.3) * 6.0);
-            s.color = base * (0.94 + 0.06 * r) * (0.92 + 0.12 * vnoise(world.xz * 2.0));
-        }
-        case 4u: { // snow: bright, glittering
-            s.color = base * (0.95 + 0.08 * fbm(world.xz * 0.5));
+        case 4u: { // snow: soft drifts, glittering
+            let p = world.xz;
+            s.color = base * (0.94 + 0.08 * fbm(p * 0.5));
+            s.h = fbm(p * 0.4) * 0.12 + vnoise(p * 3.0) * 0.01;
             s.spec = 0.25;
-            if (hash3(floor(world * 30.0)) > 0.996) {
+            if (hash3(floor(world * 30.0)) > 0.996 && far < 0.3) {
                 s.glow = vec3<f32>(0.6) * max(g.sun_dir.y, 0.0);
             }
         }
-        case 5u: { // swamp mud with puddles and slimy patches
-            let wet = smoothstep(0.55, 0.62, fbm(world.xz * 0.12));
-            s.color = base * (0.7 + 0.35 * fbm(world.xz * 0.6));
-            s.color = mix(s.color, vec3<f32>(0.2, 0.28, 0.1), smoothstep(0.6, 0.75, vnoise(world.xz * 0.4 + 9.0)) * 0.6);
+        case 5u: { // swamp mud: lumpy, puddles lying flat and shining, slime
+            let p = world.xz;
+            let wet = smoothstep(0.55, 0.62, fbm(p * 0.12));
+            let lumps = fbm(p * 0.8);
+            s.color = base * (0.7 + 0.35 * fbm(p * 0.6));
+            s.color = mix(s.color, vec3<f32>(0.2, 0.28, 0.1), smoothstep(0.6, 0.75, vnoise(p * 0.4 + 9.0)) * 0.6);
             s.color = mix(s.color, vec3<f32>(0.05, 0.08, 0.06), wet);
             s.spec = 0.15 + wet * 0.85;
+            s.h = lumps * 0.05 * (1.0 - wet);
         }
-        case 6u: { // rock: strata along the height and cracks
+        case 6u: { // rock: strata, blocky fractures, chips, lichen and moss
+            let pp = planar(world, n);
             let band = sin(world.y * 2.3 + fbm(world.xz * 0.08) * 5.0) * 0.5 + 0.5;
-            let crack = cells(planar(world, n) * 1.3);
-            s.color = base * (0.78 + 0.3 * band) * (0.9 + 0.2 * crack.y) * (0.9 + 0.15 * vnoise(world.xz * 0.5 + world.y));
-            let broken = smoothstep(0.45, 0.7, vnoise(world.xz * 0.35 + world.y * 0.2));
-            s.color *= mix(1.0 - 0.14 * broken, 1.0, smoothstep(0.0, 0.035, crack.x));
+            let c = cells(pp * 1.3);
+            var col = base * (0.76 + 0.3 * band) * (0.88 + 0.22 * c.y) * (0.9 + 0.15 * vnoise(world.xz * 0.5 + world.y));
+            let joint = smoothstep(0.0, 0.06, c.x);
+            col *= mix(0.55, 1.0, joint);
+            let fine = crack(pp * 3.0, 0.03) * near;
+            col *= 1.0 - 0.3 * fine;
+            let lichen = smoothstep(0.7, 0.78, vnoise(pp * 2.5 + 5.0)) * near;
+            col = mix(col, vec3<f32>(0.62, 0.62, 0.38), lichen * 0.5);
+            let m = moss_amount(world, n, 0.0);
+            s.color = mix(col, moss_color(world), m * 0.85);
+            s.h = joint * (0.08 + 0.06 * c.y) + band * 0.03 + fbm(pp * 4.0) * 0.02 - fine * 0.015 + m * 0.01;
         }
-        case 7u: { // bricks in running bond
-            var b = uv / vec2<f32>(0.26, 0.085);
-            let row = floor(b.y);
-            b.x += row * 0.5;
-            let f = fract(b);
-            let mortar = f.x < 0.06 || f.y < 0.14;
-            let id = hash2(floor(b));
-            if (mortar) {
-                s.color = vec3<f32>(0.68, 0.64, 0.57) * (0.9 + 0.1 * vnoise(uv * 20.0));
-            } else {
-                s.color = base * (0.78 + 0.38 * id) * vec3<f32>(1.0, 0.94 + 0.1 * hash2(floor(b) + 7.0), 0.92) * (0.92 + 0.1 * vnoise(uv * 30.0));
-            }
+        case 7u: { // bricks: proud and sunken bricks, chipped edges, burnt and pale ones, salt stains, moss in the joints
+            let b = bond(uv, vec2<f32>(0.26, 0.085));
+            let face = smoothstep(0.004, 0.014, b.x);
+            let chip = step(0.78, vnoise(uv * 35.0)) * (1.0 - smoothstep(0.01, 0.03, b.x));
+            var brick = base * (0.74 + 0.42 * b.y);
+            brick *= mix(vec3<f32>(1.0), vec3<f32>(0.62, 0.5, 0.45), step(0.9, hash2(vec2<f32>(b.y * 31.0, 1.0))));
+            brick *= mix(vec3<f32>(1.0), vec3<f32>(1.2, 1.12, 1.0), step(0.85, hash2(vec2<f32>(b.y * 17.0, 2.0))));
+            brick *= 0.9 + 0.12 * vnoise(uv * 30.0);
+            let salt = smoothstep(0.62, 0.8, fbm(vec2<f32>(uv.x * 2.0, uv.y * 0.8)));
+            brick = mix(brick, vec3<f32>(0.85, 0.82, 0.76), salt * 0.35);
+            let mortar = vec3<f32>(0.62, 0.58, 0.52) * (0.85 + 0.15 * vnoise(uv * 25.0));
+            var c = mix(mortar * 0.8, brick, face);
+            c *= 1.0 - 0.35 * chip;
+            let m = moss_amount(world, n, (1.0 - face) * 0.6);
+            c = mix(c, moss_color(world), m * 0.7);
+            s.color = weather(c, world, local, n);
+            s.h = face * (0.012 + (hash2(vec2<f32>(b.y * 7.0, 5.0)) - 0.4) * 0.012) - chip * 0.008 + vnoise(uv * 40.0) * 0.002;
         }
-        case 8u: { // stone wall: irregular blocks set in mortar
-            let c = cells(uv * vec2<f32>(2.2, 3.4));
-            s.color = base * (0.72 + 0.45 * c.y) * (0.9 + 0.15 * vnoise(uv * 12.0));
-            s.color = mix(vec3<f32>(0.28, 0.26, 0.23), s.color, smoothstep(0.02, 0.07, c.x));
+        case 8u: { // stone wall: irregular stones bulging out of deep mortar, each its own tint, some cracked, lichen, moss
+            let c = cells(uv * vec2<f32>(2.0, 3.0));
+            let bulge = smoothstep(0.0, 0.3, c.x);
+            let tint = mix(vec3<f32>(1.06, 1.0, 0.92), vec3<f32>(0.92, 0.97, 1.05), hash2(vec2<f32>(c.y * 13.0, 1.0)));
+            var stone = base * tint * (0.68 + 0.5 * c.y) * (0.88 + 0.18 * vnoise(uv * 11.0));
+            let cracked = step(0.75, hash2(vec2<f32>(c.y * 5.0, 2.0)));
+            let fine = crack(uv * 5.0 + c.y * 10.0, 0.025) * cracked;
+            stone *= 1.0 - 0.45 * fine;
+            let lichen = smoothstep(0.74, 0.8, vnoise(uv * 4.0 + c.y * 3.0));
+            stone = mix(stone, vec3<f32>(0.7, 0.7, 0.5), lichen * 0.5);
+            let mortar = vec3<f32>(0.3, 0.28, 0.25) * (0.8 + 0.3 * vnoise(uv * 20.0));
+            var col = mix(mortar, stone, smoothstep(0.02, 0.08, c.x));
+            let m = moss_amount(world, n, (1.0 - bulge) * 0.5 + smoothstep(0.6, 0.0, local.y) * 0.5);
+            col = mix(col, moss_color(world), m * 0.75);
+            s.color = weather(col, world, local, n);
+            s.h = bulge * (0.035 + 0.03 * hash2(vec2<f32>(c.y * 3.0, 4.0))) + vnoise(uv * 14.0) * 0.006 - fine * 0.01;
         }
-        case 9u: { // wood: grain and plank seams
+        case 9u: { // wood: raised grain, sunken plank seams, knots, nail heads, grey weathering
             var w = uv;
             if (abs(ln.y) <= 0.7) {
                 w = uv.yx;
             }
-            let grain = sin(w.x * 3.0 + fbm(vec2<f32>(w.x * 2.0, w.y * 26.0)) * 7.0) * 0.5 + 0.5;
-            s.color = base * (0.8 + 0.3 * grain) * (0.9 + 0.15 * vnoise(vec2<f32>(w.x * 0.8, w.y * 40.0)));
-            if (fract(w.y / 0.2) < 0.04) {
-                s.color *= 0.6;
-            }
+            let plank = floor(w.y / 0.2);
+            let along = w.x + hash2(vec2<f32>(plank, 1.0)) * 7.0;
+            let grain = sin(along * 3.0 + fbm(vec2<f32>(along * 2.0, w.y * 26.0)) * 7.0) * 0.5 + 0.5;
+            var c = base * (0.78 + 0.3 * grain) * (0.9 + 0.15 * vnoise(vec2<f32>(along * 0.8, w.y * 40.0)));
+            c *= 0.9 + 0.2 * hash2(vec2<f32>(plank, 4.0));
+            let fy = fract(w.y / 0.2);
+            let seam = 1.0 - smoothstep(0.0, 0.05, min(fy, 1.0 - fy));
+            let kp = vec2<f32>(along * 1.5, w.y * 5.0);
+            let kc = floor(kp);
+            let kd = length((fract(kp) - 0.5) * vec2<f32>(1.0, 2.2));
+            let knot = step(0.88, hash2(kc)) * (1.0 - smoothstep(0.08, 0.22, kd));
+            c *= 1.0 - 0.45 * knot;
+            let grey = smoothstep(0.5, 0.75, fbm(world.xz * 0.3 + world.y * 0.5));
+            c = mix(c, vec3<f32>(luma(c)) * vec3<f32>(1.0, 0.98, 0.95) * 1.1, grey * 0.35);
+            c *= 1.0 - 0.5 * seam;
+            let nail = 1.0 - smoothstep(0.012, 0.02, length(vec2<f32>(fract(along * 1.25) - 0.5, (fy - 0.5) * 0.2) * vec2<f32>(0.8, 1.0)));
+            c = mix(c, vec3<f32>(0.18, 0.17, 0.16), nail * step(0.7, hash2(vec2<f32>(floor(along * 1.25), plank))));
+            s.color = c;
+            s.h = grain * 0.002 - seam * 0.006 + knot * 0.002;
         }
-        case 10u: { // thatch: straws running down the roof
-            let straw = hash2(vec2<f32>(floor(uv.x * 40.0), floor(uv.y * 2.0)));
-            s.color = base * (0.72 + 0.45 * straw) * (0.85 + 0.2 * fbm(uv * 3.0));
-            if (fract(uv.y * 2.5) < 0.12) {
-                s.color *= 0.75;
-            }
+        case 10u: { // thatch: layered clumps of straw, darker wet streaks, moss
+            let row = floor(uv.y * 2.5);
+            let fy = fract(uv.y * 2.5);
+            let straw = hash2(vec2<f32>(floor(uv.x * 40.0 + hash2(vec2<f32>(row, 1.0)) * 10.0), row));
+            var c = base * (0.7 + 0.45 * straw) * (0.82 + 0.25 * fbm(uv * 3.0));
+            c *= mix(0.68, 1.0, smoothstep(0.0, 0.3, fy));
+            let wet = smoothstep(0.6, 0.85, vnoise(vec2<f32>(uv.x * 1.5, uv.y * 0.3)));
+            c *= 1.0 - 0.25 * wet;
+            let m = moss_amount(world, vec3<f32>(0.0, 1.0, 0.0), 0.0) * 0.4;
+            s.color = mix(c, moss_color(world) * 0.9, m);
+            s.h = fy * 0.04 + straw * 0.008 + fbm(uv * 6.0) * 0.01;
         }
-        case 11u: { // slate shingles in rows
+        case 11u: { // slate shingles: overlapping rows, chipped corners, lichen and moss
             var t = uv / vec2<f32>(0.3, 0.2);
             t.x += floor(t.y) * 0.5;
             let f = fract(t);
-            s.color = base * (0.8 + 0.3 * hash2(floor(t))) * mix(0.55, 1.0, smoothstep(0.0, 0.25, f.y));
-            if (f.x < 0.04) {
-                s.color *= 0.6;
-            }
-            s.spec = 0.2;
+            let id = hash2(floor(t));
+            var c = base * (0.78 + 0.32 * id) * mix(0.5, 1.0, smoothstep(0.0, 0.25, f.y));
+            let side = 1.0 - smoothstep(0.0, 0.04, min(f.x, 1.0 - f.x));
+            c *= 1.0 - 0.4 * side;
+            let chip = step(0.8, hash2(floor(t) + 3.0)) * step(0.85, f.y) * step(0.7, f.x);
+            let lichen = smoothstep(0.7, 0.78, vnoise(uv * 3.0 + id * 4.0));
+            c = mix(c, vec3<f32>(0.64, 0.66, 0.44), lichen * 0.5);
+            let m = moss_amount(world, vec3<f32>(0.0, 1.0, 0.0), 0.0) * 0.25;
+            s.color = mix(c, moss_color(world), m);
+            s.spec = 0.2 * (1.0 - m);
+            s.h = f.y * 0.012 - side * 0.004 - chip * 0.012;
         }
-        case 12u: { // cloth weave
+        case 12u: { // cloth: weave, folds, a little grime
             let wv = sin(uv.x * 260.0) * sin(uv.y * 260.0);
-            s.color = base * (0.92 + 0.08 * wv) * (0.93 + 0.1 * vnoise(uv * 4.0));
+            let fold = fbm(vec2<f32>(uv.x * 1.5, uv.y * 4.0));
+            s.color = base * (0.92 + 0.08 * wv) * (0.88 + 0.2 * fold) * (0.93 + 0.1 * vnoise(uv * 4.0));
+            s.h = fold * 0.02 + wv * 0.0006;
         }
-        case 13u: { // metal
-            s.color = base * (0.85 + 0.2 * vnoise(uv * 6.0));
+        case 13u: { // metal: dents, scratches, a duller patina in places
+            let dents = cells(uv * 3.0);
+            let scratch = crack(vec2<f32>(uv.x * 20.0, uv.y * 3.0), 0.02);
+            s.color = base * (0.85 + 0.2 * vnoise(uv * 6.0)) * (1.0 + 0.25 * scratch);
+            s.color = mix(s.color, s.color * vec3<f32>(0.8, 0.85, 0.82), smoothstep(0.6, 0.8, fbm(uv * 1.5)));
             s.spec = 0.9;
+            s.h = smoothstep(0.0, 0.3, dents.x) * 0.002 - scratch * 0.0008;
         }
         case 14u: { // glass: reflects the sky, glows warm at night as if lit inside
             let v = normalize(-(world - g.camera.xyz));
@@ -380,21 +507,44 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
             let night = smoothstep(0.15, -0.1, g.sun_dir.y);
             s.glow = vec3<f32>(1.0, 0.66, 0.3) * night * (0.55 + 0.35 * hash2(floor(world.xz * 0.5)));
         }
-        case 15u: { // bark: vertical furrows, birch gets dark marks
-            let furrow = fbm(vec2<f32>(atan2(local.z, local.x) * 3.0, local.y * 1.2));
-            s.color = base * (0.68 + 0.5 * furrow);
-            if (luma(base) > 0.55 && vnoise(vec2<f32>(atan2(local.z, local.x) * 2.0, local.y * 9.0)) > 0.72) {
-                s.color = vec3<f32>(0.12, 0.11, 0.1);
+        case 15u: { // bark: deep furrows running up the trunk, ridges, birch gets dark marks
+            // Face coordinates, not the mesh origin: trees merged into terrain meshes share one origin.
+            let furrow = fbm(vec2<f32>(uv.x * 5.0, uv.y * 0.6));
+            let ridges = abs(sin(uv.x * 18.0 + fbm(vec2<f32>(uv.x * 2.0, uv.y * 0.4)) * 4.0));
+            var c = base * (0.62 + 0.5 * furrow) * (0.8 + 0.25 * ridges * near);
+            if (luma(base) > 0.55 && vnoise(vec2<f32>(uv.x * 3.0, uv.y * 9.0)) > 0.72) {
+                c = vec3<f32>(0.12, 0.11, 0.1);
             }
+            s.color = c;
+            s.h = ridges * 0.02 * near + furrow * 0.02;
         }
-        case 16u: { // leaves: clumps of lighter and darker green
-            s.color = base * (0.78 + 0.4 * vnoise(local.xz * 2.5 + local.y * 1.7));
+        case 16u: { // leaves: clumps of lighter and darker leaves, sunlit tips
+            let p = local.xz * 2.5 + local.y * 1.7;
+            let clump = vnoise(p);
+            let leaf = vnoise(p * 4.0 + 1.3);
+            s.color = base * (0.72 + 0.4 * clump) * (0.85 + 0.25 * leaf) * mix(vec3<f32>(1.0), vec3<f32>(1.12, 1.1, 0.8), smoothstep(0.7, 0.9, leaf) * 0.6);
+            s.h = clump * 0.12 + leaf * 0.04;
         }
         case 17u: { // moss on the ground
-            s.color = base * (0.75 + 0.45 * fbm(world.xz * 1.6));
+            s.color = base * (0.72 + 0.45 * fbm(world.xz * 1.6)) * (0.9 + 0.15 * vnoise(world.xz * 12.0));
+            s.h = fbm(world.xz * 1.6) * 0.04 + vnoise(world.xz * 12.0) * 0.008;
         }
-        case 18u: { // plaster: mottled, dirtier near the ground
-            s.color = base * (0.93 + 0.08 * fbm(uv * 1.5)) * mix(0.82, 1.0, smoothstep(0.0, 1.2, local.y + 1.5));
+        case 18u: { // plaster: uneven, cracked, stained by rain, fallen away in patches to show the bricks behind
+            let fall = smoothstep(0.75, 0.78, fbm(uv * 1.3 + 3.0) + smoothstep(0.8, 0.0, local.y) * 0.1);
+            var c = base * (0.92 + 0.09 * fbm(uv * 1.5)) * (0.95 + 0.05 * vnoise(uv * 30.0));
+            let cr = crack(uv * 1.8, 0.018) * smoothstep(0.45, 0.6, vnoise(uv * 0.7 + 8.0));
+            c *= 1.0 - 0.4 * cr;
+            var hh = fbm(uv * 2.0) * 0.006 - cr * 0.004;
+            if (fall > 0.0) {
+                let b = bond(uv, vec2<f32>(0.26, 0.085));
+                let brick = vec3<f32>(0.6, 0.32, 0.23) * (0.75 + 0.4 * b.y);
+                let under = mix(vec3<f32>(0.5, 0.46, 0.4), brick, smoothstep(0.004, 0.012, b.x));
+                c = mix(c, under, fall);
+                hh = mix(hh, -0.012 + smoothstep(0.004, 0.012, b.x) * 0.006, fall);
+                c *= mix(1.0, 0.75, (1.0 - smoothstep(0.75, 0.82, fbm(uv * 1.3 + 3.0))) * fall);
+            }
+            s.color = weather(c, world, local, n);
+            s.h = hh;
         }
         case 20u: { // dwarven stonework: inlaid tiles on floors, big ashlar with carved chevron bands on walls
             if (abs(ln.y) > 0.7) {
@@ -406,7 +556,9 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
                 col *= mix(0.93, 1.07, step(0.5, fract((id.x + id.y) * 0.5)));
                 let d = abs(f.x - 0.5) + abs(f.y - 0.5);
                 col = mix(col, col * 1.22, 1.0 - smoothstep(0.0, 0.03, abs(d - 0.3)));
-                s.color = mix(col * 0.45, col, smoothstep(0.0, 0.03, joint));
+                let wear = crack(world.xz * 1.2, 0.02) * 0.6;
+                s.color = mix(col * 0.45, col, smoothstep(0.0, 0.03, joint)) * (1.0 - 0.25 * wear);
+                s.h = smoothstep(0.0, 0.05, joint) * 0.01 - wear * 0.003;
             } else {
                 var b = uv / vec2<f32>(1.5, 0.75);
                 let row = floor(b.y);
@@ -414,13 +566,16 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
                 let f = fract(b);
                 let id = floor(b);
                 var col = base * (0.84 + 0.2 * hash2(id)) * (0.92 + 0.1 * vnoise(uv * 4.0));
+                var groove = 0.0;
                 if (fract(row / 4.0) > 0.7) {
                     let zig = abs(fract(uv.x / 0.75) - 0.5) * 2.0;
-                    let groove = 1.0 - smoothstep(0.0, 0.06, abs(f.y - (0.2 + 0.6 * zig)));
+                    groove = 1.0 - smoothstep(0.0, 0.06, abs(f.y - (0.2 + 0.6 * zig)));
                     col *= 1.0 - 0.38 * groove;
                 }
                 let joint = min(min(f.x, 1.0 - f.x) * 2.0, min(f.y, 1.0 - f.y));
-                s.color = mix(col * 0.5, col, smoothstep(0.0, 0.035, joint));
+                let chips = crack(uv * 2.0 + id, 0.02);
+                s.color = mix(col * 0.5, col, smoothstep(0.0, 0.035, joint)) * (1.0 - 0.3 * chips);
+                s.h = smoothstep(0.0, 0.05, joint) * 0.02 - groove * 0.01 - chips * 0.004;
             }
         }
         case 21u: { // lava: a dark crust broken by glowing cracks, creeping along; falls run downwards
@@ -434,43 +589,54 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
             let glow = mix(vec3<f32>(1.0, 0.22, 0.02), vec3<f32>(1.0, 0.75, 0.25), smoothstep(0.65, 0.95, crust));
             s.color = vec3<f32>(0.1, 0.04, 0.03);
             s.glow = glow * (0.35 + 1.7 * hot) * (0.88 + 0.12 * sin(t * 2.0 + crust * 6.0));
+            s.h = (1.0 - hot) * 0.05;
         }
-        case 22u: { // marble: faint mottling, thin grey veins, a soft polish
+        case 22u: { // marble: faint mottling, thin grey veins, a soft polish, the odd chip
             let q = uv * 0.9;
             let v = abs(sin(q.x * 2.3 + q.y * 1.1 + fbm(q * 1.4) * 6.0));
             let vein = 1.0 - smoothstep(0.0, 0.05, v);
-            s.color = base * (0.95 + 0.06 * fbm(q * 3.0)) * (1.0 - 0.22 * vein);
+            let chip = step(0.86, vnoise(uv * 6.0)) * 0.5;
+            s.color = base * (0.95 + 0.06 * fbm(q * 3.0)) * (1.0 - 0.22 * vein) * (1.0 - 0.08 * chip);
             s.spec = 0.25;
+            s.h = -vein * 0.0008 - chip * 0.003;
         }
-        case 23u: { // hide: skins of different tones sewn together, dark stitched seams
+        case 23u: { // hide: skins of different tones sewn together, raised seams, wrinkles
             let c = cells(uv * 0.8);
-            s.color = base * (0.82 + 0.3 * c.y) * (0.86 + 0.22 * fbm(uv * 3.5 + c.y * 9.0));
+            let wr = fbm(uv * 3.5 + c.y * 9.0);
+            s.color = base * (0.82 + 0.3 * c.y) * (0.86 + 0.22 * wr);
             let seam = 1.0 - smoothstep(0.02, 0.07, c.x);
             let stitch = step(0.5, fract((uv.x + uv.y) * 10.0));
             s.color *= 1.0 - seam * (0.3 + 0.3 * stitch);
             s.spec = 0.06;
+            s.h = wr * 0.012 + seam * 0.004;
         }
-        case 24u: { // logs: rough bark furrowed along the log, paler where it is worn
+        case 24u: { // logs: rough bark furrowed along the log, paler where it is worn, knots
             let furrow = fbm(vec2<f32>(uv.x * 7.0, uv.y * 0.7));
-            s.color = base * (0.6 + 0.55 * furrow) * (0.92 + 0.12 * vnoise(uv * 2.0));
+            let knot = step(0.9, hash2(floor(vec2<f32>(uv.x * 3.0, uv.y * 1.2)))) * (1.0 - smoothstep(0.1, 0.3, length(fract(vec2<f32>(uv.x * 3.0, uv.y * 1.2)) - 0.5)));
+            s.color = base * (0.58 + 0.55 * furrow) * (0.92 + 0.12 * vnoise(uv * 2.0)) * (1.0 - 0.4 * knot);
+            s.h = furrow * 0.025 + knot * 0.01;
         }
-        case 25u: { // rusty tin: dull metal eaten by orange rust in patches and streaks
+        case 25u: { // rusty tin: dull metal eaten by orange rust in patches and streaks, flaking
             let r = smoothstep(0.4, 0.7, fbm(uv * 2.5) + 0.25 * fbm(vec2<f32>(uv.x * 8.0, uv.y * 1.5)));
-            s.color = mix(base * (0.85 + 0.2 * vnoise(uv * 6.0)), vec3<f32>(0.42, 0.2, 0.09), r);
+            s.color = mix(base * (0.85 + 0.2 * vnoise(uv * 6.0)), vec3<f32>(0.42, 0.2, 0.09) * (0.8 + 0.4 * vnoise(uv * 20.0)), r);
             s.spec = 0.5 * (1.0 - r);
+            s.h = r * 0.002 + vnoise(uv * 20.0) * r * 0.002;
         }
-        case 19u: { // cobblestones: rounded setts of varied tone with dark, dirty joints
+        case 19u: { // cobblestones: rounded setts of varied tone with dark, dirty joints, moss between them
             var p = uv;
             if (abs(n.y) > 0.7) {
                 p = world.xz;
             }
             p *= 6.0;
             let c = cells(p);
-            let rounded = smoothstep(0.0, 0.18, c.x);
-            let tone = (0.72 + 0.42 * c.y) * vec3<f32>(1.0, 0.97 + 0.06 * hash2(floor(p) + 3.0), 0.94 + 0.08 * c.y);
-            s.color = base * tone * (0.86 + 0.14 * rounded) * (0.9 + 0.14 * vnoise(p * 5.0));
-            s.color = mix(base * vec3<f32>(0.38, 0.35, 0.3), s.color, smoothstep(0.02, 0.07, c.x));
+            let rounded = smoothstep(0.0, 0.22, c.x);
+            let tone = (0.7 + 0.44 * c.y) * vec3<f32>(1.0, 0.97 + 0.06 * hash2(floor(p) + 3.0), 0.94 + 0.08 * c.y);
+            var col = base * tone * (0.86 + 0.14 * rounded) * (0.9 + 0.14 * vnoise(p * 5.0));
+            col = mix(base * vec3<f32>(0.34, 0.31, 0.27), col, smoothstep(0.02, 0.08, c.x));
+            let between = (1.0 - smoothstep(0.02, 0.1, c.x)) * smoothstep(0.55, 0.7, vnoise(p * 0.3));
+            s.color = mix(col, moss_color(world), between * 0.7);
             s.spec = 0.06 * rounded;
+            s.h = rounded * 0.025 + c.y * 0.008;
         }
         default: {}
     }
@@ -484,29 +650,49 @@ fn overlays(s_in: Surf, flags: u32, world: vec3<f32>, n: vec3<f32>) -> Surf {
         let moss = vec3<f32>(0.24, 0.36, 0.11) * (0.75 + 0.5 * vnoise(world.xz * 5.0 + world.y));
         s.color = mix(s.color, moss, amount);
         s.spec *= 1.0 - amount;
+        s.h += amount * 0.01;
     }
     if ((flags & 2u) == 2u) {
         let amount = smoothstep(0.3, 0.6, n.y + (fbm(world.xz * 1.3) - 0.5) * 0.4);
         s.color = mix(s.color, vec3<f32>(0.92, 0.94, 0.98), amount);
         s.spec = mix(s.spec, 0.25, amount);
+        s.h = mix(s.h, fbm(world.xz * 2.0) * 0.02, amount);
     }
     return s;
 }
 
+/// Tilts a face's normal by the slope of a height field over it, from screen space derivatives (the surface
+/// gradient method), so carved and raised detail catches the light. Must run in uniform control flow.
+fn bump(n: vec3<f32>, p: vec3<f32>, h: f32) -> vec3<f32> {
+    let dpx = dpdx(p);
+    let dpy = dpdy(p);
+    let dhx = dpdx(h);
+    let dhy = dpdy(h);
+    let r1 = cross(dpy, n);
+    let r2 = cross(n, dpx);
+    let det = dot(dpx, r1);
+    let grad = sign(det) * (dhx * r1 + dhy * r2);
+    let b = abs(det) * n - grad;
+    return select(n, normalize(b), dot(b, b) > 1e-12);
+}
+
 @fragment
 fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
-    if (i.light > 1.5) {
-        return vec4<f32>(apply_fog(i.color * 1.4, i.rel), 1.0);
-    }
-    let n = normalize(i.normal);
+    let flat_n = normalize(i.normal);
     let world = i.rel + g.camera.xyz;
     let m = u32(i.material + 0.5);
-    var surf = surface(m & 31u, i.color, world, i.local, n, normalize(i.lnormal));
-    surf = overlays(surf, m >> 5u, world, n);
+    let dist = length(i.rel);
+    var surf = surface(m & 31u, i.color, world, i.local, flat_n, normalize(i.lnormal), smoothstep(12.0, 60.0, dist));
+    surf = overlays(surf, m >> 5u, world, flat_n);
+    // Relief fades out with distance, where it would only shimmer.
+    let relief = surf.h * (1.0 - smoothstep(30.0, 75.0, dist));
+    let n = bump(flat_n, i.rel, relief);
+    // Cavities are a little darker: a cheap hint of occlusion.
+    surf.color *= 1.0 - clamp(-relief * 6.0, 0.0, 0.25);
     let indoor = i.light < 0.5;
     var sun = 0.0;
     if (i.light > -0.1) {
-        sun = max(dot(n, g.sun_dir.xyz), 0.0) * sun_visibility(i.rel, n);
+        sun = max(dot(n, g.sun_dir.xyz), 0.0) * sun_visibility(i.rel, flat_n);
     }
     let hemi = mix(mix(g.ground.rgb, g.horizon.rgb, smoothstep(-1.0, 0.0, n.y)), g.zenith.rgb, smoothstep(0.0, 1.0, n.y));
     let ambient = hemi * g.fog.y * mix(0.3, 1.0, i.light);
@@ -518,6 +704,10 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     }
     c += surf.glow;
     c = apply_fog(c, i.rel);
+    // Glowing parts (flames, lantern glass) skip all of the above.
+    if (i.light > 1.5) {
+        c = apply_fog(i.color * 1.4, i.rel);
+    }
     return vec4<f32>(c, 1.0);
 }
 

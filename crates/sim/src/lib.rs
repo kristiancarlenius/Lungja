@@ -1,5 +1,6 @@
 mod ai;
 mod combat;
+mod folk;
 mod host;
 pub mod items;
 pub mod moves;

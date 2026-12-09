@@ -12,6 +12,7 @@ mod hud;
 mod menu;
 mod props;
 mod sky;
+mod talk;
 mod terrain;
 mod theme;
 mod town;

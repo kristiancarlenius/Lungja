@@ -1,0 +1,14 @@
+[package]
+name = "dialog"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+worldgen = { path = "../worldgen" }
+log = "0.4"
+llama-cpp-2 = "0.1.161"
+llama-cpp-sys-2 = "0.1.161"
+
+[features]
+cuda = ["llama-cpp-2/cuda"]
+vulkan = ["llama-cpp-2/vulkan"]

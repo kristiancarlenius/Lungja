@@ -44,7 +44,8 @@ enum Phase {
 
 struct Target {
     entity: u64,
-    label: &'static str,
+    label: String,
+    person: bool,
 }
 
 struct Session {
@@ -88,6 +89,9 @@ struct Session {
     toasts: Vec<Toast>,
     banner: Option<(String, f32)>,
     time: f32,
+    talker: crate::talk::Talker,
+    player_name: String,
+    race: String,
 }
 
 pub struct GameApp {
@@ -297,6 +301,9 @@ impl GameApp {
             toasts: Vec::new(),
             banner: None,
             time: 0.0,
+            talker: crate::talk::Talker::new(),
+            player_name: self.cfg.player_name.clone(),
+            race: self.character.race.clone(),
         }));
     }
 
@@ -330,7 +337,8 @@ impl Session {
 
     fn movement(&mut self, eng: &mut Engine, fly_speed: &mut f32, dt: f32) {
         let input = &eng.input;
-        let dead = self.dead();
+        // Typing in the dialog box moves nobody.
+        let dead = self.dead() || self.talker.busy();
         if eng.mouse_captured() {
             let sens = eng.settings.mouse_sensitivity.to_radians();
             eng.camera.look(input.mouse_delta.x * sens, input.mouse_delta.y * sens);
@@ -338,7 +346,7 @@ impl Session {
                 *fly_speed = (*fly_speed * 1.2f32.powf(input.scroll)).clamp(2.0, 1000.0);
             }
         }
-        if input.pressed(KeyCode::KeyF) {
+        if input.pressed(KeyCode::KeyF) && !dead {
             self.player.flying = !self.player.flying;
         }
 
@@ -430,6 +438,29 @@ impl Session {
         eng.camera.pos = self.player.feet.with_y(eye_y) + DVec3::Y * (height - 0.02 + bob) + shake;
     }
 
+    fn end_talk(&mut self, eng: &mut Engine) {
+        self.talker.close(&mut self.client, &self.map.society, &self.player_name);
+        eng.set_mouse_captured(true);
+    }
+
+    /// Turns the view toward whoever the player is talking to.
+    fn face_speaker(&mut self, eng: &mut Engine, dt: f32) {
+        let Some(c) = &self.talker.convo else { return };
+        let Some(e) = self.entities.iter().find(|e| e.id == c.entity) else { return };
+        let to = e.pos + DVec3::Y * 1.55 - eng.camera.pos;
+        let yaw = yaw_toward(to);
+        let pitch = (to.y / to.with_y(0.0).length().max(0.3)).atan() as f32;
+        let k = (dt * 6.0).min(1.0);
+        let mut dy = (yaw - eng.camera.yaw) % std::f32::consts::TAU;
+        if dy > std::f32::consts::PI {
+            dy -= std::f32::consts::TAU;
+        } else if dy < -std::f32::consts::PI {
+            dy += std::f32::consts::TAU;
+        }
+        eng.camera.yaw += dy * k;
+        eng.camera.pitch += (pitch - eng.camera.pitch) * k;
+    }
+
     fn view_bob(&self) -> Vec3 {
         let speed = (self.player.horizontal_speed() / WALK_SPEED).min(1.4);
         Vec3::new(self.bob_phase.sin() * 0.012 * speed, -(self.bob_phase * 2.0).sin().abs() * 0.01 * speed, 0.0)
@@ -442,15 +473,19 @@ impl Session {
         let mut best = f64::MAX;
         for e in &self.entities {
             let (center, label, radius) = match e.kind {
-                EntityKind::Door => (door_box(e).center, if e.state == 1 { "Close door" } else { "Open door" }, 0.75),
-                EntityKind::Chest if e.state == 0 => (e.pos + DVec3::Y * 0.5, "Open chest", 0.8),
+                EntityKind::Door => (door_box(e).center, if e.state == 1 { "Close door" } else { "Open door" }.to_string(), 0.75),
+                EntityKind::Chest if e.state == 0 => (e.pos + DVec3::Y * 0.5, "Open chest".to_string(), 0.8),
+                EntityKind::Person(n) => {
+                    let p = self.map.society.npc(worldgen::society::NpcId(n));
+                    (e.pos + DVec3::Y * 1.0, format!("Talk to {}", p.display_name()), 0.6)
+                }
                 _ => continue,
             };
             let to = center - eye;
             let along = to.dot(fwd);
             if along > 0.0 && along <= REACH && (to - fwd * along).length() < radius && along < best {
                 best = along;
-                self.target = Some(Target { entity: e.id, label });
+                self.target = Some(Target { entity: e.id, label, person: matches!(e.kind, EntityKind::Person(_)) });
             }
         }
     }
@@ -492,6 +527,27 @@ impl Session {
                 self.client.send(ClientMsg::Hand { hand: hand as u8, down: false });
                 self.view.release(hand);
             }
+            Step::TalkNearest => {
+                let me = self.player.feet;
+                let near = self
+                    .entities
+                    .iter()
+                    .filter(|e| matches!(e.kind, EntityKind::Person(_)))
+                    .min_by(|a, b| a.pos.distance(me).total_cmp(&b.pos.distance(me)))
+                    .map(|e| (e.id, e.pos, e.rot));
+                match near {
+                    Some((id, pos, rot)) => {
+                        let front = pos + (rot * Vec3::Z).as_dvec3() * 2.3;
+                        let feet = DVec3::new(front.x, self.map.height_at(front.x, front.z) as f64, front.z);
+                        self.look_from(eng, feet, yaw_toward(pos - feet), -0.05);
+                        self.client.send(ClientMsg::PlayerState { pos: self.player.feet, yaw: eng.camera.yaw, pitch: 0.0, sprint: false, view_tick: self.client.render_tick() });
+                        self.talker.open(&mut self.client, id);
+                    }
+                    None => log::warn!("nobody to talk to"),
+                }
+            }
+            Step::Say(text) => self.talker.script_say(text),
+            Step::Leave => self.end_talk(eng),
             Step::Inventory(open) => self.show_inventory = open,
             Step::InventoryTab(tab) => self.inventory_tab = tab,
             Step::Map(open) => self.show_map = open,
@@ -510,7 +566,7 @@ impl Session {
 
     fn combat_input(&mut self, eng: &mut Engine, was_captured: bool) {
         let status = self.status();
-        if !was_captured || self.dead() || self.show_inventory || self.show_map {
+        if !was_captured || self.dead() || self.show_inventory || self.show_map || self.talker.busy() {
             return;
         }
         let input = &eng.input;
@@ -656,6 +712,15 @@ impl Session {
             self.placed = true;
         }
         self.handle_events();
+        let time_of_day = self.client.latest().map_or(0.35, |s| s.time_of_day);
+        for ev in std::mem::take(&mut self.client.talk) {
+            self.talker.event(ev, &self.map.society, &mut self.client, &self.player_name, &self.race, time_of_day);
+        }
+        self.talker.update(&mut self.client);
+        if let Some(why) = self.talker.refused.take() {
+            self.toast(why, egui::Color32::from_rgb(230, 190, 150));
+        }
+        self.face_speaker(eng, dt);
         self.update_enemy_bars(dt);
         self.marker.update(dt);
         for t in &mut self.toasts {
@@ -673,12 +738,22 @@ impl Session {
         let under = if self.colliders.underground(eng.camera.pos) { 1.0 } else { 0.0 };
         self.underground += (under - self.underground) * (dt * 2.5).min(1.0);
         self.find_targets(eng);
+        let busy = self.talker.busy();
         if eng.input.pressed(KeyCode::KeyE)
+            && !busy
             && let Some(t) = &self.target
         {
-            self.client.send(ClientMsg::Interact { entity: t.entity });
+            if t.person {
+                self.talker.open(&mut self.client, t.entity);
+                eng.set_mouse_captured(false);
+            } else {
+                self.client.send(ClientMsg::Interact { entity: t.entity });
+            }
         }
-        if eng.input.pressed(KeyCode::Tab) {
+        if busy && eng.input.pressed(KeyCode::Escape) {
+            self.end_talk(eng);
+        }
+        if eng.input.pressed(KeyCode::Tab) && !busy {
             self.show_inventory = !self.show_inventory;
             self.inventory_slot = self.status().active as usize;
             eng.set_mouse_captured(!self.show_inventory);
@@ -726,6 +801,13 @@ impl Session {
                     self.creatures.draw_chest(&mut eng.renderer, &camera, e, dt);
                     continue;
                 }
+                EntityKind::Person(n) => {
+                    if e.pos.distance(camera.pos) < 140.0 {
+                        let light = self.light_at(e.pos);
+                        self.creatures.draw_person(&mut eng.renderer, &camera, e, self.map.society.npc(worldgen::society::NpcId(n)), dt, light);
+                    }
+                    continue;
+                }
                 EntityKind::Player if e.pos.distance(camera.pos) < 150.0 && self.creatures.draw_player(&mut eng.renderer, &camera, e, dt, self.light_at(e.pos)) => continue,
                 EntityKind::Creature(kind) if kind != CreatureKind::Dummy => {
                     if e.pos.distance(camera.pos) < 140.0 + kind.extent() * 25.0 {
@@ -764,7 +846,7 @@ impl Session {
             eng.renderer.draw(&camera, mesh, pos, e.rot, Vec3::ONE, tint);
         }
         self.creatures.end();
-        if !self.dead() && !self.player.flying {
+        if !self.dead() && !self.player.flying && self.talker.convo.is_none() {
             dynamic.extend(self.view.draw(&mut eng.renderer, &camera, self.view_bob()));
         }
         if let Some(g) = &self.gallery {
@@ -777,7 +859,7 @@ impl Session {
         eng.renderer.lights = lights;
     }
 
-    fn hud(&mut self, ctx: &egui::Context, eng: &Engine) {
+    fn hud(&mut self, ctx: &egui::Context, eng: &mut Engine) {
         let status = self.status();
         hud::crosshair(ctx, self.view.bow_draw(), &self.marker);
         hud::hurt(ctx, status.hurt);
@@ -796,7 +878,10 @@ impl Session {
             hud::death(ctx);
         }
 
-        if let Some(t) = &self.target {
+        if self.talker.ui(ctx) {
+            self.end_talk(eng);
+        }
+        if let Some(t) = self.target.as_ref().filter(|_| !self.talker.busy()) {
             egui::Area::new(egui::Id::unique("prompt")).anchor(egui::Align2::CENTER_CENTER, [0.0, 60.0]).show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.label(egui::RichText::new(format!("[E]  {}", t.label)).size(18.0));
@@ -860,6 +945,7 @@ impl Session {
                 EntityKind::Creature(CreatureKind::Dummy) => None,
                 EntityKind::Creature(_) => Some((e.pos, egui::Color32::from_rgb(235, 60, 50))),
                 EntityKind::Player if e.pos.distance(self.player.feet) > 1.0 => Some((e.pos, egui::Color32::from_rgb(90, 160, 255))),
+                EntityKind::Person(_) => Some((e.pos, egui::Color32::from_rgb(150, 220, 140))),
                 _ => None,
             })
             .collect();
@@ -990,7 +1076,7 @@ impl Game for GameApp {
         if eng.input.pressed(KeyCode::Escape) {
             eng.set_mouse_captured(false);
         }
-        let ui_open = matches!(&self.phase, Phase::Playing(s) if s.show_inventory);
+        let ui_open = matches!(&self.phase, Phase::Playing(s) if s.show_inventory || s.talker.busy());
         if eng.input.button_pressed(MouseButton::Left) && !eng.mouse_captured() && !eng.egui_wants_pointer && !ui_open {
             eng.set_mouse_captured(true);
         }
@@ -1004,7 +1090,7 @@ impl Game for GameApp {
         let mut server_time = 0.35;
         let mut under = 0.0;
         if let Phase::Playing(session) = &mut self.phase {
-            if eng.input.pressed(KeyCode::KeyM) {
+            if eng.input.pressed(KeyCode::KeyM) && !session.talker.busy() {
                 session.show_map = !session.show_map;
                 if session.show_map {
                     eng.set_mouse_captured(false);

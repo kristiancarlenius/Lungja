@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
+dialog = { path = "../dialog" }
 engine = { version = "0.1.0", path = "../engine" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 uiart = { version = "0.1.0", path = "../uiart" }
@@ -16,3 +17,7 @@ ron = "0.12.3"
 serde = { version = "1.0.229", features = ["derive"] }
 sim = { version = "0.1.0", path = "../sim" }
 worldgen = { version = "0.1.0", path = "../worldgen" }
+
+[features]
+cuda = ["dialog/cuda"]
+vulkan = ["dialog/vulkan"]

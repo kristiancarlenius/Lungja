@@ -1,0 +1,4 @@
+# Used only by `--features cuda` builds of llama.cpp. The nvcc on PATH is too old for the RTX 5070.
+[env]
+CUDACXX = "/usr/local/cuda-12.8/bin/nvcc"
+CMAKE_CUDA_ARCHITECTURES = "120"

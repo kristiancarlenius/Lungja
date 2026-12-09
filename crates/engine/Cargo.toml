@@ -16,3 +16,6 @@ pollster = "1.0.3"
 serde = { version = "1.0.229", features = ["derive"] }
 wgpu = "30"
 winit = "0.30"
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }

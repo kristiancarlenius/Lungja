@@ -77,6 +77,8 @@ pub(crate) fn vary(c: u32, rng: &mut Rng, amount: f32) -> Vec3 {
 
 // --- trees ----------------------------------------------------------------------------------------------------
 
+const TAU: f32 = std::f32::consts::TAU;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tree {
     Oak,
@@ -92,144 +94,764 @@ impl Tree {
     pub const ALL: [Tree; 7] = [Tree::Oak, Tree::Pine, Tree::SnowyPine, Tree::Birch, Tree::Willow, Tree::Dead, Tree::Bush];
 }
 
+/// A tree standing on y = 0. The seed sets its height, lean, branching and colours, so no two look alike.
 pub fn tree(kind: Tree, seed: u64) -> MeshData {
     let mut rng = Rng::new(seed ^ 0x7EE);
     let mut m = MeshData::default();
     match kind {
-        Tree::Oak => {
-            let h = rng.range(3.0, 4.0);
-            let lean = Vec3::new(rng.range(-0.3, 0.3), 0.0, rng.range(-0.3, 0.3));
-            limb(&mut m, Vec3::ZERO, Vec3::Y * h + lean, 0.38, 0.24, 7, vary(0x5a4030, &mut rng, 0.1), mat::BARK);
-            for k in 0..3 {
-                let a = k as f32 * 2.1 + rng.f32();
-                let from = Vec3::Y * h * 0.75 + lean * 0.75;
-                let to = from + Vec3::new(a.cos() * 1.4, rng.range(0.6, 1.2), a.sin() * 1.4);
-                limb(&mut m, from, to, 0.14, 0.07, 5, rgb(0x5a4030), mat::BARK);
-            }
-            let top = Vec3::Y * (h + 1.0) + lean;
-            for k in 0..6 {
-                let a = k as f32 * 1.1 + rng.f32() * 0.8;
-                let r = if k == 0 { 0.0 } else { rng.range(0.9, 1.5) };
-                let at = top + Vec3::new(a.cos() * r, rng.range(-0.5, 0.8), a.sin() * r);
-                let blob = lumpy(MeshData::icosphere(rng.range(1.3, 2.0), vary(0x4f8a3a, &mut rng, 0.12)), 0.2, seed + k);
-                place(&mut m, blob, mat::LEAVES, Quat::IDENTITY, at);
-            }
-        }
-        Tree::Pine | Tree::SnowyPine => {
-            let tiers = rng.int(4, 6);
-            let trunk = rng.range(1.0, 1.6);
-            limb(&mut m, Vec3::ZERO, Vec3::Y * (trunk + 1.0), 0.24, 0.14, 6, rgb(0x4a3424), mat::BARK);
-            let mut y = trunk;
-            let mut r = rng.range(1.9, 2.4);
-            let start = m.vertices.len();
-            for t in 0..tiers {
-                let hgt = rng.range(1.6, 2.1);
-                let last = t == tiers - 1;
-                let cone = MeshData::frustum(8, r, if last { 0.0 } else { r * 0.28 }, hgt * if last { 1.4 } else { 1.0 }, vary(0x2f5a35, &mut rng, 0.1));
-                let twist = Quat::from_rotation_y(rng.range(0.0, 1.0));
-                place(&mut m, lumpy(cone, 0.08, seed + t as u64), mat::LEAVES, twist, Vec3::Y * y);
-                y += hgt * 0.62;
-                r *= 0.76;
-            }
-            if kind == Tree::SnowyPine {
-                m.set_material_from(start, mat::LEAVES + mat::SNOW);
-            }
-        }
-        Tree::Birch => {
-            let h = rng.range(5.0, 7.0);
-            let lean = Vec3::new(rng.range(-0.4, 0.4), 0.0, rng.range(-0.4, 0.4));
-            limb(&mut m, Vec3::ZERO, Vec3::Y * h + lean, 0.17, 0.08, 6, rgb(0xe9e5dc), mat::BARK);
-            for k in 0..4 {
-                let t = 0.55 + k as f32 * 0.12;
-                let at = (Vec3::Y * h + lean) * t + Vec3::new(rng.range(-0.6, 0.6), 0.6, rng.range(-0.6, 0.6));
-                let blob = lumpy(MeshData::icosphere(1.05, vary(0x7fb04a, &mut rng, 0.12)), 0.2, seed + k).scaled(Vec3::new(rng.range(0.8, 1.1), 1.35, rng.range(0.8, 1.1)));
-                place(&mut m, blob, mat::LEAVES, Quat::IDENTITY, at);
-            }
-        }
-        Tree::Willow => {
-            let h = rng.range(2.2, 2.8);
-            limb(&mut m, Vec3::ZERO, Vec3::Y * h, 0.45, 0.32, 7, rgb(0x4e4030), mat::BARK);
-            let crown = Vec3::Y * (h + 0.8);
-            let dome = lumpy(ball(2.6, rgb(0x6f8f3a)), 0.12, seed).scaled(Vec3::new(1.0, 0.55, 1.0));
-            place(&mut m, dome, mat::LEAVES, Quat::IDENTITY, crown);
-            // Hanging curtains of thin branches around the rim.
-            for k in 0..14 {
-                let a = k as f32 / 14.0 * std::f32::consts::TAU + rng.f32() * 0.2;
-                let rim = crown + Vec3::new(a.cos() * 2.35, -0.2, a.sin() * 2.35);
-                let len = rng.range(1.6, 2.6);
-                let strand = boxed(Vec3::new(0.16, len / 2.0, 0.05), 0x7a9a42);
-                place(&mut m, strand, mat::LEAVES, Quat::from_rotation_y(-a), rim - Vec3::Y * len / 2.0);
-            }
-        }
-        Tree::Dead => {
-            let h = rng.range(3.5, 5.0);
-            let color = rgb(0x6a5a48);
-            limb(&mut m, Vec3::ZERO, Vec3::Y * h, 0.28, 0.1, 6, color, mat::BARK);
-            for k in 0..5 {
-                let a = k as f32 * 1.3 + rng.f32();
-                let from = Vec3::Y * h * rng.range(0.45, 0.9);
-                let to = from + Vec3::new(a.cos() * rng.range(1.0, 1.8), rng.range(0.4, 1.4), a.sin() * rng.range(1.0, 1.8));
-                limb(&mut m, from, to, 0.1, 0.03, 4, color, mat::BARK);
-                let tip = to + Vec3::new(rng.range(-0.6, 0.6), rng.range(0.3, 0.8), rng.range(-0.6, 0.6));
-                limb(&mut m, (from + to) / 2.0, tip, 0.05, 0.015, 4, color, mat::BARK);
-            }
-        }
-        Tree::Bush => {
-            for k in 0..3 {
-                let at = Vec3::new(rng.range(-0.5, 0.5), 0.45, rng.range(-0.5, 0.5));
-                let blob = lumpy(MeshData::icosphere(rng.range(0.6, 0.85), vary(0x4a7a35, &mut rng, 0.12)), 0.2, seed + k).scaled(Vec3::new(1.0, 0.75, 1.0));
-                place(&mut m, blob, mat::LEAVES, Quat::IDENTITY, at);
-            }
-        }
+        Tree::Oak => oak(&mut m, &mut rng),
+        Tree::Pine => pine(&mut m, &mut rng, false),
+        Tree::SnowyPine => pine(&mut m, &mut rng, true),
+        Tree::Birch => birch(&mut m, &mut rng),
+        Tree::Willow => willow(&mut m, &mut rng),
+        Tree::Dead => dead_tree(&mut m, &mut rng),
+        Tree::Bush => bush(&mut m, &mut rng),
     }
     m.without_bottoms()
 }
 
+/// A 0 to 1 hash of a point, for per face colour jitter.
+fn speck(p: Vec3) -> f32 {
+    let k = (p * 100.0).round();
+    worldgen::rng::unit(worldgen::rng::hash3(0x5EC, k.x as i64 * 7919 + k.y as i64, k.z as i64))
+}
+
+/// Multiplies the colour of every face added since vertex `from` by `f(face centre, normal)`.
+fn tint_faces(m: &mut MeshData, from: usize, f: impl Fn(Vec3, Vec3) -> Vec3) {
+    for tri in m.vertices[from..].chunks_mut(3) {
+        let c = (Vec3::from(tri[0].pos) + Vec3::from(tri[1].pos) + Vec3::from(tri[2].pos)) / 3.0;
+        let k = f(c, Vec3::from(tri[0].normal));
+        for v in tri {
+            v.color = (Vec3::from(v.color) * k).into();
+        }
+    }
+}
+
+/// An open tapered tube from `a` to `b` without end caps, or a spike when `r1` is 0.
+fn tube(m: &mut MeshData, a: Vec3, b: Vec3, r0: f32, r1: f32, sides: u32, color: Vec3, material: f32) {
+    let d = b - a;
+    let len = d.length();
+    if len < 1e-4 {
+        return;
+    }
+    let rot = Quat::from_rotation_arc(Vec3::Y, d / len);
+    let ring = |i: u32, r: f32, y: f32| {
+        let t = i as f32 / sides as f32 * TAU;
+        a + rot * Vec3::new(t.cos() * r, y, -t.sin() * r)
+    };
+    let from = m.vertices.len();
+    for i in 0..sides {
+        let (b0, b1) = (ring(i, r0, 0.0), ring(i + 1, r0, 0.0));
+        if r1 > 0.0 {
+            m.quad(b0, b1, ring(i + 1, r1, len), ring(i, r1, len), color);
+        } else {
+            m.tri(b0, b1, b, color);
+        }
+    }
+    m.set_material_from(from, material);
+}
+
+/// How branches grow: bark colour, how crooked each segment is, how much they turn upward, the fork angle range,
+/// how much thinner each fork gets and how many forks a branch splits into.
+struct Grow {
+    bark: Vec3,
+    crook: f32,
+    up: f32,
+    spread: (f32, f32),
+    shrink: f32,
+    forks: (i32, i32),
+}
+
+/// A crooked branch from `a` along `dir` that forks `depth` more times and ends in a point. Every branch end is
+/// pushed to `ends` with its depth (0 for the tips), for leaves to hang on.
+fn grow(m: &mut MeshData, rng: &mut Rng, g: &Grow, a: Vec3, dir: Vec3, len: f32, r: f32, depth: u32, ends: &mut Vec<(Vec3, u32)>) {
+    let bend = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * g.crook;
+    let dir = (dir + bend + Vec3::Y * g.up).normalize();
+    let b = a + dir * len;
+    let sides = if r > 0.09 { 5 } else { 4 };
+    let bark = g.bark * rng.range(0.88, 1.12);
+    // Start a little inside the parent so the joint shows no gap.
+    let start = a - dir * r.min(len * 0.3);
+    ends.push((b, depth));
+    if depth == 0 {
+        tube(m, start, b, r, 0.0, sides, bark, mat::BARK);
+        return;
+    }
+    tube(m, start, b, r, r * g.shrink, sides, bark, mat::BARK);
+    let forks = rng.int(g.forks.0, g.forks.1);
+    let side = dir.any_orthonormal_vector();
+    let turn = rng.range(0.0, TAU);
+    for k in 0..forks {
+        let az = turn + k as f32 / forks as f32 * TAU + rng.range(-0.4, 0.4);
+        let out = Quat::from_axis_angle(dir, az) * side;
+        let spread = rng.range(g.spread.0, g.spread.1);
+        let d = dir * spread.cos() + out * spread.sin();
+        let next = len * rng.range(0.6, 0.8);
+        grow(m, rng, g, b, d, next, r * g.shrink, depth - 1, ends);
+    }
+}
+
+/// A trunk rising `height` from `base` with a lean and a slight wander, flaring at the foot into roots that creep
+/// over the ground. The foot and roots take `foot` colour and material. Returns the top and the way it grows there.
+fn trunk(m: &mut MeshData, rng: &mut Rng, base: Vec3, height: f32, r: f32, lean: Vec3, bark: Vec3, foot: (Vec3, f32), roots: u32) -> (Vec3, Vec3) {
+    let mut pts = vec![(base - Vec3::Y * 0.2, r * 1.6), (base + Vec3::Y * 0.45, r * 1.08)];
+    let segs = 3;
+    for i in 1..=segs {
+        let t = i as f32 / segs as f32;
+        let wander = if i < segs { Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)) * r * 0.4 } else { Vec3::ZERO };
+        pts.push((base + Vec3::Y * (0.45 + (height - 0.45) * t) + lean * t * t + wander, r * (1.0 - 0.32 * t)));
+    }
+    for (k, w) in pts.windows(2).enumerate() {
+        let ((a, ra), (b, rb)) = (w[0], w[1]);
+        let dir = (b - a).normalize();
+        let (color, material) = if k == 0 { foot } else { (bark * rng.range(0.9, 1.08), mat::BARK) };
+        // Overlap the segments so the bends show no gaps.
+        let sink = if k == 0 { 0.0 } else { ra * 0.3 };
+        let over = if k + 2 < pts.len() { rb * 0.3 } else { 0.0 };
+        tube(m, a - dir * sink, b + dir * over, ra, rb, 7, color, material);
+    }
+    let (top, rt) = pts[pts.len() - 1];
+    let dir = (top - pts[pts.len() - 2].0).normalize();
+    tube(m, top, top + dir * rt * 1.2, rt, 0.0, 7, bark, mat::BARK);
+    let turn = rng.range(0.0, TAU);
+    for k in 0..roots {
+        let az = turn + k as f32 / roots as f32 * TAU + rng.range(-0.3, 0.3);
+        let out = Vec3::new(az.cos(), 0.0, az.sin());
+        let side = Vec3::new(-out.z, 0.0, out.x) * rng.range(-0.4, 0.4);
+        let reach = rng.range(2.4, 3.4);
+        let p0 = base + out * r * 0.55 + Vec3::Y * rng.range(0.4, 0.7);
+        let p1 = base + out * r * reach * 0.55 + Vec3::Y * 0.08;
+        let p2 = base + (out + side) * r * reach - Vec3::Y * 0.1;
+        let color = foot.0 * rng.range(0.9, 1.1);
+        tube(m, p0, p1, r * 0.42, r * 0.22, 5, color, foot.1);
+        tube(m, p1 - (p1 - p0).normalize() * r * 0.1, p2, r * 0.22, 0.0, 4, color, foot.1);
+    }
+    (top, dir)
+}
+
+/// A clump of leaves: a lumpy ball squashed by `flat` and turned at random, so no two show the same facets.
+fn clump(m: &mut MeshData, rng: &mut Rng, at: Vec3, r: f32, color: Vec3, flat: f32) {
+    let base = if r > 1.05 { ball(1.0, color) } else { MeshData::icosphere(1.0, color) };
+    let lump = lumpy(base, 0.3, rng.next_u64()).scaled(Vec3::new(r, r * flat, r));
+    let rot = Quat::from_rotation_y(rng.range(0.0, TAU)) * Quat::from_rotation_x(rng.range(-0.3, 0.3));
+    place(m, lump, mat::LEAVES, rot, at);
+}
+
+/// Darkens leaves toward the inside and underside of a crown, warms the sunlit tops and jitters every face a little.
+fn shade_leaves(m: &mut MeshData, from: usize, center: Vec3, reach: Vec3) {
+    tint_faces(m, from, |c, n| {
+        let rel = (c - center) / reach;
+        let outer = rel.length().min(1.0);
+        let k = (0.64 + 0.36 * outer) * (0.86 + 0.18 * n.y) * (1.0 + 0.12 * rel.y.clamp(-1.0, 1.0)) * (0.9 + 0.2 * speck(c));
+        Vec3::ONE.lerp(Vec3::new(1.08, 1.06, 0.84), n.y.max(0.0) * 0.6) * k
+    });
+}
+
+/// Leaf clumps on the branch ends, full size on the tips and smaller at the forks. Each takes its own green from
+/// `greens`, with the odd yellowing one, and the crown is shaded so it reads as depth.
+fn crown(m: &mut MeshData, rng: &mut Rng, ends: &[(Vec3, u32)], greens: &[u32], size: f32, flat: f32, yellowing: f32, sprigs: f32) {
+    let mut spots: Vec<(Vec3, f32)> = ends
+        .iter()
+        .filter(|e| e.1 <= 1)
+        .map(|&(p, d)| (p, size * if d == 0 { rng.range(0.75, 1.15) } else { rng.range(0.6, 0.85) }))
+        .collect();
+    let center = spots.iter().map(|s| s.0).sum::<Vec3>() / spots.len().max(1) as f32;
+    // Small sprigs poking out past the tips break up the outline.
+    for k in 0..spots.len() {
+        if rng.chance(sprigs) {
+            let (p, r) = spots[k];
+            let out = (p - center + Vec3::new(rng.range(-0.5, 0.5), 0.0, rng.range(-0.5, 0.5))).normalize_or_zero();
+            spots.push((p + out * r * 0.75 + Vec3::Y * r * rng.range(-0.2, 0.4), r * rng.range(0.4, 0.55)));
+        }
+    }
+    let reach = spots.iter().fold(Vec3::splat(size), |r, s| r.max((s.0 - center).abs() + s.1));
+    let from = m.vertices.len();
+    for &(p, r) in &spots {
+        let mut color = rgb(*rng.pick(greens)) * rng.range(0.88, 1.12);
+        if rng.chance(yellowing) {
+            color = color.lerp(rgb(0xa89c40), rng.range(0.25, 0.5));
+        }
+        clump(m, rng, p + Vec3::Y * r * 0.25, r, color, flat);
+    }
+    shade_leaves(m, from, center, reach);
+}
+
+/// A branch heading out from the trunk at azimuth `az`, tilted `tilt` radians from straight up.
+fn heading(az: f32, tilt: f32) -> Vec3 {
+    Vec3::new(az.cos() * tilt.sin(), tilt.cos(), az.sin() * tilt.sin())
+}
+
+/// Oak: a stout trunk flaring into roots, forking into crooked limbs, the broad crown built from many clumps of
+/// leaves in several greens with gaps between them.
+fn oak(m: &mut MeshData, rng: &mut Rng) {
+    let bark = vary(0x5a4030, rng, 0.12);
+    let r = rng.range(0.3, 0.4);
+    let lean = Vec3::new(rng.range(-0.4, 0.4), 0.0, rng.range(-0.4, 0.4));
+    let foot = (bark * 0.85, if rng.chance(0.5) { mat::BARK + mat::MOSS } else { mat::BARK });
+    let h = rng.range(1.9, 2.6);
+    let (top, dir) = trunk(m, rng, Vec3::ZERO, h, r, lean, bark, foot, 5);
+    let g = Grow { bark, crook: 0.3, up: 0.12, spread: (0.35, 0.75), shrink: 0.62, forks: (2, 2) };
+    let mut ends = Vec::new();
+    let mains = rng.int(3, 4);
+    let turn = rng.range(0.0, TAU);
+    for k in 0..mains {
+        let az = turn + k as f32 / mains as f32 * TAU + rng.range(-0.4, 0.4);
+        let d = heading(az, rng.range(0.6, 1.05));
+        let (from, len) = (top - dir * rng.range(0.1, 0.6), rng.range(1.4, 2.0));
+        grow(m, rng, &g, from, d, len, r * 0.6, 2, &mut ends);
+    }
+    let len = rng.range(1.2, 1.7);
+    grow(m, rng, &g, top, dir, len, r * 0.5, 1, &mut ends);
+    crown(m, rng, &ends, &[0x4f8a3a, 0x5a9440, 0x44803a, 0x66983f, 0x3f7434], 0.95, 0.8, 0.06, 0.6);
+}
+
+/// One whorl of pine boughs around the trunk: a ragged star of drooping branches, arched on top, dark underneath,
+/// with lighter growth at the tips.
+fn whorl(m: &mut MeshData, rng: &mut Rng, center: Vec3, r: f32, droop: f32, points: usize, color: Vec3) {
+    let n = points * 2;
+    let turn = rng.range(0.0, TAU);
+    let mut rim = Vec::with_capacity(n);
+    let mut mid = Vec::with_capacity(n);
+    for i in 0..n {
+        let a = turn + (i as f32 + rng.range(-0.25, 0.25)) / n as f32 * TAU;
+        let rr = r * if i % 2 == 0 { rng.range(0.85, 1.12) } else { rng.range(0.5, 0.68) };
+        let out = Vec3::new(a.cos(), 0.0, a.sin());
+        let sag = droop * rr / r * rng.range(0.8, 1.25);
+        rim.push(center + out * rr - Vec3::Y * sag);
+        mid.push(center + out * rr * 0.5 - Vec3::Y * sag * 0.3);
+    }
+    let peak = center + Vec3::Y * droop * 0.12;
+    let under = center - Vec3::Y * droop * 0.7;
+    let from = m.vertices.len();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let tip = if i % 2 == 0 { 1.1 } else { 0.95 };
+        m.tri(peak, mid[j], mid[i], color * rng.range(0.82, 0.95));
+        m.tri(mid[i], mid[j], rim[j], color * tip * rng.range(0.92, 1.08));
+        m.tri(mid[i], rim[j], rim[i], color * tip * rng.range(0.98, 1.15));
+        m.tri(under, rim[i], rim[j], color * rng.range(0.45, 0.58));
+    }
+    m.set_material_from(from, mat::LEAVES);
+}
+
+/// Pine: a straight trunk carrying whorls of drooping boughs, wide at the foot and narrowing to a spire, with
+/// ragged edges, the odd gap between tiers and a few dead twigs low on the trunk. Snowy pines carry snow on top.
+fn pine(m: &mut MeshData, rng: &mut Rng, snowy: bool) {
+    let height = rng.range(7.0, 10.0);
+    let base = rng.range(0.9, 1.5);
+    let lean = Vec3::new(rng.range(-0.25, 0.25), 0.0, rng.range(-0.25, 0.25));
+    let bark = vary(0x5a3e2a, rng, 0.12);
+    trunk(m, rng, Vec3::ZERO, height - 0.6, 0.22, lean, bark, (bark * 0.85, mat::BARK), 4);
+    let along = |y: f32| Vec3::Y * y + lean * (y / height).powi(2);
+    for _ in 0..rng.int(2, 4) {
+        let at = along(rng.range(0.6, base + 0.6));
+        let a = rng.range(0.0, TAU);
+        let d = Vec3::new(a.cos(), rng.range(-0.5, 0.1), a.sin()).normalize();
+        tube(m, at, at + d * rng.range(0.4, 0.9), 0.04, 0.0, 4, bark * 0.8, mat::BARK);
+    }
+    let greens = if snowy { [0x2a5038, 0x2f5a3c, 0x26483a] } else { [0x2f5a35, 0x37663a, 0x2a5232] };
+    let tiers = rng.int(8, 10);
+    let reach = rng.range(2.3, 2.9);
+    let from = m.vertices.len();
+    let mut last = Vec3::ZERO;
+    for i in 0..tiers {
+        let t = i as f32 / (tiers - 1) as f32;
+        if i > 0 && i < tiers - 1 && rng.chance(0.1) {
+            continue;
+        }
+        let r = reach * (1.0 - t * 0.82) * rng.range(0.9, 1.08);
+        let y = base + (height - base - 1.4) * t.powf(0.85);
+        let droop = (r * rng.range(0.42, 0.6)).max(0.35);
+        let nudge = Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)) * 0.08;
+        let color = rgb(*rng.pick(&greens)) * rng.range(0.9, 1.1) * (1.0 + 0.25 * t);
+        last = along(y + droop) + nudge;
+        let points = rng.int(6, 8) as usize;
+        whorl(m, rng, last, r, droop, points, color);
+    }
+    let tip = rgb(greens[1]) * 1.25;
+    tube(m, last, along(height), 0.3, 0.0, 5, tip, mat::LEAVES);
+    if snowy {
+        m.set_material_from(from, mat::LEAVES + mat::SNOW);
+    }
+}
+
+/// Birch: a slender white trunk with dark marks and a dark rough foot, sometimes a second stem, thin upswept
+/// branches and an airy crown of small light green clumps.
+fn birch(m: &mut MeshData, rng: &mut Rng) {
+    let white = vary(0xe9e5dc, rng, 0.05);
+    let foot = (vary(0x5a554e, rng, 0.1), mat::BARK);
+    let g = Grow { bark: rgb(0xb8b0a4), crook: 0.2, up: 0.3, spread: (0.35, 0.7), shrink: 0.6, forks: (1, 2) };
+    let mut ends = Vec::new();
+    let stems = if rng.chance(0.3) { 2 } else { 1 };
+    for s in 0..stems {
+        let small = s as f32;
+        let h = rng.range(5.5, 7.5) * (1.0 - small * 0.25);
+        let r = 0.17 - small * 0.05;
+        let a = rng.range(0.0, TAU);
+        let lean = Vec3::new(a.cos(), 0.0, a.sin()) * rng.range(0.2, 0.6) * (1.0 + small);
+        let base = lean.normalize_or_zero() * small * 0.3;
+        let (top, dir) = trunk(m, rng, base, h, r, lean, white, foot, 4);
+        let turn = rng.range(0.0, TAU);
+        let count = rng.int(5, 6) - s * 2;
+        for k in 0..count {
+            let y = h * (0.45 + 0.5 * k as f32 / count as f32);
+            let at = base + Vec3::Y * y + lean * (y / h).powi(2);
+            let d = heading(turn + k as f32 * 2.4 + rng.range(-0.3, 0.3), rng.range(0.6, 0.95));
+            let len = rng.range(1.0, 1.7);
+            grow(m, rng, &g, at, d, len, r * 0.4, 1, &mut ends);
+        }
+        let len = rng.range(0.8, 1.2);
+        grow(m, rng, &g, top, dir, len, r * 0.45, 1, &mut ends);
+    }
+    crown(m, rng, &ends, &[0x8fbf55, 0x7aab48, 0x6e9e42, 0x9cc65a], 0.75, 0.9, 0.1, 0.25);
+}
+
+/// Willow: a short gnarled trunk with heavy limbs arching out, a low broad crown and curtains of thin strands
+/// hanging almost to the ground.
+fn willow(m: &mut MeshData, rng: &mut Rng) {
+    let bark = vary(0x4e4030, rng, 0.1);
+    let r = rng.range(0.4, 0.5);
+    let lean = Vec3::new(rng.range(-0.4, 0.4), 0.0, rng.range(-0.4, 0.4));
+    let foot = (bark * 0.85, if rng.chance(0.6) { mat::BARK + mat::MOSS } else { mat::BARK });
+    let h = rng.range(1.6, 2.2);
+    let (top, dir) = trunk(m, rng, Vec3::ZERO, h, r, lean, bark, foot, 5);
+    let g = Grow { bark, crook: 0.25, up: 0.1, spread: (0.4, 0.8), shrink: 0.6, forks: (2, 2) };
+    let mut ends = Vec::new();
+    let mains = rng.int(4, 5);
+    let turn = rng.range(0.0, TAU);
+    for k in 0..mains {
+        let d = heading(turn + k as f32 / mains as f32 * TAU + rng.range(-0.3, 0.3), rng.range(0.8, 1.15));
+        let (from, len) = (top - dir * rng.range(0.0, 0.4), rng.range(1.5, 2.1));
+        grow(m, rng, &g, from, d, len, r * 0.5, 1, &mut ends);
+    }
+    let len = rng.range(1.0, 1.4);
+    grow(m, rng, &g, top, dir, len, r * 0.45, 1, &mut ends);
+    let greens = [0x7a9a42, 0x6f8f3a, 0x86a448, 0x69883a];
+    crown(m, rng, &ends, &greens, 0.9, 0.75, 0.05, 0.4);
+    let from = m.vertices.len();
+    for &(p, d) in &ends {
+        if d > 0 {
+            continue;
+        }
+        let facing = p.z.atan2(p.x);
+        for _ in 0..rng.int(4, 6) {
+            let a = facing + rng.range(-1.3, 1.3);
+            let top = p + Vec3::new(a.cos(), 0.0, a.sin()) * rng.range(0.7, 0.95) + Vec3::Y * rng.range(0.15, 0.45);
+            let out = Vec3::new(top.x, 0.0, top.z).normalize_or_zero();
+            let len = rng.range(0.45, 0.9) * top.y;
+            let mid = top + out * 0.15 - Vec3::Y * len * 0.5;
+            let tip = top + out * 0.08 - Vec3::Y * len;
+            let color = rgb(*rng.pick(&greens)) * rng.range(0.85, 1.15);
+            let w = rng.range(0.06, 0.1);
+            tube(m, top, mid, w, w * 0.8, 3, color, mat::LEAVES);
+            tube(m, mid, tip, w * 0.8, 0.0, 3, color * 1.12, mat::LEAVES);
+        }
+    }
+    tint_faces(m, from, |c, _| Vec3::splat(0.85 + 0.25 * speck(c)));
+}
+
+/// Dead tree: a bleached, twisted trunk snapped off at the top, crooked bare branches forking into thin spikes,
+/// a broken stub or two and sometimes shelf fungus on the trunk.
+fn dead_tree(m: &mut MeshData, rng: &mut Rng) {
+    let bark = vary(*rng.pick(&[0x6a5a48, 0x7a6a58, 0x5e5246]), rng, 0.1);
+    let r = rng.range(0.24, 0.32);
+    let h = rng.range(3.5, 5.0);
+    let lean = Vec3::new(rng.range(-0.5, 0.5), 0.0, rng.range(-0.5, 0.5));
+    let foot = (bark * 0.85, if rng.chance(0.4) { mat::BARK + mat::MOSS } else { mat::BARK });
+    let (top, dir) = trunk(m, rng, Vec3::ZERO, h, r, lean, bark, foot, 4);
+    let side = dir.any_orthonormal_vector();
+    tube(m, top, top + dir * rng.range(0.4, 0.8) + side * 0.15, r * 0.4, 0.0, 4, bark * 1.15, mat::BARK);
+    let g = Grow { bark: bark * 1.05, crook: 0.45, up: 0.2, spread: (0.4, 0.9), shrink: 0.6, forks: (1, 2) };
+    let mut ends = Vec::new();
+    let along = |y: f32| Vec3::Y * y + lean * (y / h).powi(2);
+    let turn = rng.range(0.0, TAU);
+    let count = rng.int(3, 5);
+    for k in 0..count {
+        let d = heading(turn + k as f32 * 2.3 + rng.range(-0.4, 0.4), rng.range(0.7, 1.3));
+        let depth = if rng.chance(0.3) { 3 } else { 2 };
+        let (from, len) = (along(h * rng.range(0.4, 0.95)), rng.range(1.0, 1.7));
+        grow(m, rng, &g, from, d, len, r * 0.45, depth, &mut ends);
+    }
+    for _ in 0..rng.int(1, 2) {
+        let at = along(h * rng.range(0.25, 0.7));
+        let d = heading(rng.range(0.0, TAU), rng.range(1.0, 1.5));
+        tube(m, at, at + d * rng.range(0.25, 0.45), r * 0.3, 0.0, 4, bark * 1.1, mat::BARK);
+    }
+    if rng.chance(0.5) {
+        let tan = vary(0xc8b088, rng, 0.1);
+        for _ in 0..rng.int(2, 3) {
+            let y = rng.range(0.5, 2.0);
+            let a = rng.range(0.0, TAU);
+            let out = Vec3::new(a.cos(), 0.0, a.sin());
+            let shelf = MeshData::icosphere(1.0, tan * rng.range(0.85, 1.1)).scaled(Vec3::new(0.2, 0.06, 0.2));
+            place(m, shelf, mat::PLAIN, Quat::IDENTITY, along(y) + out * (r * 0.85 + 0.1));
+        }
+    }
+}
+
+/// A tiny eight sided bead, for berries and flowers.
+fn bead(m: &mut MeshData, at: Vec3, r: f32, color: Vec3) {
+    let p = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z].map(|v| at + v * r);
+    let ring = [0, 4, 1, 5];
+    for i in 0..4 {
+        let (a, b) = (ring[i], ring[(i + 1) % 4]);
+        m.tri(p[2], p[b], p[a], color);
+        m.tri(p[3], p[a], p[b], color);
+    }
+}
+
+/// Bush: a low mound of leaf clumps around a few twigs, some hung with red or blue berries, some flowering.
+fn bush(m: &mut MeshData, rng: &mut Rng) {
+    let twig = rgb(0x4a3828);
+    for _ in 0..3 {
+        let d = heading(rng.range(0.0, TAU), rng.range(0.3, 0.9));
+        tube(m, Vec3::ZERO, d * rng.range(0.7, 1.0), 0.04, 0.0, 4, twig, mat::BARK);
+    }
+    let greens = [0x4a7a35, 0x557f38, 0x3f6e32, 0x5e8a3c];
+    let width = rng.range(0.7, 1.0);
+    let flat = 0.8;
+    let mut spots = vec![(Vec3::new(rng.range(-0.1, 0.1), 0.6 * width + 0.1, rng.range(-0.1, 0.1)), 0.42 * width)];
+    let lumps = rng.int(8, 10);
+    let turn = rng.range(0.0, TAU);
+    for k in 1..lumps {
+        let a = turn + k as f32 * 2.4 + rng.range(-0.3, 0.3);
+        let inner = k % 3 == 0;
+        let d = width * if inner { rng.range(0.15, 0.35) } else { rng.range(0.5, 0.8) };
+        let y = if inner { rng.range(0.5, 0.7) } else { rng.range(0.2, 0.42) } * width + 0.05;
+        spots.push((Vec3::new(a.cos() * d, y, a.sin() * d), width * rng.range(0.28, 0.42)));
+    }
+    let from = m.vertices.len();
+    for &(p, r) in &spots {
+        let mut color = rgb(*rng.pick(&greens)) * rng.range(0.88, 1.12);
+        if rng.chance(0.08) {
+            color = color.lerp(rgb(0xa09038), 0.3);
+        }
+        clump(m, rng, p, r, color, flat);
+    }
+    shade_leaves(m, from, Vec3::Y * 0.4, Vec3::new(width + 0.4, 0.6, width + 0.4));
+    let (color, size) = match rng.below(5) {
+        0 => (rgb(0xb02a2a), 0.045),
+        1 => (rgb(0x2a3a7a), 0.04),
+        2 | 3 => (rgb(*rng.pick(&[0xf0f0e8, 0xe89ab8, 0xe8d050])), 0.06),
+        _ => return,
+    };
+    for _ in 0..rng.int(8, 11) {
+        let &(p, r) = rng.pick(&spots);
+        let a = rng.range(0.0, TAU);
+        let d = Vec3::new(a.cos(), rng.range(0.0, 1.2), a.sin()).normalize();
+        bead(m, p + d * r * Vec3::new(1.0, flat, 1.0), size, color * rng.range(0.85, 1.15));
+    }
+}
+
 // --- rocks and wood ---------------------------------------------------------------------------------------
 
-/// A boulder about `size` meters across. Add moss or snow with `with_overlay`.
+const STONES: [u32; 5] = [0x7d776f, 0x878072, 0x6f7276, 0x7a7068, 0x8c877e];
+
+/// Presses everything beyond the plane `p . n = d` onto it, leaving a flat broken face.
+fn slice(m: &mut MeshData, n: Vec3, d: f32) {
+    for v in &mut m.vertices {
+        let p = Vec3::from(v.pos);
+        let over = p.dot(n) - d;
+        if over > 0.0 {
+            v.pos = (p - n * over).into();
+        }
+    }
+    renormal(m);
+}
+
+/// A lumpy stone of radius about `r` squashed by `scale`, with `cuts` flat broken faces sliced off it, the first
+/// one across the top.
+fn stone(rng: &mut Rng, r: f32, scale: Vec3, cuts: u32, color: Vec3, fine: bool) -> MeshData {
+    let base = if fine { ball(r, color) } else { MeshData::icosphere(r, color) };
+    let mut s = lumpy(base, 0.16, rng.next_u64()).scaled(scale);
+    for k in 0..cuts {
+        let n = if k == 0 {
+            Vec3::new(rng.range(-0.3, 0.3), 1.0, rng.range(-0.3, 0.3))
+        } else {
+            let a = rng.range(0.0, TAU);
+            Vec3::new(a.cos(), rng.range(-0.2, 0.6), a.sin())
+        }
+        .normalize();
+        let reach = s.vertices.iter().map(|v| Vec3::from(v.pos).dot(n)).fold(0.0, f32::max);
+        slice(&mut s, n, reach * rng.range(0.65, 0.85));
+    }
+    s
+}
+
+/// A boulder about `size` meters across, built from overlapping stones: a block split in two by a crack, flat
+/// slabs stacked askew, or a faceted block with a slab leaning on it. Every stone has its own tint, flat broken
+/// faces, grime underneath and the odd patch of lichen. Add moss or snow with `with_overlay`.
 pub fn rock(size: f32, seed: u64) -> MeshData {
     let mut rng = Rng::new(seed ^ 0x40C);
-    let squash = Vec3::new(rng.range(0.85, 1.2), rng.range(0.55, 0.8), rng.range(0.85, 1.2));
-    let m = lumpy(ball(size / 2.0, vary(0x7d776f, &mut rng, 0.08)), 0.22, seed).scaled(squash);
-    m.with_material(mat::ROCK).translated(Vec3::Y * size * 0.25)
+    let mut m = MeshData::default();
+    let half = size / 2.0;
+    let family = *rng.pick(&STONES);
+    let tone = |rng: &mut Rng| vary(family, rng, 0.1);
+    match rng.below(3) {
+        0 => {
+            let scale = Vec3::new(rng.range(0.95, 1.15), rng.range(0.6, 0.8), rng.range(0.85, 1.05));
+            let color = tone(&mut rng);
+            let whole = stone(&mut rng, half, scale, 2, color, true);
+            let a = rng.range(0.0, TAU);
+            let n = Vec3::new(a.cos(), rng.range(-0.2, 0.2), a.sin()).normalize();
+            let at = rng.range(-0.1, 0.25) * half;
+            let gap = 0.025 * size;
+            let mut big = whole.clone();
+            slice(&mut big, n, at - gap);
+            let mut small = whole;
+            slice(&mut small, -n, -(at + gap));
+            m.append(&big);
+            let tilt = Quat::from_axis_angle(Vec3::Y.cross(n).normalize(), rng.range(0.08, 0.22));
+            m.append_transformed(&small, tilt, 1.0, n * size * 0.05 - Vec3::Y * size * 0.03, Vec3::splat(rng.range(0.88, 1.1)));
+        }
+        1 => {
+            // Strata: broad slabs piled a little askew, each sunk into the one below.
+            let mut top = 0.0f32;
+            let mut r = half;
+            let dip = Quat::from_rotation_y(rng.range(0.0, TAU)) * Quat::from_rotation_x(rng.range(-0.12, 0.12));
+            for k in 0..if rng.chance(0.25) { 3 } else { 2 } {
+                let scale = Vec3::new(rng.range(1.15, 1.3), rng.range(0.6, 0.7), rng.range(0.9, 1.0));
+                let color = tone(&mut rng);
+                let mut slab = stone(&mut rng, r, scale, 3, color, k < 2);
+                // A flat bedding plane underneath too, so the layers sit on each other like strata.
+                slice(&mut slab, -Vec3::Y, r * scale.y * rng.range(0.4, 0.55));
+                let (lo, hi) = slab.vertices.iter().fold((0.0f32, 0.0f32), |(lo, hi), v| (lo.min(v.pos[1]), hi.max(v.pos[1])));
+                let y = if k == 0 { 0.0 } else { top - lo + 0.015 * size };
+                let shift = Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)) * r * 0.15;
+                let rot = dip * Quat::from_rotation_y(rng.range(-0.4, 0.4));
+                m.append_transformed(&slab, rot, 1.0, shift + Vec3::Y * y, Vec3::ONE);
+                top = y + hi;
+                r *= rng.range(0.82, 0.95);
+            }
+        }
+        _ => {
+            let scale = Vec3::new(rng.range(1.0, 1.15), rng.range(0.7, 0.85), rng.range(0.85, 1.0));
+            let color = tone(&mut rng);
+            let block = stone(&mut rng, half, scale, 4, color, true);
+            m.append(&block);
+            // A broken slab leaning on one side, its foot in the ground.
+            let a = rng.range(0.0, TAU);
+            let out = Vec3::new(a.cos(), 0.0, a.sin());
+            let color = tone(&mut rng);
+            let slab = stone(&mut rng, half * 0.6, Vec3::new(1.0, 0.3, 0.8), 2, color, false);
+            let tilt = rng.range(0.85, 1.15);
+            let rot = Quat::from_rotation_arc(Vec3::Y, out * tilt.sin() + Vec3::Y * tilt.cos()) * Quat::from_rotation_y(rng.range(0.0, TAU));
+            m.append_transformed(&slab, rot, 1.0, out * half * 0.95 - Vec3::Y * half * 0.15, Vec3::ONE);
+        }
+    }
+    let lo = m.vertices.iter().fold(f32::MAX, |lo, v| lo.min(v.pos[1]));
+    let mut m = m.translated(Vec3::Y * (-lo - size * 0.1));
+    let wide = m.vertices.iter().fold(0.0f32, |w, v| w.max(v.pos[0].hypot(v.pos[2])));
+    for _ in 0..rng.int(1, 3) {
+        let a = rng.range(0.0, TAU);
+        let out = Vec3::new(a.cos(), 0.0, a.sin());
+        let (r, color) = (half * rng.range(0.14, 0.24), tone(&mut rng));
+        let pebble = stone(&mut rng, r, Vec3::new(1.0, 0.65, 0.9), 1, color, false);
+        let at = out * (wide * rng.range(0.8, 0.95) + r) + Vec3::Y * r * 0.2;
+        m.append_transformed(&pebble, Quat::from_rotation_y(a), 1.0, at, Vec3::ONE);
+    }
+    let key = Vec3::splat(rng.f32() * 10.0);
+    tint_faces(&mut m, 0, |c, n| {
+        let grime = if n.y < -0.2 { 0.72 } else { 1.0 };
+        let damp = 0.78 + 0.22 * (c.y / (size * 0.3)).clamp(0.0, 1.0);
+        let lichen = if n.y > 0.3 && speck(n * 3.0 + key + 5.0) > 0.85 { Vec3::new(1.08, 1.06, 0.84) } else { Vec3::ONE };
+        lichen * grime * damp * (1.0 + 0.08 * n.y.max(0.0)) * (0.9 + 0.2 * speck(n * 4.0 + key))
+    });
+    m.with_material(mat::ROCK)
 }
 
-/// Fallen log lying along x, with broken branch stubs.
-pub fn log(length: f32, seed: u64) -> MeshData {
-    let mut rng = Rng::new(seed ^ 0x106);
-    let r = rng.range(0.22, 0.34);
-    let mut m = MeshData::default();
-    let bark = vary(0x5e4632, &mut rng, 0.1);
-    limb(&mut m, Vec3::new(-length / 2.0, r, 0.0), Vec3::new(length / 2.0, r, 0.0), r, r * 0.85, 8, bark, mat::BARK);
-    // Cut ends show the lighter wood.
-    for (x, side) in [(-length / 2.0, -1.0f32), (length / 2.0, 1.0)] {
-        let cap = MeshData::frustum(8, r * if side > 0.0 { 0.85 } else { 1.0 } * 0.92, 0.0, 0.02, rgb(0xb08a5a));
-        place(&mut m, cap, mat::WOOD, Quat::from_rotation_z(-side * std::f32::consts::FRAC_PI_2), Vec3::new(x, r, 0.0));
+/// A triangle wound to face `out`.
+fn facing(m: &mut MeshData, a: Vec3, b: Vec3, c: Vec3, out: Vec3, color: Vec3) {
+    if (b - a).cross(c - a).dot(out) >= 0.0 {
+        m.tri(a, b, c, color);
+    } else {
+        m.tri(a, c, b, color);
     }
-    for k in 0..2 {
-        let x = rng.range(-length / 3.0, length / 3.0);
-        let a = rng.range(0.0, std::f32::consts::TAU);
-        let from = Vec3::new(x, r, 0.0) + Vec3::new(0.0, a.sin() * r, a.cos() * r) * 0.8;
-        let to = from + Vec3::new(rng.range(-0.2, 0.2), a.sin() * 0.5, a.cos() * 0.5);
-        limb(&mut m, from, to, 0.07, 0.04, 4, bark, mat::BARK);
-        let _ = k;
-    }
-    m
 }
 
-/// Six logs stacked 3, 2, 1.
-pub fn log_pile(seed: u64) -> MeshData {
+/// How a log ends.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    /// Sawn flat: pale sapwood, darker heartwood rings and a split.
+    Sawn,
+    /// Snapped off in a jagged point with splinters.
+    Snapped,
+    /// Rotted out: a ring of wood around a dark hollow.
+    Hollow,
+}
+
+/// A round log of radius `r` lying along x on the ground, its bark ridged with furrows along the length.
+fn timber(rng: &mut Rng, length: f32, r: f32, ends: [End; 2]) -> MeshData {
     let mut m = MeshData::default();
-    let mut k = 0;
-    for (row, count) in [3, 2, 1].into_iter().enumerate() {
-        for i in 0..count {
-            let z = (i as f32 - (count - 1) as f32 / 2.0) * 0.56;
-            m.append(&log(2.2, seed + k).translated(Vec3::new(0.0, row as f32 * 0.46, z)));
-            k += 1;
+    let bark = vary(0x5e4632, rng, 0.12);
+    let sides = 10;
+    let segs = 3;
+    let twist = rng.range(0.0, TAU);
+    let ridge: Vec<f32> = (0..sides).map(|i| if i % 2 == 0 { rng.range(0.98, 1.04) } else { rng.range(0.84, 0.9) }).collect();
+    let rings: Vec<(Vec3, f32)> = (0..=segs)
+        .map(|k| {
+            let t = k as f32 / segs as f32;
+            let rk = r * (1.0 - 0.15 * t) * rng.range(0.96, 1.04);
+            (Vec3::new(-length / 2.0 + length * t, rk - 0.03, rng.range(-0.04, 0.04)), rk)
+        })
+        .collect();
+    let at = |k: usize, i: usize| {
+        let a = twist + i as f32 / sides as f32 * TAU;
+        rings[k].0 + Vec3::new(0.0, a.cos(), a.sin()) * rings[k].1 * ridge[i % sides]
+    };
+    for k in 0..segs {
+        for i in 0..sides {
+            let out = (at(k, i) + at(k + 1, i + 1)) / 2.0 - (rings[k].0 + rings[k + 1].0) / 2.0;
+            let color = bark * if i % 2 == 0 { 1.12 } else { 0.8 } * rng.range(0.88, 1.12);
+            facing(&mut m, at(k, i), at(k, i + 1), at(k + 1, i + 1), out, color);
+            facing(&mut m, at(k, i), at(k + 1, i + 1), at(k + 1, i), out, color);
+        }
+    }
+    m.set_material_from(0, mat::BARK);
+    for (end, k, dir) in [(ends[0], 0, -Vec3::X), (ends[1], segs, Vec3::X)] {
+        let (c, rk) = rings[k];
+        let from = m.vertices.len();
+        match end {
+            End::Sawn => {
+                let sap = vary(0xc49a68, rng, 0.08);
+                for i in 0..sides {
+                    facing(&mut m, c, at(k, i), at(k, i + 1), dir, sap);
+                }
+                let disc = |m: &mut MeshData, r: f32, n: usize, lift: f32, color: Vec3| {
+                    for i in 0..n {
+                        let (a0, a1) = (i as f32 / n as f32 * TAU, (i + 1) as f32 / n as f32 * TAU);
+                        let p = |a: f32| c + dir * lift + Vec3::new(0.0, a.cos(), a.sin()) * r;
+                        facing(m, c + dir * lift, p(a0), p(a1), dir, color);
+                    }
+                };
+                disc(&mut m, rk * 0.6, 7, 0.006, sap * 0.75);
+                disc(&mut m, rk * 0.15, 4, 0.01, sap * 0.5);
+                let a = rng.range(0.0, TAU);
+                let split = Vec3::new(0.0, a.cos(), a.sin());
+                let across = Vec3::new(0.0, -a.sin(), a.cos()) * rk * 0.04;
+                facing(&mut m, c + dir * 0.012, c + split * rk * 0.9 + across + dir * 0.012, c + split * rk * 0.9 - across + dir * 0.012, dir, sap * 0.3);
+            }
+            End::Snapped => {
+                let pale = vary(0x9a8060, rng, 0.1);
+                let mid: Vec<Vec3> = (0..sides).map(|i| c + (at(k, i) - c) * 0.55 + dir * rk * rng.range(0.05, 0.4)).collect();
+                let apex = c + dir * rk * rng.range(0.5, 0.9) + Vec3::new(0.0, rng.range(-0.2, 0.2), rng.range(-0.2, 0.2)) * rk;
+                for i in 0..sides {
+                    let j = (i + 1) % sides;
+                    let out = (at(k, i) + at(k, j)) / 2.0 - c + dir * rk;
+                    facing(&mut m, at(k, i), at(k, j), mid[j], out, pale * rng.range(0.8, 1.1));
+                    facing(&mut m, at(k, i), mid[j], mid[i], out, pale * rng.range(0.8, 1.1));
+                    facing(&mut m, mid[i], mid[j], apex, out, pale * rng.range(0.9, 1.2));
+                }
+                for _ in 0..rng.int(2, 3) {
+                    let from = mid[rng.below(sides)];
+                    let d = (dir + Vec3::new(0.0, rng.range(-0.4, 0.4), rng.range(-0.4, 0.4))).normalize();
+                    tube(&mut m, from - dir * 0.03, from + d * rng.range(0.15, 0.45), rk * 0.1, 0.0, 3, pale * 1.1, mat::PLAIN);
+                }
+            }
+            End::Hollow => {
+                let rotten = vary(0x8a6a48, rng, 0.1);
+                let depth = (length * 0.3).min(0.8);
+                let inner: Vec<Vec3> = (0..sides).map(|i| c + (at(k, i) - c) * rng.range(0.55, 0.68)).collect();
+                for i in 0..sides {
+                    let j = (i + 1) % sides;
+                    facing(&mut m, at(k, i), at(k, j), inner[j], dir, rotten);
+                    facing(&mut m, at(k, i), inner[j], inner[i], dir, rotten);
+                    let (bi, bj) = (inner[i] - dir * depth, inner[j] - dir * depth);
+                    let inward = c - (inner[i] + inner[j]) / 2.0;
+                    facing(&mut m, inner[i], inner[j], bj, inward, rotten * 0.35);
+                    facing(&mut m, inner[i], bj, bi, inward, rotten * 0.35);
+                    facing(&mut m, c - dir * depth, bi, bj, dir, rotten * 0.18);
+                }
+            }
+        }
+        if end != End::Snapped {
+            m.set_material_from(from, mat::PLAIN);
         }
     }
     m
+}
+
+/// Fallen log lying along x: ridged bark, one end sawn or snapped into splinters, some hollow, with broken branch
+/// stubs and sometimes shelf fungus.
+pub fn log(length: f32, seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x106);
+    let r = rng.range(0.22, 0.34);
+    let ends = [
+        if rng.chance(0.5) { End::Sawn } else { End::Snapped },
+        *rng.pick(&[End::Sawn, End::Snapped, End::Hollow, End::Hollow]),
+    ];
+    let mut m = timber(&mut rng, length, r, ends);
+    let bark = vary(0x5e4632, &mut rng, 0.1);
+    for _ in 0..rng.int(1, 3) {
+        let x = rng.range(-length / 3.0, length / 3.0);
+        let a = rng.range(-1.5, 1.5);
+        let out = Vec3::new(rng.range(-0.6, 0.6), a.cos(), a.sin()).normalize();
+        let from = Vec3::new(x, r, 0.0) + out * r * 0.7;
+        let to = from + out * rng.range(0.2, 0.5);
+        tube(&mut m, from, to, 0.08, 0.06, 5, bark, mat::BARK);
+        let snap = to + (out + Vec3::new(rng.range(-0.5, 0.5), 0.0, rng.range(-0.5, 0.5))).normalize() * 0.1;
+        tube(&mut m, to, snap, 0.06, 0.0, 5, rgb(0x9a8060), mat::PLAIN);
+    }
+    if rng.chance(0.4) {
+        let tan = vary(*rng.pick(&[0xc8b088, 0xa07850]), &mut rng, 0.1);
+        let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
+        let x0 = rng.range(-length / 3.0, length / 4.0);
+        for k in 0..rng.int(2, 4) {
+            let at = Vec3::new(x0 + k as f32 * rng.range(0.12, 0.2), r * rng.range(0.6, 1.1), side * (r + 0.05));
+            let shelf = MeshData::icosphere(1.0, tan * rng.range(0.85, 1.1)).scaled(Vec3::new(0.12, 0.035, 0.12));
+            place(&mut m, shelf, mat::PLAIN, Quat::IDENTITY, at);
+        }
+    }
+    m
+}
+
+/// Six sawn logs stacked 3, 2, 1, each a little different in length and set a little askew, held by four stakes.
+pub fn log_pile(seed: u64) -> MeshData {
+    let mut rng = Rng::new(seed ^ 0x9113);
+    let mut m = MeshData::default();
+    for (row, count) in [3, 2, 1].into_iter().enumerate() {
+        for i in 0..count {
+            let z = (i as f32 - (count - 1) as f32 / 2.0) * 0.56;
+            let (length, r) = (rng.range(2.0, 2.4), rng.range(0.24, 0.28));
+            let piece = timber(&mut rng, length, r, [End::Sawn; 2]);
+            let rot = Quat::from_rotation_y(rng.range(-0.06, 0.06));
+            m.append_transformed(&piece, rot, 1.0, Vec3::new(rng.range(-0.12, 0.12), row as f32 * 0.46, z), Vec3::ONE);
+        }
+    }
+    let wood = vary(0x5e4632, &mut rng, 0.1);
+    for (x, z) in [(-0.7, -0.88), (0.7, -0.88), (-0.7, 0.88), (0.7, 0.88)] {
+        let top = Vec3::new(x + rng.range(-0.05, 0.05), rng.range(0.85, 1.05), z * rng.range(1.0, 1.06));
+        tube(&mut m, Vec3::new(x, -0.2, z), top, 0.06, 0.05, 5, wood, mat::BARK);
+        tube(&mut m, top, top + Vec3::Y * 0.06, 0.05, 0.0, 5, rgb(0xa08060), mat::PLAIN);
+    }
+    m
+}
+
+#[cfg(test)]
+mod budget {
+    use super::*;
+
+    /// Trees and rocks are scattered by the thousand, so their triangle counts stay capped.
+    #[test]
+    fn nature_stays_within_triangle_budget() {
+        for t in Tree::ALL {
+            let cap = match t {
+                Tree::Pine | Tree::SnowyPine => 1000,
+                Tree::Dead => 700,
+                Tree::Bush => 300,
+                _ => 1500,
+            };
+            for v in 0..16u64 {
+                let n = tree(t, v * 7919 + 3).vertices.len() / 3;
+                assert!(n <= cap, "{t:?} seed {v}: {n} triangles");
+            }
+        }
+        for v in 0..16u64 {
+            let n = rock(1.0 + (v % 4) as f32 * 0.35, v).vertices.len() / 3;
+            assert!(n <= 250, "rock seed {v}: {n} triangles");
+            assert!(log(3.2, v).vertices.len() / 3 <= 350);
+        }
+    }
 }
 
 /// A barrel with bulging staves and iron hoops.

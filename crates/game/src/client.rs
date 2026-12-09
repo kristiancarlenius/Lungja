@@ -34,6 +34,7 @@ pub struct Client {
     pub teleport: Option<DVec3>,
     pub impulse: Vec3,
     pub events: Vec<GameEvent>,
+    pub talk: Vec<net::TalkEvent>,
 }
 
 impl Client {
@@ -50,6 +51,7 @@ impl Client {
             teleport: None,
             impulse: Vec3::ZERO,
             events: Vec::new(),
+            talk: Vec::new(),
         }
     }
 
@@ -67,6 +69,7 @@ impl Client {
                 ServerMsg::Teleport(p) => self.teleport = Some(p),
                 ServerMsg::Impulse(v) => self.impulse += v,
                 ServerMsg::Event(e) => self.events.push(e),
+                ServerMsg::Talk(t) => self.talk.push(t),
                 ServerMsg::Snapshot(s) => {
                     if self.snapshots.back().is_none_or(|b| s.tick > b.tick) {
                         self.snapshots.push_back(s);
