@@ -6,8 +6,10 @@ use worldgen::blueprint::{self, Blueprint, RoofSpec, Shape};
 use worldgen::settlement::PropKind;
 
 pub const RADIUS: f32 = 0.35;
+/// Default body height in meters.
 pub const HEIGHT: f64 = 1.75;
-pub const EYE: f64 = 1.62;
+/// Eyes sit at this share of the body height.
+pub const EYE_RATIO: f64 = 0.925;
 const STEP: f64 = 0.45;
 const GRAVITY: f32 = 28.0;
 const JUMP_SPEED: f32 = 7.2;
@@ -249,6 +251,8 @@ pub struct Controller {
     pub on_ground: bool,
     pub flying: bool,
     pub swimming: bool,
+    /// Body height in meters: what fits under a beam, and where the eyes are.
+    pub height: f64,
 }
 
 pub struct MoveInput {
@@ -264,11 +268,20 @@ fn terrain_slope(map: &WorldMap, x: f64, z: f64) -> Vec2 {
 
 impl Controller {
     pub fn new(feet: DVec3) -> Self {
-        Self { feet, vel: Vec3::ZERO, on_ground: false, flying: false, swimming: false }
+        Self { feet, vel: Vec3::ZERO, on_ground: false, flying: false, swimming: false, height: HEIGHT }
+    }
+
+    pub fn with_height(mut self, height: f64) -> Self {
+        self.height = height;
+        self
+    }
+
+    pub fn eye_height(&self) -> f64 {
+        self.height * EYE_RATIO
     }
 
     pub fn eye(&self) -> DVec3 {
-        self.feet + DVec3::Y * EYE
+        self.feet + DVec3::Y * self.eye_height()
     }
 
     pub fn horizontal_speed(&self) -> f32 {
@@ -334,7 +347,7 @@ impl Controller {
         for _ in 0..3 {
             for b in boxes {
                 if b.top() > self.feet.y + STEP
-                    && b.bottom() < self.feet.y + HEIGHT
+                    && b.bottom() < self.feet.y + self.height
                     && let Some((dx, dz)) = b.push_out(self.feet.x, self.feet.z, RADIUS)
                 {
                     self.feet.x += dx;
@@ -351,9 +364,9 @@ impl Controller {
             if b.top() <= self.feet.y + STEP && b.covers(self.feet.x, self.feet.z, RADIUS * 0.5) {
                 ground = ground.max(b.top());
             }
-            if self.vel.y > 0.0 && b.bottom() > self.feet.y + 0.5 && b.bottom() < self.feet.y + HEIGHT && b.covers(self.feet.x, self.feet.z, 0.0) {
+            if self.vel.y > 0.0 && b.bottom() > self.feet.y + 0.5 && b.bottom() < self.feet.y + self.height && b.covers(self.feet.x, self.feet.z, 0.0) {
                 self.vel.y = 0.0;
-                self.feet.y = b.bottom() - HEIGHT;
+                self.feet.y = b.bottom() - self.height;
             }
         }
         for r in roofs {
@@ -362,9 +375,9 @@ impl Controller {
                     if top <= self.feet.y + STEP {
                         ground = ground.max(top);
                     }
-                } else if self.feet.y + HEIGHT > under {
+                } else if self.feet.y + self.height > under {
                     self.vel.y = self.vel.y.min(0.0);
-                    self.feet.y = (under - HEIGHT).max(ground);
+                    self.feet.y = (under - self.height).max(ground);
                 }
             }
         }

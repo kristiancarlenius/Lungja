@@ -31,8 +31,10 @@ impl WorldLore {
         let l = data::lore();
         let s = self.shaper();
         format!(
-            "{} This world is {}, shaped {} years ago by {} {}, Seraph of {}. {} reached it {} years ago, and the Seraphine left {} years ago. It is now {}.",
+            "{} {} {} This world is {}, shaped {} years ago by {} {}, Seraph of {}. {} reached it {} years ago, and the Seraphine left {} years ago. It is now {}.",
             l.myth,
+            l.church.creed,
+            l.cults.creed,
             self.world_name,
             self.years_since_seeding,
             s.name,

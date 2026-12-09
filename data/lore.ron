@@ -33,6 +33,18 @@
         // How the war touched a world. {world}, {demon} and {region} are filled in.
         fall: ["{demon} fell burning from the sky into {region} and has lurked there ever since.", "When the Seraphine broke the host, {demon} was left behind on {world} and went to ground in {region}.", "{demon} was chained in {region} by a dying Seraph, and the chains are weakening."],
     ),
+    // The faiths. The church (temple orders in organizations.ron) worships the Seraphine; the cults worship
+    // Zeverar and his devils and want them back.
+    church: (
+        name: "the Church of the Seraphine",
+        worships: "the Seraphine",
+        creed: "The Church of the Seraphine worships the angels who shaped the worlds, keeps their ruins holy and prays for their return, and teaches that the Seraphine still watch from beyond the stars.",
+    ),
+    cults: (
+        name: "the cults of the Seventh Hell",
+        worships: "Zeverar and his devils",
+        creed: "Hidden cults worship Zeverar and his devils, seek out the stranded soldiers of his host, and work to open the way for his return; the Church hunts them as heretics.",
+    ),
     world_start: ["Ae", "Cor", "Ves", "Thal", "Ory", "Mal", "Ise", "Ka", "Lun", "Sere", "Dra", "Ny", "Eth", "Pyr"],
     world_end: ["thas", "ion", "mora", "dris", "vael", "ka", "leth", "ria", "oth", "enne", "ys"],
     age_adjectives: ["Third", "Silent", "Broken", "Gilded", "Long", "Waning", "Iron", "Ember", "Hollow", "Ninth"],

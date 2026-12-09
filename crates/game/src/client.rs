@@ -37,8 +37,8 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn connect(mut transport: Box<dyn ClientTransport>, name: &str) -> Self {
-        transport.send(ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.to_string() });
+    pub fn connect(mut transport: Box<dyn ClientTransport>, name: &str, character: net::Character) -> Self {
+        transport.send(ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.to_string(), character });
         Self {
             transport,
             status: Status::Connecting,

@@ -75,12 +75,13 @@
         bias: (conscientiousness: 0.2, openness: -0.2),
     ),
     (
+        // The Church of the Seraphine (see lore.ron): worships the angels who shaped the worlds.
         id: "temple_order",
         kind: Faith,
         races: [("human", 0.8), ("dwarf", 0.4), ("elf", 0.3)],
         min_site: Town,
-        names: ["Order of the {adj} {noun}", "Temple of the {noun}"],
-        adj: ["Radiant", "Silver", "Seventh", "Singing", "Watchful"],
+        names: ["Order of the {adj} {noun}", "Temple of the {noun}", "Church of the {adj} {noun}"],
+        adj: ["Radiant", "Silver", "Singing", "Watchful", "Seraphic"],
         noun: ["Choir", "Wing", "Star", "Flame", "Seraph"],
         ranks: ["Acolyte", "Priest", "Elder", "High Priest"],
         members: (3, 8),
@@ -160,7 +161,7 @@
         min_site: Village,
         hidden: true,
         standing: Outlawed,
-        // Worship Zeverar and want him back. Summon targets a hellborn stranded on the world, if there is one.
+        // Devil worshippers: they worship Zeverar and his host and want him back. Summon targets a hellborn stranded on the world, if there is one.
         names: ["The {adj} {noun}"],
         adj: ["Hollow", "Unseen", "Seventh", "Burning", "Horned", "Silent"],
         noun: ["Choir", "Eye", "Host", "Gate", "Flame", "Crown"],

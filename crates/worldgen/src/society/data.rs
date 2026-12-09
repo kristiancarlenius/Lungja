@@ -186,6 +186,11 @@ pub struct NameStyle {
 #[derive(Debug, Clone, Deserialize)]
 pub struct RaceDef {
     pub id: String,
+    /// Can be chosen at character creation.
+    #[serde(default)]
+    pub playable: bool,
+    /// Shortest and tallest adult, in meters.
+    pub height: (f32, f32),
     pub name: String,
     pub plural: String,
     pub adjective: String,
@@ -292,6 +297,14 @@ pub struct WarDef {
     pub fall: Vec<String>,
 }
 
+/// A faith shared by every world.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FaithDef {
+    pub name: String,
+    pub worships: String,
+    pub creed: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct LoreDef {
     pub creators: String,
@@ -299,6 +312,10 @@ pub struct LoreDef {
     pub myth: String,
     pub shapers: Vec<ShaperDef>,
     pub war: WarDef,
+    /// The church of the Seraphine.
+    pub church: FaithDef,
+    /// What the cults believe.
+    pub cults: FaithDef,
     pub world_start: Vec<String>,
     pub world_end: Vec<String>,
     pub age_adjectives: Vec<String>,

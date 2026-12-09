@@ -38,6 +38,11 @@ pub mod layout {
     /// The dark screen the cards slide over: x0, y0, x1, y1.
     pub const SCREEN: (f32, f32, f32, f32) = (40.0, 18.0, 294.0, 168.0);
 
+    /// Menu panel (main menu, character creation, settings) and the screen inside it.
+    pub const MENU: (f32, f32) = (320.0, 400.0);
+    pub const MENU_CHAMFER: f32 = 34.0;
+    pub const MENU_SCREEN: (f32, f32, f32, f32) = (24.0, 30.0, 296.0, 370.0);
+
     /// Compass housing image (square).
     pub const COMPASS: f32 = 212.0;
     /// The radar disc inside the housing.
@@ -629,11 +634,46 @@ pub fn compass_glass() -> RgbaImage {
     img
 }
 
+/// A free standing panel for menus: chamfered top right and bottom left corners, a dark screen inside.
+pub fn menu_panel() -> RgbaImage {
+    let (w, h) = MENU;
+    let ch = MENU_CHAMFER;
+    let shape = [(0.0, 0.0), (w - ch, 0.0), (w, ch), (w, h), (ch, h), (0.0, h - ch)];
+    let sc = MENU_SCREEN;
+    let detail = Detail {
+        seams: vec![((0.0, 18.0), (w - ch - 18.0, 18.0)), ((ch + 18.0, h - 16.0), (w, h - 16.0))],
+        wires: [circuit(41, (8.0, 60.0), (4.0, 40.0, 18.0, 300.0), 10), circuit(42, (310.0, 80.0), (300.0, 40.0, 316.0, 300.0), 10)].concat(),
+        glowing: [vec![((sc.0 + 10.0, 22.0), (180.0, 22.0)), ((180.0, 22.0), (186.0, 16.0))], circuit(43, (308.0, 200.0), (300.0, 150.0, 316.0, 320.0), 6)].concat(),
+        screws: vec![(8.0, 8.0), (w - ch - 6.0, 8.0), (w - 8.0, ch + 6.0), (w - 8.0, h - 8.0), (ch + 6.0, h - 8.0), (8.0, h - ch - 6.0)],
+        grille: (200.0, h - 13.0, 290.0, h - 3.0),
+        leds: vec![((12.0, 30.0), TEAL), ((12.0, 38.0), TEAL), ((12.0, 46.0), AMBER)],
+        hazard: (ch + 22.0, h - 12.0, ch + 70.0, h - 6.0),
+        barcode: (ch + 80.0, h - 13.0, ch + 130.0, h - 3.0),
+    };
+    render(
+        w,
+        h,
+        |p| {
+            let mut s = plate(p, sd_poly(p, &shape), 91);
+            detail.apply(p, &mut s, 91);
+            let d = sd_round_rect(p, sc, 6.0);
+            recess(&mut s, d, 2.4, [0.015, 0.03, 0.035]);
+            let inside = 1.0 - smooth(-0.6, 0.6, d);
+            let scan = if ((p.1 * SCALE) as i32) % 3 == 0 { 0.6 } else { 1.0 };
+            let edge_glow = (-(-d).max(0.0) / 3.0).exp();
+            s.emit = add(s.emit, scale(TEAL, inside * (0.03 * scan + 0.12 * edge_glow)));
+            s
+        },
+        1.4,
+    )
+}
+
 /// Every image with its file name.
 pub fn all() -> Vec<(&'static str, RgbaImage)> {
     vec![
         ("vitals_panel.png", vitals_panel()),
         ("rolodex_panel.png", rolodex_panel()),
+        ("menu_panel.png", menu_panel()),
         ("tube.png", tube()),
         ("compass_housing.png", compass_housing()),
         ("compass_glass.png", compass_glass()),

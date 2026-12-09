@@ -1,11 +1,26 @@
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
+
+/// What a player chose at character creation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Character {
+    /// Race id from data/races.ron.
+    pub race: String,
+    /// Standing height in meters. Sets the eye height and the body.
+    pub height: f32,
+}
+
+impl Default for Character {
+    fn default() -> Self {
+        Character { race: "human".into(), height: 1.75 }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ClientMsg {
-    Hello { version: u32, name: String },
+    Hello { version: u32, name: String, character: Character },
     /// `view_tick` is the server tick the client is currently rendering, used to rewind targets for melee hits.
     PlayerState { pos: DVec3, yaw: f32, pitch: f32, sprint: bool, view_tick: f64 },
     Interact { entity: u64 },

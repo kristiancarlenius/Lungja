@@ -174,13 +174,15 @@ impl Sim {
                 log::info!("client {c} disconnected");
             }
             ServerEvent::Message(c, msg) => match msg {
-                ClientMsg::Hello { version, name } => {
+                ClientMsg::Hello { version, name, character } => {
                     if version != PROTOCOL_VERSION {
                         out.send(c, ServerMsg::Rejected { reason: format!("protocol {version}, host runs {PROTOCOL_VERSION}") });
                         return;
                     }
                     let e = self.spawn_entity(EntityKind::Player, self.spawn, Quat::IDENTITY);
                     let mut fighter = Fighter::new(c);
+                    fighter.height = character.height.clamp(0.8, 3.5);
+                    fighter.race = character.race.clone();
                     // Developer shortcut: every item, every skill at 100, level 25.
                     if std::env::var_os("LUNGJA_ALL_ITEMS").is_some() {
                         fighter.inventory = (0..items::ITEMS.len() as items::ItemId).collect();
@@ -195,7 +197,7 @@ impl Sim {
                     let _ = self.world.insert_one(e, fighter);
                     self.players.insert(c, e);
                     let id = self.world.get::<&NetId>(e).unwrap().0;
-                    log::info!("{name} joined as entity {id}");
+                    log::info!("{name} ({}, {:.2} m) joined as entity {id}", character.race, character.height);
                     out.send(c, ServerMsg::Welcome { player: id, tick_rate: self.cfg.tick_rate, world: self.world_info() });
                 }
                 ClientMsg::PlayerState { pos, yaw, pitch, sprint, view_tick } => {
@@ -364,7 +366,7 @@ mod tests {
         let map = Arc::new(worldgen::generate(WorldConfig { seed: 3, size: 2048.0, ..Default::default() }, &|_, _| {}));
         let mut sim = Sim::new(SimConfig::default(), map);
         let (mut server, mut client) = net::local::pair();
-        client.send(ClientMsg::Hello { version: PROTOCOL_VERSION, name: "test".into() });
+        client.send(ClientMsg::Hello { version: PROTOCOL_VERSION, name: "test".into(), character: Default::default() });
         pump(&mut sim, &mut server);
 
         let dummy = sim.snapshot().entities.into_iter().find(|e| e.kind == EntityKind::Creature(net::CreatureKind::Dummy)).expect("dummy");
@@ -387,7 +389,7 @@ mod tests {
         assert!(!map.dungeons.is_empty(), "no dungeon was placed");
         let mut sim = Sim::new(SimConfig::default(), map);
         let (mut server, mut client) = net::local::pair();
-        client.send(ClientMsg::Hello { version: PROTOCOL_VERSION, name: "test".into() });
+        client.send(ClientMsg::Hello { version: PROTOCOL_VERSION, name: "test".into(), character: Default::default() });
         pump(&mut sim, &mut server);
         let skel = sim.snapshot().entities.into_iter().find(|e| e.kind == EntityKind::Creature(net::CreatureKind::Skeleton)).expect("skeleton");
         let ahead = skel.rot * glam::Vec3::Z;

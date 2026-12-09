@@ -1,5 +1,7 @@
 // Races. Adding a race means adding an entry here (and models later). Read by worldgen/src/society.
 //
+// playable: can be chosen at character creation. height: (shortest, tallest) adult in meters.
+//
 // habitat: how much the race likes each biome (0 to 1), how much it values water nearby (0 to 1),
 //   the steepest ground it settles on (rise over run) and the height range in meters.
 // factions: how this race organizes. count is (min, max) factions per world; per_km2 scales with land area
@@ -13,6 +15,8 @@
 [
     (
         id: "human",
+        playable: true,
+        height: (1.55, 1.95),
         name: "Human",
         plural: "Humans",
         adjective: "human",
@@ -66,6 +70,8 @@
     ),
     (
         id: "dwarf",
+        playable: true,
+        height: (1.20, 1.45),
         name: "Dwarf",
         plural: "Dwarves",
         adjective: "dwarven",
@@ -116,6 +122,8 @@
     ),
     (
         id: "elf",
+        playable: true,
+        height: (1.70, 2.05),
         name: "Elf",
         plural: "Elves",
         adjective: "elven",
@@ -165,6 +173,8 @@
     ),
     (
         id: "orc",
+        playable: true,
+        height: (1.80, 2.20),
         name: "Orc",
         plural: "Orcs",
         adjective: "orcish",
@@ -212,6 +222,8 @@
     ),
     (
         id: "goblin",
+        playable: true,
+        height: (0.95, 1.25),
         name: "Goblin",
         plural: "Goblins",
         adjective: "goblin",
@@ -262,6 +274,8 @@
         // Zeverar's soldiers, stranded after the War of the Seventh Hell (see lore.ron). They found no factions:
         // each one is a legendary camp on its own. They look like demons and devils.
         id: "hellborn",
+        playable: false,
+        height: (2.40, 3.20),
         name: "Hellborn",
         plural: "Hellborn",
         adjective: "hellborn",

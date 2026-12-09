@@ -39,11 +39,12 @@ pub fn level_color(enemy: u8, me: u32) -> Color32 {
 /// The HUD art made by the uiart crate (see `tools uiart`), uploaded once.
 #[derive(Clone)]
 pub struct Art {
-    vitals: egui::TextureHandle,
-    rolodex: egui::TextureHandle,
-    tube: egui::TextureHandle,
-    compass: egui::TextureHandle,
-    glass: egui::TextureHandle,
+    pub(crate) vitals: egui::TextureHandle,
+    pub(crate) rolodex: egui::TextureHandle,
+    pub(crate) tube: egui::TextureHandle,
+    pub(crate) compass: egui::TextureHandle,
+    pub(crate) glass: egui::TextureHandle,
+    pub(crate) menu: egui::TextureHandle,
 }
 
 impl Art {
@@ -60,6 +61,7 @@ impl Art {
             tube: tex("tube.png", include_bytes!("../../../assets/ui/tube.png")),
             compass: tex("compass_housing.png", include_bytes!("../../../assets/ui/compass_housing.png")),
             glass: tex("compass_glass.png", include_bytes!("../../../assets/ui/compass_glass.png")),
+            menu: tex("menu_panel.png", include_bytes!("../../../assets/ui/menu_panel.png")),
         }
     }
 }
@@ -338,7 +340,13 @@ pub fn radar(ctx: &egui::Context, r: &Radar, art: &Art) {
 
     // The turning ring: north on screen, then ticks and letters clockwise from there.
     let (nx, ny) = (-rz, fz);
-    let north = (ny as f32).atan2(nx as f32);
+    compass_ring(&p, c, k, (ny as f32).atan2(nx as f32));
+    image(&p, &art.glass, rect);
+}
+
+/// The ticks and N E S W letters of a compass ring centered on `c`, with north at screen angle `north`.
+pub fn compass_ring(p: &egui::Painter, c: Pos2, k: f32, north: f32) {
+    use uiart::layout::BEZEL;
     let (b0, b1) = (BEZEL.0 * k, BEZEL.1 * k);
     for deg in (0..360).step_by(10) {
         let a = north + (deg as f32).to_radians();
@@ -365,7 +373,6 @@ pub fn radar(ctx: &egui::Context, r: &Radar, art: &Art) {
             p.line_segment([c + dir * from, c + dir * to], Stroke::new(if major { 1.6 } else { 1.0 }, color));
         }
     }
-    image(&p, &art.glass, rect);
 }
 
 #[derive(Default)]

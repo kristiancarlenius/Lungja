@@ -7,8 +7,17 @@ use std::path::PathBuf;
 
 use sim::items::{LEFT, RIGHT};
 
+#[derive(Clone, Copy)]
 pub enum Step {
     Wait(f32),
+    /// Main menu: open character creation.
+    NewGame,
+    /// Character creation: pick a race and height.
+    Character { race: &'static str, height: f32 },
+    /// Character creation: start the game.
+    Begin,
+    /// Hold until the world is generated and joined.
+    WaitForWorld,
     /// Put an item (by id in items.ron, or nothing) in a hand of a weapon set.
     Equip {
         set: u8,
@@ -48,14 +57,18 @@ impl Script {
     }
 
     /// Steps to perform this frame. Stops at a wait until it has passed.
-    pub fn tick(&mut self, dt: f32) -> Vec<&Step> {
+    pub fn tick(&mut self, dt: f32, in_world: bool) -> Vec<Step> {
         self.wait -= dt;
         let mut out = Vec::new();
         while self.wait <= 0.0 && self.next < self.steps.len() {
-            let s = &self.steps[self.next];
+            let s = self.steps[self.next];
+            if matches!(s, Step::WaitForWorld) && !in_world {
+                break;
+            }
             self.next += 1;
             match s {
-                Step::Wait(t) => self.wait = *t,
+                Step::Wait(t) => self.wait = t,
+                Step::WaitForWorld => {}
                 // The picture is taken when this frame is drawn, so nothing else may change before then.
                 Step::Shot(_) => {
                     out.push(s);
@@ -70,7 +83,28 @@ impl Script {
 
 fn steps() -> Vec<Step> {
     use Step::*;
-    let mut v = vec![Wait(8.0), Shot("00_world")];
+    // Menus first: the main menu, then character creation as two races, then into the world as a goblin
+    // so the screenshots show the low point of view.
+    let mut v = vec![
+        Wait(1.5),
+        Shot("a_menu"),
+        NewGame,
+        Wait(0.5),
+        Character { race: "dwarf", height: 1.32 },
+        Wait(0.4),
+        Shot("b_character_dwarf"),
+        Character { race: "orc", height: 2.15 },
+        Wait(0.4),
+        Shot("c_character_orc"),
+        Character { race: "goblin", height: 1.0 },
+        Wait(0.2),
+        Begin,
+        Wait(0.4),
+        Shot("d_loading"),
+        WaitForWorld,
+        Wait(8.0),
+        Shot("00_world"),
+    ];
     // One picture per weapon, in hand, then one mid swing or mid cast.
     // With LUNGJA_ALL_ITEMS the higher tiers can be equipped too.
     let showcase: [(&str, Option<&str>, &str); 12] = [

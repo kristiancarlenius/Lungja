@@ -6,8 +6,10 @@ mod creatures;
 mod eye;
 mod game;
 mod hud;
+mod menu;
 mod sky;
 mod terrain;
+mod theme;
 mod town;
 mod viewmodel;
 

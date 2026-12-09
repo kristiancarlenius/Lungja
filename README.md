@@ -34,6 +34,11 @@ The bronze panels, glass tubes and compass are painted by code in `crates/uiart`
 also edit them in any image editor; regenerating overwrites such edits. The fluids, the turning compass ring
 and the radar map are drawn live on top.
 
+## Fonts
+
+Rajdhani (interface), Share Tech Mono (numbers) and Cinzel (titles), all under the SIL Open Font License; the
+license texts are next to the fonts in `assets/fonts/`.
+
 ## World content
 
 - `data/races.ron`: races, where they live, how many factions they form, their settlements, temperament, names, jobs.

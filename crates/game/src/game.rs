@@ -37,7 +37,8 @@ const ENEMY_BARS: usize = 4;
 type Progress = Arc<Mutex<(String, f32)>>;
 
 enum Phase {
-    Generating { progress: Progress, rx: Receiver<WorldMap>, started: Instant },
+    Menu(crate::menu::Screen),
+    Generating { progress: Progress, rx: Receiver<WorldMap> },
     Playing(Box<Session>),
 }
 
@@ -96,6 +97,12 @@ pub struct GameApp {
     fog_density: f32,
     /// Automated screenshot run (LUNGJA_CAPTURE).
     script: Option<crate::capture::Script>,
+    /// HUD and menu art, loaded with the fonts on the first frame.
+    art: Option<hud::Art>,
+    /// Who the player made at character creation.
+    character: net::Character,
+    /// Seconds since start, for menu animation.
+    clock: f32,
 }
 
 fn door_box(e: &RenderEntity) -> Obb {
@@ -118,10 +125,28 @@ fn yaw_toward(dir: DVec3) -> f32 {
 
 impl GameApp {
     pub fn new(_eng: &mut Engine, cfg: Config) -> Self {
+        Self {
+            cfg,
+            phase: Phase::Menu(crate::menu::Screen::Main),
+            show_debug: false,
+            fly_speed: 30.0,
+            time_override: std::env::var("LUNGJA_TIME").ok().and_then(|t| t.parse().ok()),
+            fog_density: 0.0007,
+            script: crate::capture::Script::from_env(),
+            art: None,
+            character: net::Character::default(),
+            clock: 0.0,
+        }
+    }
+
+    /// Leaves character creation: generates the world in the background, then joins it.
+    fn begin(&mut self, character: net::Character) {
+        log::info!("new game as a {:.2} m {}", character.height, character.race);
+        self.character = character;
         let progress: Progress = Arc::new(Mutex::new(("Starting".into(), 0.0)));
         let (tx, rx) = channel();
         let p = progress.clone();
-        let wcfg = WorldConfig { seed: cfg.seed, size: cfg.world_size, ..Default::default() };
+        let wcfg = WorldConfig { seed: self.cfg.seed, size: self.cfg.world_size, ..Default::default() };
         std::thread::Builder::new()
             .name("worldgen".into())
             .spawn(move || {
@@ -131,15 +156,39 @@ impl GameApp {
                 let _ = tx.send(map);
             })
             .expect("spawn worldgen thread");
+        self.phase = Phase::Generating { progress, rx };
+    }
 
-        Self {
-            cfg,
-            phase: Phase::Generating { progress, rx, started: Instant::now() },
-            show_debug: false,
-            fly_speed: 30.0,
-            time_override: std::env::var("LUNGJA_TIME").ok().and_then(|t| t.parse().ok()),
-            fog_density: 0.0007,
-            script: crate::capture::Script::from_env(),
+    /// One step of an automated capture run that is not about the world itself.
+    fn script_step(&mut self, step: crate::capture::Step, eng: &mut Engine, dir: &Path) {
+        use crate::capture::Step;
+        use crate::menu::{Draft, Screen};
+        match step {
+            Step::NewGame => self.phase = Phase::Menu(Screen::Character(Draft::default())),
+            Step::Character { race, height } => {
+                if let Phase::Menu(Screen::Character(d)) = &mut self.phase {
+                    *d = d.with_race(race);
+                    let r = d.race().height;
+                    d.height = height.clamp(r.0, r.1);
+                }
+            }
+            Step::Begin => {
+                if let Phase::Menu(Screen::Character(d)) = &self.phase {
+                    let c = d.character();
+                    self.begin(c);
+                }
+            }
+            Step::Shot(name) => {
+                if !eng.renderer.capture(dir.join(format!("{name}.png"))) {
+                    log::warn!("this GPU cannot read back the screen, no screenshots");
+                }
+            }
+            Step::Quit => eng.quit(),
+            step => {
+                if let Phase::Playing(session) = &mut self.phase {
+                    session.apply(&step);
+                }
+            }
         }
     }
 
@@ -147,7 +196,7 @@ impl GameApp {
         let map = Arc::new(map);
         let (server_t, client_t) = net::local::pair();
         let host = sim::spawn_host(SimConfig::default(), map.clone(), Box::new(server_t));
-        let client = Client::connect(Box::new(client_t), &self.cfg.player_name);
+        let client = Client::connect(Box::new(client_t), &self.cfg.player_name, self.character.clone());
         let terrain = Terrain::new(map.clone(), &mut eng.renderer);
         let towns = Towns::new(&map, &mut eng.renderer);
         let colliders = Colliders::for_world(&map);
@@ -155,7 +204,7 @@ impl GameApp {
         let creatures = Creatures::new(&mut eng.renderer);
         let view = Viewmodel::new(&mut eng.renderer);
         let [x, y, z] = map.spawn;
-        let mut player = Controller::new(DVec3::new(x as f64, y as f64, z as f64));
+        let mut player = Controller::new(DVec3::new(x as f64, y as f64, z as f64)).with_height(self.character.height as f64);
         let mut placed = false;
         if let Some(t) = map.settlements.first() {
             let (dx, dz) = (t.center.x - x as f64, t.center.y - z as f64);
@@ -230,19 +279,6 @@ impl GameApp {
         }));
     }
 
-    fn loading_ui(ctx: &egui::Context, seed: u64, progress: &Progress, started: Instant) {
-        let (stage, f) = progress.lock().unwrap().clone();
-        egui::Area::new(egui::Id::unique("loading")).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).inner_margin(24.0).show(ui, |ui| {
-                ui.set_width(420.0);
-                ui.heading(format!("Generating world (seed {seed})"));
-                ui.add_space(8.0);
-                ui.label(&stage);
-                ui.add(egui::ProgressBar::new(f).show_percentage());
-                ui.label(format!("{:.1}s", started.elapsed().as_secs_f32()));
-            });
-        });
-    }
 }
 
 impl Session {
@@ -364,7 +400,7 @@ impl Session {
         }
         let amount = (speed / WALK_SPEED).min(1.4) * if self.player.on_ground { 1.0 } else { 0.0 };
         let bob = (self.bob_phase * 2.0).sin().abs() as f64 * 0.045 * amount as f64;
-        let height = if dead { 0.35 } else { sim::physics::EYE };
+        let height = if dead { 0.35 } else { self.player.eye_height() };
         self.shake = (self.shake - dt).max(0.0);
         let s = self.shake as f64;
         let shake = DVec3::new((self.time * 61.0).sin() as f64, (self.time * 47.0).cos() as f64, (self.time * 53.0).sin() as f64) * s * 0.12;
@@ -399,7 +435,7 @@ impl Session {
     }
 
     /// One step of an automated capture run.
-    fn apply(&mut self, step: &crate::capture::Step, eng: &mut Engine, dir: &Path) {
+    fn apply(&mut self, step: &crate::capture::Step) {
         use crate::capture::Step;
         match *step {
             Step::Wait(_) => {}
@@ -420,12 +456,7 @@ impl Session {
             Step::Inventory(open) => self.show_inventory = open,
             Step::InventoryTab(tab) => self.inventory_tab = tab,
             Step::Map(open) => self.show_map = open,
-            Step::Shot(name) => {
-                if !eng.renderer.capture(dir.join(format!("{name}.png"))) {
-                    log::warn!("this GPU cannot read back the screen, no screenshots");
-                }
-            }
-            Step::Quit => eng.quit(),
+            _ => {}
         }
     }
 
@@ -739,7 +770,7 @@ impl Session {
 
         if !eng.mouse_captured() && self.joined_at.elapsed().as_secs_f32() < 15.0 && !self.show_inventory {
             egui::Area::new(egui::Id::unique("hint")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -130.0]).show(ctx, |ui| {
-                ui.heading("Click to play   Mouse: left/right hand   Wheel or 1-5: weapon set   Ctrl: dodge   Tab: inventory");
+                ui.label(egui::RichText::new("Click to play   Mouse: left/right hand   Wheel or 1-5: weapon set   Ctrl: dodge   Tab: inventory").size(18.0));
             });
         }
     }
@@ -858,6 +889,14 @@ impl Session {
 
 impl Game for GameApp {
     fn update(&mut self, eng: &mut Engine, dt: f32) {
+        self.clock += dt;
+        if let Some(script) = &mut self.script {
+            let dir = script.dir.clone();
+            let in_world = matches!(self.phase, Phase::Playing(_));
+            for step in script.tick(dt, in_world) {
+                self.script_step(step, eng, &dir);
+            }
+        }
         if let Phase::Generating { rx, .. } = &self.phase
             && let Ok(map) = rx.try_recv()
         {
@@ -889,12 +928,6 @@ impl Game for GameApp {
                 }
             }
             session.update(eng, &mut self.fly_speed, was_captured, dt);
-            if let Some(script) = &mut self.script {
-                let dir = script.dir.clone();
-                for step in script.tick(dt) {
-                    session.apply(step, eng, &dir);
-                }
-            }
             server_time = session.client.latest().map_or(0.35, |s| s.time_of_day);
             under = session.underground;
         }
@@ -902,9 +935,19 @@ impl Game for GameApp {
     }
 
     fn ui(&mut self, ctx: &egui::Context, eng: &mut Engine) {
+        if self.art.is_none() {
+            crate::theme::install(ctx);
+        }
+        let art = self.art.get_or_insert_with(|| hud::Art::load(ctx)).clone();
+        let mut action = crate::menu::Action::None;
         match &mut self.phase {
-            Phase::Generating { progress, started, .. } => Self::loading_ui(ctx, self.cfg.seed, progress, *started),
+            Phase::Menu(screen) => action = crate::menu::ui(ctx, screen, &art, &mut self.cfg, eng, self.clock),
+            Phase::Generating { progress, .. } => {
+                let (stage, f) = progress.lock().unwrap().clone();
+                crate::menu::loading(ctx, &art, self.clock, &stage, f, self.cfg.seed);
+            }
             Phase::Playing(session) => {
+                session.art.get_or_insert_with(|| art.clone());
                 session.hud(ctx, eng);
                 if session.show_map {
                     session.map_window(ctx, eng);
@@ -913,6 +956,11 @@ impl Game for GameApp {
         }
         if self.show_debug {
             self.debug_window(ctx, eng);
+        }
+        match action {
+            crate::menu::Action::Begin(character) => self.begin(character),
+            crate::menu::Action::Quit => eng.quit(),
+            crate::menu::Action::None => {}
         }
     }
 

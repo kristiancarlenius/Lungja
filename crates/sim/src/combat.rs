@@ -83,6 +83,9 @@ pub(crate) struct Fighter {
     pub skills: Skills,
     /// Skills that went up since the host last told the client.
     pub skill_ups: Vec<(Skill, u8)>,
+    /// Race id and standing height in meters, from character creation.
+    pub race: String,
+    pub height: f32,
     /// Seconds the block has been held, for parry timing.
     pub blocking_for: f32,
     pub guard_broken: f32,
@@ -128,6 +131,8 @@ impl Fighter {
             attr: Attributes::default(),
             skills: Skills::default(),
             skill_ups: Vec::new(),
+            race: "human".into(),
+            height: crate::physics::HEIGHT as f32,
             blocking_for: 0.0,
             guard_broken: 0.0,
             dodge: 0.0,
@@ -446,7 +451,7 @@ impl Sim {
             f.mana = (f.mana + f.attr.magic_regen * dt).min(max_m);
             f.health = (f.health + f.attr.health_regen * dt).min(max_h);
 
-            let eye = t.pos + DVec3::Y * 1.6;
+            let eye = t.pos + DVec3::Y * (f.height as f64 * crate::physics::EYE_RATIO);
             let fwd = aim(f.yaw, f.pitch);
             for hand in [LEFT, RIGHT] {
                 let item = f.item(hand);
@@ -568,6 +573,8 @@ impl Sim {
                     worn: f.worn,
                     attr: f.attr,
                     skills: std::mem::take(&mut f.skills),
+                    race: std::mem::take(&mut f.race),
+                    height: f.height,
                     ..Fighter::new(client)
                 };
                 *f = keep;
@@ -714,8 +721,13 @@ impl Sim {
             .filter(|(_, _, c)| c.dead.is_none())
             .map(|(e, t, c)| (e, t.pos, t.rot, c.kind))
             .collect();
-        let players: Vec<(Entity, DVec3)> =
-            self.world.query_mut::<(Entity, &Transform, &Fighter)>().into_iter().filter(|(_, _, f)| f.dead.is_none()).map(|(e, t, _)| (e, t.pos)).collect();
+        let players: Vec<(Entity, DVec3, f32)> = self
+            .world
+            .query_mut::<(Entity, &Transform, &Fighter)>()
+            .into_iter()
+            .filter(|(_, _, f)| f.dead.is_none())
+            .map(|(e, t, f)| (e, t.pos, f.height / crate::physics::HEIGHT as f32))
+            .collect();
         let mut creature_hits: Vec<(Entity, HitInfo, Entity)> = Vec::new();
         let mut player_hits: Vec<(Entity, f32, Entity, DVec3, u32)> = Vec::new();
         let mut gone: Vec<Entity> = Vec::new();
@@ -748,8 +760,10 @@ impl Sim {
                 t.pos += step;
                 let mut best: Option<(f64, Option<Entity>, Entity, bool)> = None;
                 if p.hostile {
-                    for &(pe, pos) in &players {
-                        for (c, r, head) in world_boxes(&PLAYER_BOXES, pos, Quat::IDENTITY) {
+                    for &(pe, pos, size) in &players {
+                        // The hitboxes are for a body of the default height; scale them to this player.
+                        let boxes = PLAYER_BOXES.map(|b| Hitbox { center: b.center * size, radius: b.radius * size, head: b.head });
+                        for (c, r, head) in world_boxes(&boxes, pos, Quat::IDENTITY) {
                             if let Some(d) = ray_sphere(from, dir, c, r + pad)
                                 && d <= len
                                 && best.is_none_or(|b| d < b.0)
