@@ -62,6 +62,8 @@ struct Session {
     /// Weapon set shown in the rolodex, and how far its cards are still sliding.
     shown_set: u8,
     roll: f32,
+    /// HUD textures, loaded on first use.
+    art: Option<hud::Art>,
     show_map: bool,
     show_inventory: bool,
     inventory_slot: usize,
@@ -203,6 +205,7 @@ impl GameApp {
             map_texture: None,
             shown_set: 0,
             roll: 0.0,
+            art: None,
             show_map: false,
             show_inventory: false,
             inventory_slot: 0,
@@ -690,8 +693,9 @@ impl Session {
         hud::crosshair(ctx, self.view.bow_draw(), &self.marker);
         hud::hurt(ctx, status.hurt);
         if !self.player.flying {
-            hud::vitals(ctx, &status);
-            hud::rolodex(ctx, &status, self.roll);
+            let art = self.art.get_or_insert_with(|| hud::Art::load(ctx)).clone();
+            hud::vitals(ctx, &status, &art, self.time);
+            hud::rolodex(ctx, &status, self.roll, &art);
         }
         self.radar(ctx, eng);
         hud::enemies(ctx, &self.enemies, status.level);
@@ -753,6 +757,7 @@ impl Session {
 
     fn radar(&mut self, ctx: &egui::Context, eng: &Engine) {
         let texture = self.map_texture(ctx).id();
+        let art = self.art.get_or_insert_with(|| hud::Art::load(ctx)).clone();
         let me = eng.camera.pos;
         let near = |p: DVec3| p.with_y(0.0).distance(me.with_y(0.0)) < 400.0;
         let dots: Vec<(DVec3, egui::Color32)> = self
@@ -778,6 +783,7 @@ impl Session {
         hud::radar(
             ctx,
             &hud::Radar { texture, world_size: self.map.size() as f64, pos: me, forward: (f.x as f64, f.z as f64), dots: &dots, places: &places },
+            &art,
         );
     }
 

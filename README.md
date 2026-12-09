@@ -27,6 +27,13 @@ cargo run -p tools --release -- worldgen --seeds 1-4 --society --out maps
 
 Also writes `maps/seedN_political.png` (territories, settlements, camps) and `maps/seedN_society.md`: the world's lore, regions, factions, organizations, camps, chronicle and every character with their personality, ties and goal.
 
+## HUD art
+
+The bronze panels, glass tubes and compass are painted by code in `crates/uiart` (shapes lit like metal).
+`cargo run -p tools --release -- uiart` rewrites them into `assets/ui/`. The game loads those PNGs, so you can
+also edit them in any image editor; regenerating overwrites such edits. The fluids, the turning compass ring
+and the radar map are drawn live on top.
+
 ## World content
 
 - `data/races.ron`: races, where they live, how many factions they form, their settlements, temperament, names, jobs.

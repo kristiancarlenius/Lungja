@@ -4,14 +4,33 @@ use std::time::Instant;
 use worldgen::preview::{Layer, render};
 use worldgen::{WorldConfig, generate};
 
-const USAGE: &str = "usage: tools worldgen [--seeds 1-4 | --seed N] [--size METERS] [--px PIXELS] [--out DIR] [--all-layers] [--town] [--dungeon] [--society]";
+const USAGE: &str = "usage: tools uiart [--out DIR]
+       tools worldgen [--seeds 1-4 | --seed N] [--size METERS] [--px PIXELS] [--out DIR] [--all-layers] [--town] [--dungeon] [--society]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("worldgen") => worldgen(&args[1..]),
+        Some("uiart") => uiart(&args[1..]),
         _ => eprintln!("{USAGE}"),
     }
+}
+
+/// Writes the HUD art (see the uiart crate) as PNG files.
+fn uiart(args: &[String]) {
+    let out = match args {
+        [flag, dir] if flag == "--out" => PathBuf::from(dir),
+        [] => PathBuf::from("assets/ui"),
+        _ => panic!("{USAGE}"),
+    };
+    std::fs::create_dir_all(&out).expect("create output dir");
+    let start = Instant::now();
+    for (name, img) in uiart::all() {
+        let path = out.join(name);
+        img.save(&path).expect("write png");
+        println!("{} ({}x{})", path.display(), img.width(), img.height());
+    }
+    println!("done in {:.1}s", start.elapsed().as_secs_f32());
 }
 
 fn worldgen(args: &[String]) {

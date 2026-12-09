@@ -6,6 +6,8 @@ edition.workspace = true
 [dependencies]
 anyhow = "1.0.105"
 engine = { version = "0.1.0", path = "../engine" }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+uiart = { version = "0.1.0", path = "../uiart" }
 env_logger = "0.11.12"
 log = "0.4.35"
 net = { version = "0.1.0", path = "../net" }
