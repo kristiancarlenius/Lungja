@@ -91,6 +91,8 @@ pub enum GoalKind {
     Raid,
     Hoard,
     Survive,
+    /// Open the way for Zeverar's return (hellborn and the cults that serve them).
+    Summon,
 }
 
 /// What a character cares about most.
@@ -276,12 +278,27 @@ impl ShaperDef {
     }
 }
 
+/// The War of the Seventh Hell: Zeverar's host against the Seraphine.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WarDef {
+    pub name: String,
+    pub enemy: String,
+    pub enemy_title: String,
+    pub realm: String,
+    pub host: String,
+    /// Race id of the host's soldiers in races.ron.
+    pub race: String,
+    pub titles: Vec<String>,
+    pub fall: Vec<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct LoreDef {
     pub creators: String,
     pub creator: String,
     pub myth: String,
     pub shapers: Vec<ShaperDef>,
+    pub war: WarDef,
     pub world_start: Vec<String>,
     pub world_end: Vec<String>,
     pub age_adjectives: Vec<String>,

@@ -3,11 +3,11 @@
 use serde::{Deserialize, Serialize};
 
 use super::camp::CampKind;
-use super::data::{self, Big5, GoalKind, SiteKind, Value};
+use super::data::{self, Big5, GoalKind, OrgKind, SiteKind, Value};
 use super::history::{Event, EventKind, when};
 use super::ids::{Actor, CampId, FactionId, NpcId, OrgId, RaceId, SiteId, Target};
 use super::relations::Bond;
-use super::{Goal, Society, names};
+use super::{Goal, Society, lore, names};
 use crate::rng::Rng;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -98,8 +98,10 @@ impl Npc {
         self.age >= data::race(self.race).adult_age
     }
 
+    /// "Queen Alie Holloman", or "Tomith Coldby, Voice of Zeverar" for titles that read as a phrase.
     pub fn display_name(&self) -> String {
         match &self.title {
+            Some(t) if t.contains(" of ") => format!("{}, {t}", self.name),
             Some(t) => format!("{t} {}", self.name),
             None => self.name.clone(),
         }
@@ -343,6 +345,7 @@ pub(super) fn populate(s: &mut Society, rng: &mut Rng) {
 /// Named people in camps: bandit chiefs, cultists, hermits. Some have family in a nearby settlement.
 pub(super) fn populate_camps(s: &mut Society, rng: &mut Rng) {
     let human = data::race_by_name("human").unwrap_or(RaceId(0));
+    let hellborn = data::race_by_name(&data::lore().war.race).unwrap_or(human);
     for ci in 0..s.camps.len() {
         let c = &s.camps[ci];
         let (lo, hi) = c.kind.named();
@@ -350,7 +353,7 @@ pub(super) fn populate_camps(s: &mut Society, rng: &mut Rng) {
             continue;
         }
         let (kind, camp, pos) = (c.kind, c.id, c.pos);
-        let race = c.territory.map_or(human, |f| s.factions[f.index()].race);
+        let race = if c.kind == CampKind::Demon { hellborn } else { c.territory.map_or(human, |f| s.factions[f.index()].race) };
         let origin = c.territory;
         let r = data::race(race);
         let (adult, life) = (r.adult_age as i32, r.lifespan as i32);
@@ -362,8 +365,10 @@ pub(super) fn populate_camps(s: &mut Society, rng: &mut Rng) {
                 CampKind::BanditHideout | CampKind::RoamingGang => (if k == 0 { "bandit chief" } else { "bandit" }, "Chief"),
                 CampKind::CultLair => (if k == 0 { "cult leader" } else { "cultist" }, "Voice"),
                 CampKind::NecromancerTower => ("necromancer", "Master"),
+                CampKind::Demon => ("", ""),
                 _ => ("hunter", ""),
             };
+            let job = if kind == CampKind::Demon { lore::demon_title(rng) } else { job.to_string() };
             // A relative back home makes for good stories.
             let kin = near.filter(|_| rng.chance(0.3)).and_then(|site| {
                 let res = &s.sites[site.index()].residents;
@@ -375,7 +380,7 @@ pub(super) fn populate_camps(s: &mut Society, rng: &mut Rng) {
                 None => names::family(&r.names, rng),
             };
             let age = rng.int(adult + 2, life * 6 / 10);
-            let id = spawn(s, NewNpc { race, sex: sex(rng), age: age as u16, family: &family, home: Home::Camp(camp), faction: None, occupation: job.into() }, rng);
+            let id = spawn(s, NewNpc { race, sex: sex(rng), age: age as u16, family: &family, home: Home::Camp(camp), faction: None, occupation: job }, rng);
             if let Some(f) = origin {
                 // Outlaws from the realm they prey on.
                 s.relations.set_opinion(Actor::Npc(id), Actor::Faction(f), rng.int(-80, -30) as i16);
@@ -395,6 +400,12 @@ pub(super) fn populate_camps(s: &mut Society, rng: &mut Rng) {
         {
             s.camps[ci].name = format!("{}'s Cabin", s.npcs[h.index()].given);
             s.camps[ci].leader = Some(h);
+        }
+        if kind == CampKind::Demon
+            && let Some(&d) = crew.first()
+        {
+            s.camps[ci].name = format!("the Scar of {}", s.npcs[d.index()].given);
+            s.camps[ci].leader = Some(d);
         }
         for (i, &a) in crew.iter().enumerate() {
             for &b in &crew[i + 1..] {
@@ -524,8 +535,15 @@ pub(super) fn goals(s: &mut Society, rng: &mut Rng) {
         } else if let Some(m) = org {
             options.push((Goal::at(GoalKind::Power, Target::Actor(Actor::Org(m.org))), 0.5 + b.extraversion.max(0.0) + if has_value(Value::Power) { 1.0 } else { 0.0 }));
         }
-        if matches!(n.home, Home::Camp(_)) {
-            options.push((Goal::new(GoalKind::Wealth), 1.0));
+        if let Home::Camp(c) = n.home {
+            if s.camps[c.index()].kind == CampKind::Demon {
+                options.push((Goal::new(GoalKind::Summon), 20.0));
+            } else {
+                options.push((Goal::new(GoalKind::Wealth), 1.0));
+            }
+        }
+        if n.orgs.iter().any(|m| s.orgs[m.org.index()].kind == OrgKind::Cult) {
+            options.push((Goal::new(GoalKind::Summon), 1.5));
         }
         options.push((Goal::new(GoalKind::Wealth), if has_value(Value::Wealth) { 1.0 } else { 0.3 }));
         options.push((Goal::new(GoalKind::Knowledge), (if has_value(Value::Knowledge) { 1.0 } else { 0.1 }) + b.openness.max(0.0) * 0.5));

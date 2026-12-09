@@ -9,11 +9,13 @@ pub mod preview;
 pub mod rng;
 pub mod settlement;
 pub mod society;
+pub mod tier;
 
 pub use biome::Biome;
 pub use glam;
 pub use generate::{ProgressFn, generate};
 pub use map::{NO_WATER, WorldConfig, WorldMap};
+pub use tier::Tier;
 
 impl WorldMap {
     pub fn stats(&self) -> String {

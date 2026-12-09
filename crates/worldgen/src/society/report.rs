@@ -85,7 +85,9 @@ pub fn report(s: &Society) -> String {
         let patron = c.patron.map(|p| format!(", secretly backed by {}", s.name_of(p))).unwrap_or_default();
         let goal = c.goal.map(|g| format!(", wants to {}", s.describe_goal(&g))).unwrap_or_default();
         let built = if c.dungeon.is_some() { ", built" } else { "" };
-        let _ = writeln!(o, "- {} ({}{built}){whose} at {}, threat {}, {} foes{leader}{patron}{goal}", c.name, c.kind.name(), pos(c.pos), c.threat, c.foes);
+        let foes: Vec<String> = c.foes.iter().map(|g| format!("{} {} {}", g.count, g.tier.name().to_lowercase(), g.foe.name())).collect();
+        let foes = if foes.is_empty() { String::new() } else { format!(", {}", foes.join(" and ")) };
+        let _ = writeln!(o, "- {} ({}, {}{built}){whose} at {}{foes}{leader}{patron}{goal}", c.name, c.kind.name(), c.tier.name(), pos(c.pos));
     }
 
     let _ = writeln!(o, "\n## Chronicle\n");
@@ -103,7 +105,7 @@ pub fn report(s: &Society) -> String {
         let orgs: Vec<String> = n.orgs.iter().map(|m| format!("{} of {}", s.org(m.org).rank_name(m.rank), s.org(m.org).name)).collect();
         let _ = writeln!(
             o,
-            "### {} ({}, {:?}, {}), {} of {}",
+            "### {} ({}, {:?}, {}), {} at {}",
             n.display_name(),
             r.name.to_lowercase(),
             n.sex,

@@ -1,7 +1,7 @@
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ClientMsg {
@@ -41,6 +41,8 @@ pub enum GameEvent {
     Hurt { damage: f32, blocked: bool },
     Xp { amount: u32 },
     LevelUp { level: u32 },
+    /// A skill went up. `skill` is the index into `sim::items::Skill::ALL`.
+    SkillUp { skill: u8, level: u8 },
     Loot { items: Vec<u16> },
 }
 
@@ -62,7 +64,13 @@ pub struct PlayerStatus {
     pub xp_next: u32,
     pub armor: f32,
     pub inventory: Vec<u16>,
-    pub worn: [Option<u16>; 4],
+    pub worn: [Option<u16>; 5],
+    pub health_regen: f32,
+    pub stamina_regen: f32,
+    pub mana_regen: f32,
+    /// Skill levels and progress to the next level, indexed like `sim::items::Skill::ALL`.
+    pub skills: [u8; 16],
+    pub skill_progress: [f32; 16],
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,8 +209,11 @@ impl CreatureKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProjectileKind {
     Arrow,
+    Bolt,
+    Dart,
     Firebolt,
     Frost,
+    Fear,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

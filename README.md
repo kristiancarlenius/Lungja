@@ -56,7 +56,7 @@ Edit these to change what worlds contain; no code changes needed. `cargo test -p
 
 Two handed weapons attack with the right mouse button and block with the left. A one handed weapon in the right hand with an empty left hand blocks with the left button. Hold the right button to draw the bow and release to shoot.
 
-Weapons, shields and spells are defined in `data/items.ron`.
+Weapons, shields, spells and armor are defined in `data/items.ron`. Every item has a tier (Common, Skilled, Veteran, Expert, Legendary). Using a weapon or spell trains its skill; skill raises damage and unlocks higher tier weapons, character level unlocks higher tier armor. Crossbows and blowpipes reload by themselves and fire at full power. The Tab window shows your attributes and skills.
 
 ## Developer shortcuts
 

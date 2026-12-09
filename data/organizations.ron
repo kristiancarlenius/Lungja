@@ -6,7 +6,8 @@
 // standing: how the faction treats it: Sanctioned, Tolerated or Outlawed. hidden: members keep it secret.
 // names: patterns using {adj}, {noun}, {place} (seat settlement) and {faction}.
 // ranks: lowest first, the last one is the leader.
-// goals: weighted. Destroy targets a rival organization, Overthrow the faction ruler, Relic a Seraph ruin.
+// goals: weighted. Destroy targets a rival organization, Overthrow the faction ruler, Relic a Seraph ruin,
+//   Summon a hellborn stranded on the world (to bring Zeverar back).
 // rivals and allies refer to other organization ids. occupations: who it recruits from first.
 // bias: shifts the personality of members (Big Five, -1 to 1).
 [
@@ -159,12 +160,13 @@
         min_site: Village,
         hidden: true,
         standing: Outlawed,
+        // Worship Zeverar and want him back. Summon targets a hellborn stranded on the world, if there is one.
         names: ["The {adj} {noun}"],
-        adj: ["Hollow", "Unseen", "Last", "Fallen", "Silent"],
-        noun: ["Choir", "Eye", "Wing", "Dawn", "Star"],
-        ranks: ["Initiate", "Devotee", "Hierophant", "Voice"],
+        adj: ["Hollow", "Unseen", "Seventh", "Burning", "Horned", "Silent"],
+        noun: ["Choir", "Eye", "Host", "Gate", "Flame", "Crown"],
+        ranks: ["Initiate", "Devotee", "Hierophant", "Voice of Zeverar"],
         members: (3, 7),
-        goals: [(Relic, 1.0), (Overthrow, 0.6)],
+        goals: [(Summon, 1.0), (Relic, 0.6), (Overthrow, 0.4)],
         rivals: ["temple_order", "mages_guild"],
         occupations: ["scholar", "priest", "herbalist"],
         bias: (openness: 0.3, neuroticism: 0.4, agreeableness: -0.2),

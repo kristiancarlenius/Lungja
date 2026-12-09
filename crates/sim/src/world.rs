@@ -217,7 +217,7 @@ impl Sim {
                     if let Some(mut f) = self.fighter(c)
                         && (slot as usize) < items::SLOTS
                         && hand < 2
-                        && item.is_none_or(|i| f.owns(i))
+                        && item.is_none_or(|i| f.owns(i) && items::get(i).is_some_and(|d| f.can_use(d)))
                     {
                         items::equip(&mut f.loadouts[slot as usize], hand as usize, item);
                         f.hands = Default::default();
@@ -225,7 +225,7 @@ impl Sim {
                 }
                 ClientMsg::Wear { slot, item } => {
                     if let Some(mut f) = self.fighter(c)
-                        && (slot as usize) < 4
+                        && (slot as usize) < items::ArmorSlot::COUNT
                     {
                         match item {
                             None => f.worn[slot as usize] = None,
@@ -233,6 +233,7 @@ impl Sim {
                                 if let Some((s, _)) = items::get(i).and_then(|d| d.armor())
                                     && s as usize == slot as usize
                                     && f.owns(i)
+                                    && items::get(i).is_some_and(|d| f.can_use(d))
                                 {
                                     f.worn[slot as usize] = Some(i);
                                 }

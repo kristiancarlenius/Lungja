@@ -5,6 +5,8 @@ use super::ids::{Actor, CampId, SiteId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EventKind {
     Seeding,
+    /// The War of the Seventh Hell and the Seraphine leaving.
+    Myth,
     Founding,
     /// actors[0] beat actors[1].
     WarWon,

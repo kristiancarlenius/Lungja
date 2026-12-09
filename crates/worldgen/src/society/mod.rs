@@ -29,7 +29,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 pub use atlas::{Atlas, Region, RegionKind};
-pub use camp::{Beast, Camp, CampKind};
+pub use camp::{Beast, Camp, CampKind, Dragon, Foe, FoeGroup};
 pub use data::{GoalKind, SiteKind};
 pub use faction::{Faction, Site};
 pub use history::{Event, EventKind};
@@ -113,6 +113,20 @@ fn chronicle(s: &mut Society, rng: &mut Rng) {
     let shaper = s.lore.shaper();
     let text = format!("{} {} shaped {} and set the peoples upon it.", shaper.name, shaper.title, s.lore.world_name);
     s.chronicle.push(Event::new(-s.lore.years_since_seeding, EventKind::Seeding, Vec::new(), text));
+    let war = &data::lore().war;
+    let world = s.lore.world_name.clone();
+    let text = format!("{} reached {}: {}, {}, made war on the Seraphine.", lore::capitalize(&war.name), world, war.enemy, war.enemy_title);
+    s.chronicle.push(Event::new(s.lore.war_year, EventKind::Myth, Vec::new(), text));
+    let text = format!("Wounded in {}, the Seraphine left {} and the galaxy behind.", war.name, world);
+    s.chronicle.push(Event::new(s.lore.departure_year, EventKind::Myth, Vec::new(), text));
+    for c in s.camps.iter().filter(|c| c.kind == CampKind::Demon) {
+        let Some(l) = c.leader else { continue };
+        // Every pattern continues with a verb after {demon}, so the epithet is closed with a comma.
+        let demon = format!("{}, {},", s.npcs[l.index()].name, s.npcs[l.index()].occupation);
+        let region = c.region.map_or_else(|| "the wilds".to_string(), |r| s.regions[r.index()].name.clone());
+        let text = names::fill(rng.pick(&war.fall), &[("demon", demon.as_str()), ("region", region.as_str()), ("world", world.as_str())]);
+        s.chronicle.push(Event::new(s.lore.war_year, EventKind::Myth, vec![Actor::Npc(l)], text).camp(c.id));
+    }
     for f in &s.factions {
         let seat = &s.sites[f.seat.index()];
         let text = format!("{} was founded at {} {}.", f.name, seat.name, history::when(f.founded));
@@ -198,6 +212,8 @@ impl Society {
             (GoalKind::Raid, Some(t)) => format!("raid {t}"),
             (GoalKind::Relic, Some(t)) => format!("claim the relics of {t}"),
             (GoalKind::Freedom, Some(t)) => format!("break free of {t}"),
+            (GoalKind::Summon, Some(t)) => format!("free {t} and open the way for {}'s return", data::lore().war.enemy),
+            (GoalKind::Summon, None) => format!("open the way for {}'s return", data::lore().war.enemy),
             (_, Some(t)) => format!("{} {t}", k.to_lowercase()),
             (_, None) => k.to_lowercase(),
         }
@@ -305,7 +321,7 @@ impl Society {
         for (ri, r) in data::races().iter().enumerate() {
             let n = self.factions.iter().filter(|f| f.race.index() == ri).count();
             if n > 0 {
-                per_race.push(format!("{n} {}", if n == 1 { r.factions.kind.to_lowercase() } else { format!("{} {}", r.adjective, r.factions.kind.to_lowercase()) }));
+                per_race.push(format!("{n} {} {}{}", r.adjective, r.factions.kind.to_lowercase(), if n == 1 { "" } else { "s" }));
             }
         }
         format!(
@@ -348,6 +364,7 @@ mod tests {
             assert!(!t.ranks.is_empty() && !t.names.is_empty() && !t.adj.is_empty() && !t.noun.is_empty(), "{} is missing words", t.id);
         }
         assert!(data::lore().shapers.iter().all(|s| s.favours.iter().all(|(r, _)| known(r))));
+        assert!(known(&data::lore().war.race), "the war's race is not in races.ron");
     }
 
     #[test]
@@ -373,6 +390,14 @@ mod tests {
             for o in &s.orgs {
                 for (n, _) in &o.members {
                     assert_eq!(s.npc(*n).faction, Some(o.faction), "{} recruits outside its faction", o.name);
+                }
+            }
+            assert!(s.camps.iter().filter(|c| c.kind == CampKind::TrollKing).count() <= 1, "seed {seed}: more than one troll king");
+            for c in &s.camps {
+                if c.tier >= crate::Tier::Expert {
+                    assert!(c.foe_count() + c.members.len() as u32 == 1, "{} ({}) should be a single opponent", c.name, c.kind.name());
+                } else {
+                    assert!(c.foes.iter().all(|g| g.tier <= crate::Tier::Veteran), "{} has a lone-tier foe in a group", c.name);
                 }
             }
             for (a, b, r) in s.relations.iter() {

@@ -1,6 +1,6 @@
 use engine::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use net::PlayerStatus;
-use sim::items::{self, ArmorSlot, Hands, ItemDef, ItemKind, LEFT, Quality, RIGHT, SLOTS};
+use sim::items::{self, ArmorSlot, Hands, ItemDef, ItemKind, LEFT, RIGHT, Requirement, SLOTS, Skill, Spell, Tier};
 
 use crate::viewmodel::slot_label;
 
@@ -21,13 +21,17 @@ fn bar(p: &egui::Painter, rect: Rect, f: f32, color: Color32, text: &str) {
     }
 }
 
-pub fn quality_color(q: Quality) -> Color32 {
-    match q {
-        Quality::Crude => Color32::from_gray(150),
-        Quality::Common => Color32::from_gray(230),
-        Quality::Fine => Color32::from_rgb(110, 210, 110),
-        Quality::Superior => Color32::from_rgb(100, 160, 255),
-        Quality::Legendary => Color32::from_rgb(255, 160, 60),
+pub fn tier_color(t: Tier) -> Color32 {
+    let c = t.color();
+    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+/// What is missing to use an item, or None if you can use it.
+pub fn missing(d: &ItemDef, s: &PlayerStatus) -> Option<String> {
+    match d.requirement() {
+        Requirement::Skill(skill, need) if s.skills[skill.index()] < need => Some(format!("needs {} {need}", skill.name())),
+        Requirement::Level(need) if s.level < need => Some(format!("needs level {need}")),
+        _ => None,
     }
 }
 
@@ -50,7 +54,7 @@ pub fn status_bars(ctx: &egui::Context, s: &PlayerStatus) {
     let mut y = r.top() + 24.0;
     for (label, v, max, color) in [
         ("Health", s.health, s.max_health, Color32::from_rgb(190, 40, 36)),
-        ("Magicka", s.mana, s.max_mana, Color32::from_rgb(55, 100, 215)),
+        ("Magic", s.mana, s.max_mana, Color32::from_rgb(55, 100, 215)),
         ("Stamina", s.stamina, s.max_stamina, Color32::from_rgb(55, 160, 65)),
     ] {
         let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BAR_W, BAR_H));
@@ -239,15 +243,49 @@ fn describe(d: &ItemDef) -> String {
     match d.kind {
         ItemKind::Melee { reach, swing, .. } => format!("{:.0} dmg  {:.1} m  {:.2} s", d.damage(), reach, swing),
         ItemKind::Bow { .. } => format!("{:.0} dmg at full draw", d.damage()),
-        ItemKind::Spell { spell: sim::items::Spell::Heal, .. } => format!("{:.0} health/s", d.damage()),
+        ItemKind::Shooter { reload, .. } => format!("{:.0} dmg  reload {:.1} s", d.damage(), reload),
+        ItemKind::Spell { spell: Spell::Heal, .. } => format!("{:.0} health/s", d.damage()),
+        ItemKind::Spell { spell: Spell::Fear, .. } => format!("flee {:.0} s", d.damage()),
         ItemKind::Spell { .. } => format!("{:.0} dmg", d.damage()),
-        ItemKind::Shield { block } => format!("blocks {:.0}%", (block * d.quality.multiplier()).min(0.95) * 100.0),
+        ItemKind::Shield { .. } => format!("blocks {:.0}%", d.block().unwrap_or(0.0) * 100.0),
         ItemKind::Armor { .. } => format!("armor {:.0}", d.armor().map_or(0.0, |a| a.1)),
     }
 }
 
 fn item_label(ui: &mut egui::Ui, d: &ItemDef) {
-    ui.label(egui::RichText::new(&d.name).color(quality_color(d.quality))).on_hover_text(format!("{} quality, {}", d.quality.name(), describe(d)));
+    let skill = d.skill.map_or(String::new(), |s| format!("{}, ", s.name()));
+    ui.label(egui::RichText::new(&d.name).color(tier_color(d.tier))).on_hover_text(format!("{} {skill}{}", d.tier.name(), describe(d)));
+}
+
+/// Shown instead of the equip buttons when you lack the skill or level.
+fn locked(ui: &mut egui::Ui, why: &str) {
+    ui.label(egui::RichText::new(why).small().color(Color32::from_rgb(220, 120, 100)));
+}
+
+/// Attributes and skills.
+fn character(ui: &mut egui::Ui, s: &PlayerStatus) {
+    ui.heading("Character");
+    egui::Grid::new("attributes").show(ui, |ui| {
+        for (name, max, regen) in [("Health", s.max_health, s.health_regen), ("Magic", s.max_mana, s.mana_regen), ("Stamina", s.max_stamina, s.stamina_regen)] {
+            ui.label(egui::RichText::new(name).strong());
+            ui.label(format!("{max:.0}"));
+            ui.label(egui::RichText::new(format!("+{regen:.1}/s")).small().color(Color32::from_gray(170)));
+            ui.end_row();
+        }
+    });
+    ui.separator();
+    ui.label(egui::RichText::new("Skills").strong());
+    egui::Grid::new("skills").striped(true).show(ui, |ui| {
+        for skill in Skill::ALL {
+            let (level, progress) = (s.skills[skill.index()], s.skill_progress[skill.index()]);
+            ui.label(skill.name());
+            ui.label(egui::RichText::new(format!("{level}")).strong());
+            ui.add(egui::ProgressBar::new(progress).desired_width(70.0).desired_height(6.0));
+            let next = Tier::ALL.iter().find(|t| t.skill_needed() > level);
+            ui.label(egui::RichText::new(next.map_or(String::new(), |t| format!("{} at {}", t.name(), t.skill_needed()))).small().color(Color32::from_gray(150)));
+            ui.end_row();
+        }
+    });
 }
 
 pub enum InventoryAction {
@@ -286,6 +324,12 @@ pub fn inventory(ctx: &egui::Context, s: &PlayerStatus, slot: &mut usize, open: 
                         }
                         item_label(ui, def);
                         ui.label(egui::RichText::new(describe(def)).small().color(Color32::from_gray(170)));
+                        if let Some(why) = missing(def, s) {
+                            locked(ui, &why);
+                            ui.label("");
+                            ui.end_row();
+                            continue;
+                        }
                         let id = Some(id);
                         let equip = |hand: usize| Some(InventoryAction::Equip { slot: *slot as u8, hand: hand as u8, item: id });
                         match def.hands {
@@ -341,16 +385,24 @@ pub fn inventory(ctx: &egui::Context, s: &PlayerStatus, slot: &mut usize, open: 
                                 ui.add_space(16.0);
                                 item_label(ui, d);
                                 ui.label(egui::RichText::new(describe(d)).small().color(Color32::from_gray(170)));
-                                if ui.small_button("Wear").clicked() {
-                                    request = Some(InventoryAction::Wear { slot: k as u8, item: Some(id) });
+                                match missing(d, s) {
+                                    Some(why) => locked(ui, &why),
+                                    None => {
+                                        if ui.small_button("Wear").clicked() {
+                                            request = Some(InventoryAction::Wear { slot: k as u8, item: Some(id) });
+                                        }
+                                    }
                                 }
                             });
                         }
                     }
                 }
             });
+            ui.separator();
+            ui.vertical(|ui| character(ui, s));
         });
         ui.separator();
+        ui.label("Using a weapon or spell trains its skill. Higher skill hits harder and unlocks better tiers.");
         ui.label("Left mouse uses the left hand, right mouse the right hand. Two handed: right attacks, left blocks.");
         ui.label("Block just before a hit lands to parry. Press again late in a swing to chain a combo.");
     });

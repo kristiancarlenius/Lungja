@@ -79,6 +79,9 @@ pub(super) fn found(atlas: &mut Atlas, shaper: &ShaperDef, years: i32, rng: &mut
 
     let mut plan: Vec<RaceId> = Vec::new();
     for (ri, r) in races.iter().enumerate() {
+        if r.factions.count.1 == 0 {
+            continue;
+        }
         let suitable = habitat[ri].iter().filter(|h| **h > SUITABLE).count();
         if suitable < 6 {
             log::info!("no land suits {}", r.plural);

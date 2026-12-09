@@ -47,7 +47,7 @@
             aggression: 0.45,
             values: [(Family, 1.0), (Wealth, 1.0), (Faith, 0.8), (Honor, 0.7), (Power, 0.6), (Tradition, 0.5), (Freedom, 0.5), (Knowledge, 0.4)],
         ),
-        attitudes: [("dwarf", 15), ("elf", 0), ("orc", -50), ("goblin", -45)],
+        attitudes: [("hellborn", -90), ("dwarf", 15), ("elf", 0), ("orc", -50), ("goblin", -45)],
         occupations: [
             ("farmer", 5.0), ("laborer", 2.0), ("guard", 1.5), ("merchant", 1.2), ("carpenter", 1.0), ("smith", 1.0),
             ("baker", 0.8), ("hunter", 0.8), ("fisher", 0.8), ("weaver", 0.8), ("priest", 0.6), ("innkeeper", 0.5),
@@ -98,7 +98,7 @@
             aggression: 0.35,
             values: [(Tradition, 1.2), (Honor, 1.1), (Family, 1.0), (Wealth, 0.9), (Glory, 0.5), (Knowledge, 0.3)],
         ),
-        attitudes: [("human", 10), ("elf", -20), ("orc", -60), ("goblin", -70)],
+        attitudes: [("hellborn", -90), ("human", 10), ("elf", -20), ("orc", -60), ("goblin", -70)],
         occupations: [
             ("miner", 4.0), ("smith", 2.0), ("stonemason", 1.5), ("guard", 1.5), ("brewer", 0.8), ("merchant", 0.8),
             ("engineer", 0.6), ("cook", 0.6), ("runesmith", 0.3), ("priest", 0.3), ("scholar", 0.2),
@@ -147,7 +147,7 @@
             aggression: 0.2,
             values: [(Nature, 1.3), (Knowledge, 1.0), (Tradition, 0.8), (Freedom, 0.6), (Faith, 0.5), (Family, 0.5)],
         ),
-        attitudes: [("human", -5), ("dwarf", -20), ("orc", -60), ("goblin", -50)],
+        attitudes: [("hellborn", -90), ("human", -5), ("dwarf", -20), ("orc", -60), ("goblin", -50)],
         occupations: [
             ("hunter", 2.0), ("ranger", 1.5), ("weaver", 1.2), ("herbalist", 1.2), ("bowyer", 0.8), ("healer", 0.8),
             ("singer", 0.8), ("scholar", 0.7), ("druid", 0.5), ("guard", 0.8),
@@ -194,7 +194,7 @@
             aggression: 0.8,
             values: [(Glory, 1.3), (Power, 1.1), (Honor, 0.8), (Freedom, 0.7), (Family, 0.5), (Faith, 0.4)],
         ),
-        attitudes: [("human", -45), ("dwarf", -60), ("elf", -55), ("goblin", 5)],
+        attitudes: [("hellborn", -90), ("human", -45), ("dwarf", -60), ("elf", -55), ("goblin", 5)],
         occupations: [
             ("warrior", 4.0), ("raider", 2.0), ("hunter", 1.5), ("smith", 0.8), ("tanner", 0.8), ("cook", 0.6),
             ("beast tamer", 0.5), ("shaman", 0.4),
@@ -242,7 +242,7 @@
             aggression: 0.55,
             values: [(Wealth, 1.4), (Freedom, 1.0), (Power, 0.6), (Family, 0.4), (Knowledge, 0.3)],
         ),
-        attitudes: [("human", -40), ("dwarf", -65), ("elf", -45), ("orc", 0)],
+        attitudes: [("hellborn", -90), ("human", -40), ("dwarf", -65), ("elf", -45), ("orc", 0)],
         occupations: [
             ("scavenger", 3.0), ("trapper", 1.5), ("fisher", 1.2), ("raider", 1.2), ("tinkerer", 0.8), ("thief", 0.8),
             ("cook", 0.5), ("shaman", 0.4),
@@ -256,6 +256,44 @@
             family_format: "{given} {family}",
             place_start: ["Murk", "Bog", "Gloom", "Slop", "Rot", "Mire", "Fester", "Squelch", "Grot"],
             place_end: ["hole", "pit", "cove", "burrow", "sink", "fen", "nest", "den"],
+        ),
+    ),
+    (
+        // Zeverar's soldiers, stranded after the War of the Seventh Hell (see lore.ron). They found no factions:
+        // each one is a legendary camp on its own. They look like demons and devils.
+        id: "hellborn",
+        name: "Hellborn",
+        plural: "Hellborn",
+        adjective: "hellborn",
+        lifespan: 60000,
+        adult_age: 100,
+        habitat: (biomes: [], water: 0.0, max_slope: 1.0, min_height: 0.0, max_height: 0.0),
+        factions: (
+            kind: "Host",
+            count: (0, 0),
+            per_km2: 0.0,
+            reach: 0.0,
+            ruler: ("Lord", "Lady"),
+            site_leader: ("Lord", "Lady"),
+            names: ["{place}"],
+            sites: [(kind: Camp, count: (1, 1))],
+        ),
+        temperament: (
+            big5: (openness: -0.2, conscientiousness: 0.3, extraversion: 0.2, agreeableness: -0.9, neuroticism: -0.3),
+            aggression: 1.0,
+            values: [(Power, 1.5), (Glory, 1.0), (Tradition, 0.4)],
+        ),
+        attitudes: [("human", -90), ("dwarf", -90), ("elf", -90), ("orc", -70), ("goblin", -60)],
+        occupations: [("soldier of the Host", 1.0)],
+        names: (
+            given_start: ["Zor", "Vor", "Mal", "Az", "Bel", "Ksa", "Ner", "Thar", "Ul", "Xa", "Gor", "Mor", "Ash", "Baal"],
+            male_end: ["thax", "goth", "ael", "zar", "eth", "rok", "imon", "oth", "agor"],
+            female_end: ["eth", "ira", "yss", "ael", "ith", "ara", "exa"],
+            family_start: [],
+            family_end: [],
+            family_format: "{given}",
+            place_start: ["Ash", "Cinder", "Brim"],
+            place_end: ["pit", "scar", "maw"],
         ),
     ),
 ]

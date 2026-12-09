@@ -173,7 +173,8 @@ pub(super) fn recruit(s: &mut Society, rng: &mut Rng) {
             let loyalty = if Some(n) == leader { rng.int(60, 95) } else { rng.int(10, 80) };
             s.relations.set_opinion(Actor::Npc(n), Actor::Org(id), loyalty as i16);
         }
-        if let Some(l) = leader {
+        // Leaders of secret organizations do not go around with their rank as a title.
+        if let Some(l) = leader.filter(|_| !s.orgs[oi].hidden) {
             let npc = &mut s.npcs[l.index()];
             if npc.title.is_none() {
                 npc.title = leader_title;
@@ -200,6 +201,12 @@ pub(super) fn goals(s: &mut Society, rng: &mut Rng) {
                 .min_by_key(|t| (s.relations.opinion(me, *t), *t))
                 .map(Target::Actor)
                 .or_else(|| s.camps.iter().filter(|c| c.territory == Some(o.faction) && c.hostile).min_by(|a, b| a.pos.distance(seat).total_cmp(&b.pos.distance(seat))).map(|c| Target::Camp(c.id))),
+            GoalKind::Summon => s
+                .camps
+                .iter()
+                .filter(|c| c.kind == super::camp::CampKind::Demon)
+                .min_by(|a, b| a.pos.distance(seat).total_cmp(&b.pos.distance(seat)))
+                .map(|c| Target::Camp(c.id)),
             GoalKind::Overthrow => s.factions[o.faction.index()].ruler.map(|r| Target::Actor(Actor::Npc(r))),
             GoalKind::Relic => s
                 .camps

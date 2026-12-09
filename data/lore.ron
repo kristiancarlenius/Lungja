@@ -1,12 +1,17 @@
 // Lore shared by every generated world. Read by worldgen/src/society.
 //
-// Every world is a different planet, shaped by the same race of star-crossing angels. That is why the same
-// peoples, beasts and ruins appear everywhere. Each world has one Shaper, the angel who stayed longest;
+// Every world is a different planet in one galaxy, shaped by the same race of star-crossing angels. That is why
+// the same peoples, beasts and ruins appear everywhere. Each world has one Shaper, the angel who stayed longest;
 // its temper shows in which peoples thrive there (favours multiplies their faction counts).
+//
+// While the worlds were young, Zeverar and his host came out of the Seventh Hell and made war on the Seraphine.
+// The Seraphine won, but were so badly wounded that they left the galaxy for good. Zeverar did not die. His
+// soldiers are scattered across the worlds; on any one world they are among the rarest and deadliest things
+// there are (see the legendary camps in camp.rs). The host is the race "hellborn" in races.ron.
 (
     creators: "the Seraphine",
     creator: "Seraph",
-    myth: "Long before memory the Seraphine crossed the dark between the stars. Wherever they found a barren world they sang it into shape: they raised mountains, poured seas and set the same peoples upon it, humans, dwarves, elves, orcs and goblins. Then they moved on, leaving only ruins of white stone and songs the peoples half remember. Every world has its own Shaper, the Seraph who stayed longest, and its people say the land still bears that Seraph's temper.",
+    myth: "Long before memory the Seraphine crossed the dark between the stars. Wherever they found a barren world in this galaxy they sang it into shape: they raised mountains, poured seas and set the same peoples upon it, humans, dwarves, elves, orcs and goblins. While the worlds were still young, Zeverar, Supreme Lord of the Seventh Hell, came out of the dark with his host, horned and burning creatures the peoples now call demons and devils, and made war on the Seraphine. The Seraphine broke his host, but they were wounded so deeply that they left the galaxy they had made, and the worlds have had to fend for themselves ever since. Only ruins of white stone and half remembered songs are left of them. Zeverar was never slain, and his soldiers are scattered across the worlds. Every world has its own Shaper, the Seraph who stayed longest, and its people say the land still bears that Seraph's temper.",
     shapers: [
         (name: "Aurael", title: "the Forgewright", domain: "stone and fire", favours: [("dwarf", 1.8), ("orc", 1.2), ("elf", 0.7)]),
         (name: "Sylvaine", title: "the Verdant", domain: "growth and green things", favours: [("elf", 2.2), ("goblin", 1.2), ("dwarf", 0.7)]),
@@ -16,6 +21,18 @@
         (name: "Vesper", title: "the Lantern", domain: "stars, dreams and magic", favours: [("elf", 1.5), ("human", 1.1)]),
         (name: "Kaedrun", title: "the Wild Choir", domain: "beasts and the hunt", favours: [("orc", 1.3), ("elf", 1.3), ("human", 0.8)]),
     ],
+    war: (
+        name: "the War of the Seventh Hell",
+        enemy: "Zeverar",
+        enemy_title: "Supreme Lord of the Seventh Hell",
+        realm: "the Seventh Hell",
+        host: "the Host of Zeverar",
+        race: "hellborn",
+        // Epithets for the stranded soldiers. {enemy}, {realm} and {host} are filled in.
+        titles: ["Ninth Blade of {enemy}", "Herald of {realm}", "Hound of {enemy}", "Warden of the Burning Gate", "Last Banner of {host}", "Scourge of the Seraphine", "Hand of {enemy}"],
+        // How the war touched a world. {world}, {demon} and {region} are filled in.
+        fall: ["{demon} fell burning from the sky into {region} and has lurked there ever since.", "When the Seraphine broke the host, {demon} was left behind on {world} and went to ground in {region}.", "{demon} was chained in {region} by a dying Seraph, and the chains are weakening."],
+    ),
     world_start: ["Ae", "Cor", "Ves", "Thal", "Ory", "Mal", "Ise", "Ka", "Lun", "Sere", "Dra", "Ny", "Eth", "Pyr"],
     world_end: ["thas", "ion", "mora", "dris", "vael", "ka", "leth", "ria", "oth", "enne", "ys"],
     age_adjectives: ["Third", "Silent", "Broken", "Gilded", "Long", "Waning", "Iron", "Ember", "Hollow", "Ninth"],

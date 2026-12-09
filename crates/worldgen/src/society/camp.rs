@@ -1,5 +1,10 @@
 //! Enemy camps and other places of danger outside the settlements: bandit hideouts, roaming gangs,
-//! giant camps, lone hunters, beast dens, cult lairs, necromancer towers, crypts and Seraph ruins.
+//! troll camps, lone hunters, beast dens, cult lairs, necromancer towers, crypts, Seraph ruins, and the
+//! lairs of single very strong opponents (adult trolls, dragons, the troll king, Zeverar's soldiers).
+//!
+//! Tiers (see `crate::Tier`): Common, Skilled and Veteran foes come in groups, and which of those a camp has
+//! depends on how dangerous its area is (far from where you start, outside any realm, high up). Expert and
+//! Legendary foes are always alone: they are late game one on one fights.
 
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
@@ -11,6 +16,7 @@ use super::{Goal, Society, lore, names};
 use crate::biome::Biome;
 use crate::map::WorldMap;
 use crate::rng::Rng;
+use crate::tier::Tier;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Beast {
@@ -18,15 +24,38 @@ pub enum Beast {
     Bears,
     Spiders,
     Boars,
-    Trolls,
-    Wyvern,
+}
+
+/// Dragons only come in the two top tiers: ruby, emerald and sapphire are Expert, golden is Legendary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Dragon {
+    Ruby,
+    Emerald,
+    Sapphire,
+    Golden,
+}
+
+impl Dragon {
+    pub fn tier(self) -> Tier {
+        if self == Dragon::Golden { Tier::Legendary } else { Tier::Expert }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Dragon::Ruby => "Ruby",
+            Dragon::Emerald => "Emerald",
+            Dragon::Sapphire => "Sapphire",
+            Dragon::Golden => "Golden",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CampKind {
     BanditHideout,
     RoamingGang,
-    GiantCamp,
+    /// Young trolls: man sized babies (Skilled) and teens (Veteran).
+    TrollCamp,
     HunterCabin,
     BeastDen(Beast),
     CultLair,
@@ -34,6 +63,90 @@ pub enum CampKind {
     Crypt,
     /// A ruin of the Seraphine, guarded by what they left behind.
     SeraphRuin,
+    /// A lone adult troll, three times the height of a man. Expert.
+    TrollLair,
+    DragonLair(Dragon),
+    /// The troll king, larger than any adult troll. Legendary, never more than one per world.
+    TrollKing,
+    /// One of Zeverar's soldiers, stranded since the War of the Seventh Hell. Legendary.
+    Demon,
+}
+
+/// A kind of nameless opponent. Named ones (bandit chiefs, cult leaders, hellborn) are characters instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Foe {
+    Bandit,
+    Cultist,
+    Undead,
+    Wolf,
+    Bear,
+    Spider,
+    Boar,
+    BabyTroll,
+    TeenTroll,
+    AdultTroll,
+    TrollKing,
+    Dragon(Dragon),
+    SeraphWarden,
+}
+
+impl Foe {
+    pub fn name(self) -> &'static str {
+        match self {
+            Foe::Bandit => "bandit",
+            Foe::Cultist => "cultist",
+            Foe::Undead => "undead",
+            Foe::Wolf => "wolf",
+            Foe::Bear => "bear",
+            Foe::Spider => "giant spider",
+            Foe::Boar => "boar",
+            Foe::BabyTroll => "baby troll",
+            Foe::TeenTroll => "teen troll",
+            Foe::AdultTroll => "adult troll",
+            Foe::TrollKing => "troll king",
+            Foe::Dragon(Dragon::Ruby) => "ruby dragon",
+            Foe::Dragon(Dragon::Emerald) => "emerald dragon",
+            Foe::Dragon(Dragon::Sapphire) => "sapphire dragon",
+            Foe::Dragon(Dragon::Golden) => "golden dragon",
+            Foe::SeraphWarden => "Seraph warden",
+        }
+    }
+
+    /// Foes that are always the same tier, whatever the area.
+    pub fn fixed_tier(self) -> Option<Tier> {
+        match self {
+            Foe::BabyTroll => Some(Tier::Skilled),
+            Foe::TeenTroll | Foe::SeraphWarden => Some(Tier::Veteran),
+            Foe::AdultTroll => Some(Tier::Expert),
+            Foe::TrollKing => Some(Tier::Legendary),
+            Foe::Dragon(d) => Some(d.tier()),
+            _ => None,
+        }
+    }
+
+    /// Standing height in meters, for building their bodies later. A man is about 1.8.
+    pub fn height(self) -> f32 {
+        match self {
+            Foe::BabyTroll => 1.8,
+            Foe::TeenTroll => 3.2,
+            Foe::AdultTroll => 5.4,
+            Foe::TrollKing => 7.5,
+            Foe::Dragon(Dragon::Golden) => 9.0,
+            Foe::Dragon(_) => 7.0,
+            Foe::SeraphWarden => 2.6,
+            Foe::Bear => 1.6,
+            Foe::Wolf | Foe::Boar | Foe::Spider => 1.0,
+            _ => 1.8,
+        }
+    }
+}
+
+/// A number of the same foe at the same tier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoeGroup {
+    pub foe: Foe,
+    pub tier: Tier,
+    pub count: u8,
 }
 
 impl CampKind {
@@ -41,18 +154,33 @@ impl CampKind {
         match self {
             CampKind::BanditHideout => "bandit hideout",
             CampKind::RoamingGang => "roaming gang",
-            CampKind::GiantCamp => "giant camp",
+            CampKind::TrollCamp => "troll camp",
             CampKind::HunterCabin => "hunter's cabin",
             CampKind::BeastDen(Beast::Wolves) => "wolf den",
             CampKind::BeastDen(Beast::Bears) => "bear cave",
             CampKind::BeastDen(Beast::Spiders) => "spider nest",
             CampKind::BeastDen(Beast::Boars) => "boar thicket",
-            CampKind::BeastDen(Beast::Trolls) => "troll cave",
-            CampKind::BeastDen(Beast::Wyvern) => "wyvern roost",
             CampKind::CultLair => "cult lair",
             CampKind::NecromancerTower => "necromancer's tower",
             CampKind::Crypt => "crypt",
             CampKind::SeraphRuin => "Seraph ruin",
+            CampKind::TrollLair => "troll lair",
+            CampKind::DragonLair(Dragon::Ruby) => "ruby dragon's lair",
+            CampKind::DragonLair(Dragon::Emerald) => "emerald dragon's lair",
+            CampKind::DragonLair(Dragon::Sapphire) => "sapphire dragon's lair",
+            CampKind::DragonLair(Dragon::Golden) => "golden dragon's lair",
+            CampKind::TrollKing => "troll king's hall",
+            CampKind::Demon => "hellborn's lair",
+        }
+    }
+
+    /// Camps of a single Expert or Legendary opponent. The rest take their tier from the area.
+    pub fn fixed_tier(self) -> Option<Tier> {
+        match self {
+            CampKind::TrollLair => Some(Tier::Expert),
+            CampKind::DragonLair(d) => Some(d.tier()),
+            CampKind::TrollKing | CampKind::Demon => Some(Tier::Legendary),
+            _ => None,
         }
     }
 
@@ -61,73 +189,113 @@ impl CampKind {
         match self {
             CampKind::BanditHideout => (2, 3),
             CampKind::RoamingGang => (1, 2),
-            CampKind::HunterCabin | CampKind::NecromancerTower => (1, 1),
+            CampKind::HunterCabin | CampKind::NecromancerTower | CampKind::Demon => (1, 1),
             CampKind::CultLair => (2, 3),
             _ => (0, 0),
         }
     }
 
+    /// Who lives there. `area` is the tier of the surroundings.
+    fn roster(self, area: Tier, rng: &mut Rng) -> Vec<FoeGroup> {
+        let mut g = |foe: Foe, lo: i32, hi: i32, tier: Tier| FoeGroup { foe, tier: foe.fixed_tier().unwrap_or(tier), count: rng.int(lo, hi) as u8 };
+        match self {
+            CampKind::BanditHideout => vec![g(Foe::Bandit, 4, 9, area)],
+            CampKind::RoamingGang => vec![g(Foe::Bandit, 3, 6, area)],
+            CampKind::TrollCamp => vec![g(Foe::BabyTroll, 2, 4, area), g(Foe::TeenTroll, 1, 2, area)],
+            CampKind::HunterCabin | CampKind::Demon => Vec::new(),
+            CampKind::BeastDen(Beast::Wolves) => vec![g(Foe::Wolf, 3, 6, area)],
+            CampKind::BeastDen(Beast::Bears) => vec![g(Foe::Bear, 1, 3, area)],
+            CampKind::BeastDen(Beast::Spiders) => vec![g(Foe::Spider, 4, 8, area)],
+            CampKind::BeastDen(Beast::Boars) => vec![g(Foe::Boar, 3, 5, area)],
+            CampKind::CultLair => vec![g(Foe::Cultist, 3, 7, area)],
+            CampKind::NecromancerTower => vec![g(Foe::Undead, 4, 8, area.max(Tier::Skilled))],
+            CampKind::Crypt => vec![g(Foe::Undead, 6, 12, area)],
+            CampKind::SeraphRuin => vec![g(Foe::SeraphWarden, 2, 4, area)],
+            CampKind::TrollLair => vec![g(Foe::AdultTroll, 1, 1, area)],
+            CampKind::DragonLair(d) => vec![g(Foe::Dragon(d), 1, 1, area)],
+            CampKind::TrollKing => vec![g(Foe::TrollKing, 1, 1, area)],
+        }
+    }
+
     fn rule(self) -> Rule {
         use Biome::*;
-        let r = |biomes: &'static [(Biome, f32)], place: [f32; 3], gap: f64, foes: (i32, i32), threat: (i32, i32)| Rule { biomes, place, gap, foes, threat };
+        let r = |biomes: &'static [(Biome, f32)], place: [f32; 3], gap: f64| Rule { biomes, place, gap };
         // place: preference for [wilderness, border of a territory, deep inside a territory]
         match self {
-            CampKind::BanditHideout => r(&[(Forest, 0.8), (Taiga, 0.6), (Grassland, 0.5), (Steppe, 0.5), (Badlands, 0.6), (Alpine, 0.3)], [0.4, 1.0, 0.7], 450.0, (4, 9), (2, 3)),
-            CampKind::RoamingGang => r(&[(Grassland, 1.0), (Steppe, 1.0), (Forest, 0.6), (Taiga, 0.4)], [0.0, 0.6, 1.0], 300.0, (3, 6), (2, 3)),
-            CampKind::GiantCamp => r(&[(Alpine, 1.0), (Tundra, 0.8), (Snow, 0.6), (Badlands, 0.5), (Steppe, 0.3)], [1.0, 0.4, 0.1], 800.0, (1, 3), (4, 5)),
-            CampKind::HunterCabin => r(&[(Forest, 1.0), (Taiga, 1.0), (Tundra, 0.5), (Grassland, 0.3)], [0.8, 1.0, 0.3], 400.0, (0, 0), (1, 1)),
+            CampKind::BanditHideout => r(&[(Forest, 0.8), (Taiga, 0.6), (Grassland, 0.5), (Steppe, 0.5), (Badlands, 0.6), (Alpine, 0.3)], [0.4, 1.0, 0.7], 450.0),
+            CampKind::RoamingGang => r(&[(Grassland, 1.0), (Steppe, 1.0), (Forest, 0.6), (Taiga, 0.4)], [0.0, 0.6, 1.0], 300.0),
+            CampKind::TrollCamp => r(&[(Alpine, 1.0), (Tundra, 0.8), (Swamp, 0.6), (Taiga, 0.6), (Snow, 0.5), (Badlands, 0.4)], [1.0, 0.5, 0.1], 700.0),
+            CampKind::HunterCabin => r(&[(Forest, 1.0), (Taiga, 1.0), (Tundra, 0.5), (Grassland, 0.3)], [0.8, 1.0, 0.3], 400.0),
             CampKind::BeastDen(b) => {
                 let biomes: &'static [(Biome, f32)] = match b {
                     Beast::Wolves => &[(Forest, 1.0), (Taiga, 1.0), (Grassland, 0.5), (Tundra, 0.6)],
                     Beast::Bears => &[(Taiga, 1.0), (Forest, 0.8), (Alpine, 0.5)],
                     Beast::Spiders => &[(Swamp, 1.0), (Forest, 0.5)],
                     Beast::Boars => &[(Grassland, 1.0), (Forest, 0.8), (Steppe, 0.5)],
-                    Beast::Trolls => &[(Alpine, 1.0), (Swamp, 0.6), (Taiga, 0.4)],
-                    Beast::Wyvern => &[(Alpine, 1.0), (Snow, 0.8), (Badlands, 0.6)],
                 };
-                let (foes, threat) = match b {
-                    Beast::Wolves => ((3, 6), (1, 2)),
-                    Beast::Bears => ((1, 2), (2, 3)),
-                    Beast::Spiders => ((4, 8), (2, 3)),
-                    Beast::Boars => ((3, 5), (1, 1)),
-                    Beast::Trolls => ((1, 3), (3, 4)),
-                    Beast::Wyvern => ((1, 2), (4, 5)),
-                };
-                r(biomes, [1.0, 0.7, 0.3], 350.0, foes, threat)
+                r(biomes, [1.0, 0.7, 0.3], 350.0)
             }
-            CampKind::CultLair => r(&[(Swamp, 0.8), (Forest, 0.6), (Badlands, 0.6), (Alpine, 0.4), (Taiga, 0.4)], [0.7, 1.0, 0.2], 600.0, (3, 7), (3, 3)),
-            CampKind::NecromancerTower => r(&[(Badlands, 1.0), (Swamp, 0.8), (Tundra, 0.8), (Alpine, 0.5)], [1.0, 0.4, 0.0], 900.0, (4, 8), (4, 4)),
-            CampKind::Crypt => r(&[(Grassland, 0.6), (Forest, 0.6), (Steppe, 0.6), (Taiga, 0.6), (Tundra, 0.6), (Badlands, 0.6), (Alpine, 0.3)], [1.0, 0.8, 0.3], 450.0, (6, 12), (3, 3)),
-            CampKind::SeraphRuin => r(&[(Alpine, 1.0), (Snow, 1.0), (Badlands, 0.8), (Tundra, 0.6), (Steppe, 0.4), (Grassland, 0.3), (Forest, 0.3)], [1.0, 0.3, 0.0], 1000.0, (2, 5), (5, 5)),
+            CampKind::CultLair => r(&[(Swamp, 0.8), (Forest, 0.6), (Badlands, 0.6), (Alpine, 0.4), (Taiga, 0.4)], [0.7, 1.0, 0.2], 600.0),
+            CampKind::NecromancerTower => r(&[(Badlands, 1.0), (Swamp, 0.8), (Tundra, 0.8), (Alpine, 0.5)], [1.0, 0.4, 0.0], 900.0),
+            CampKind::Crypt => r(&[(Grassland, 0.6), (Forest, 0.6), (Steppe, 0.6), (Taiga, 0.6), (Tundra, 0.6), (Badlands, 0.6), (Alpine, 0.3)], [1.0, 0.8, 0.3], 450.0),
+            CampKind::SeraphRuin => r(&[(Alpine, 1.0), (Snow, 1.0), (Badlands, 0.8), (Tundra, 0.6), (Steppe, 0.4), (Grassland, 0.3), (Forest, 0.3)], [1.0, 0.3, 0.0], 1000.0),
+            CampKind::TrollLair => r(&[(Alpine, 1.0), (Tundra, 0.8), (Taiga, 0.6), (Swamp, 0.5)], [1.0, 0.4, 0.0], 700.0),
+            CampKind::DragonLair(d) => {
+                let biomes: &'static [(Biome, f32)] = match d {
+                    Dragon::Ruby => &[(Badlands, 1.0), (Alpine, 0.8), (Steppe, 0.4)],
+                    Dragon::Emerald => &[(Forest, 1.0), (Swamp, 1.0), (Taiga, 0.6)],
+                    Dragon::Sapphire => &[(Snow, 1.0), (Tundra, 0.9), (Alpine, 0.6), (Beach, 0.5)],
+                    Dragon::Golden => &[(Alpine, 1.0), (Snow, 1.0), (Badlands, 0.7)],
+                };
+                r(biomes, [1.0, 0.2, 0.0], 900.0)
+            }
+            CampKind::TrollKing => r(&[(Alpine, 1.0), (Tundra, 0.7), (Taiga, 0.5)], [1.0, 0.3, 0.0], 800.0),
+            CampKind::Demon => r(&[(Badlands, 1.0), (Snow, 0.8), (Alpine, 0.8), (Swamp, 0.8), (Tundra, 0.7), (Taiga, 0.4), (Forest, 0.3)], [1.0, 0.3, 0.0], 800.0),
         }
     }
 }
 
+#[derive(Clone, Copy)]
 struct Rule {
     biomes: &'static [(Biome, f32)],
     place: [f32; 3],
     /// Minimum distance to any settlement.
     gap: f64,
-    foes: (i32, i32),
-    threat: (i32, i32),
 }
 
-/// Spawn weights for the generated camps. Seraph ruins and existing crypts are added separately.
+/// Spawn weights for the ordinary camps. Seraph ruins, lone Expert and Legendary opponents and existing
+/// crypts are added separately.
 const MIX: &[(CampKind, f32)] = &[
     (CampKind::BanditHideout, 3.0),
     (CampKind::RoamingGang, 1.5),
-    (CampKind::GiantCamp, 0.8),
+    (CampKind::TrollCamp, 0.8),
     (CampKind::HunterCabin, 1.5),
     (CampKind::BeastDen(Beast::Wolves), 2.0),
     (CampKind::BeastDen(Beast::Bears), 1.0),
     (CampKind::BeastDen(Beast::Spiders), 1.0),
     (CampKind::BeastDen(Beast::Boars), 1.0),
-    (CampKind::BeastDen(Beast::Trolls), 0.6),
-    (CampKind::BeastDen(Beast::Wyvern), 0.3),
     (CampKind::CultLair, 0.6),
     (CampKind::NecromancerTower, 0.4),
     (CampKind::Crypt, 1.0),
 ];
+
+/// Lone Expert opponents, one to three per world (more on big worlds).
+const EXPERTS: &[(CampKind, f32)] = &[
+    (CampKind::TrollLair, 1.2),
+    (CampKind::DragonLair(Dragon::Ruby), 0.6),
+    (CampKind::DragonLair(Dragon::Emerald), 0.6),
+    (CampKind::DragonLair(Dragon::Sapphire), 0.6),
+];
+
+/// Legendary opponents: none, one or two per world, never two of a kind.
+const LEGENDS: [CampKind; 3] = [CampKind::Demon, CampKind::DragonLair(Dragon::Golden), CampKind::TrollKing];
+
+fn legend_name(rng: &mut Rng, start: &[&str], end: &[&str]) -> String {
+    format!("{}{}", rng.pick(start), rng.pick(end))
+}
+
+const TROLL_START: &[&str] = &["Gru", "Mog", "Hrak", "Ulg", "Bor", "Thrum", "Grak", "Dun"];
+const TROLL_END: &[&str] = &["kk", "dar", "gor", "mash", "dun", "rok"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Camp {
@@ -141,10 +309,10 @@ pub struct Camp {
     pub leader: Option<NpcId>,
     /// Named characters living there.
     pub members: Vec<NpcId>,
+    /// The toughest thing there.
+    pub tier: Tier,
     /// Nameless fighters or beasts.
-    pub foes: u8,
-    /// 1 (easy) to 5 (deadly).
-    pub threat: u8,
+    pub foes: Vec<FoeGroup>,
     pub hostile: bool,
     /// Someone secretly paying or protecting them.
     pub patron: Option<Actor>,
@@ -155,6 +323,12 @@ pub struct Camp {
     pub dungeon: Option<usize>,
 }
 
+impl Camp {
+    pub fn foe_count(&self) -> u32 {
+        self.foes.iter().map(|g| g.count as u32).sum()
+    }
+}
+
 const ADJ: &[&str] = &["Red", "Black", "Rotten", "Hanged", "Broken", "Crow's", "Howling", "Bloody", "Old", "Deep", "Bone", "Cold", "Grim", "Silent"];
 
 fn camp_name(kind: CampKind, s: &Society, rng: &mut Rng) -> String {
@@ -162,7 +336,15 @@ fn camp_name(kind: CampKind, s: &Society, rng: &mut Rng) -> String {
     match kind {
         CampKind::BanditHideout => format!("{adj} {}", rng.pick(&["Hollow", "Den", "Hideout", "Nest", "Camp"])),
         CampKind::RoamingGang => format!("the {adj} {}", rng.pick(&["Riders", "Blades", "Dogs", "Brotherhood", "Crew"])),
-        CampKind::GiantCamp => format!("{adj} Giants' Camp"),
+        CampKind::TrollCamp => format!("{adj} Troll Camp"),
+        CampKind::TrollLair => format!("Lair of {} the Troll", legend_name(rng, TROLL_START, TROLL_END)),
+        CampKind::TrollKing => format!("Hall of {} the Troll King", legend_name(rng, TROLL_START, TROLL_END)),
+        CampKind::DragonLair(d) => {
+            let name = legend_name(rng, &["Aur", "Sol", "Vael", "Kyr", "Ith", "Pyr", "Zar", "Nym"], &["umvex", "athrax", "orinth", "yssar", "andor", "ivex"]);
+            format!("Lair of {name} the {}", d.title())
+        }
+        // Renamed after the hellborn living there once it has a name.
+        CampKind::Demon => "the Scar".into(),
         CampKind::HunterCabin => "Hunter's Cabin".into(),
         CampKind::BeastDen(_) => {
             let k = kind.name();
@@ -180,8 +362,35 @@ fn camp_name(kind: CampKind, s: &Society, rng: &mut Rng) -> String {
     }
 }
 
+/// How dangerous each cell is, 0 to about 1: far from where players start, outside any realm, high up.
+fn danger(s: &Society, map: &WorldMap) -> Vec<f32> {
+    let spawn = DVec2::new(map.spawn[0] as f64, map.spawn[2] as f64);
+    let half = map.cfg.size as f64 * 0.5;
+    (0..s.atlas.len())
+        .map(|c| {
+            let far = (s.atlas.center(c).distance(spawn) / half).min(1.0) as f32;
+            let wild = if s.atlas.owner(c).is_none() { 0.15 } else { 0.0 };
+            let high = (s.atlas.height[c] / map.cfg.max_height).clamp(0.0, 1.0) * 0.25;
+            far * 0.7 + wild + high
+        })
+        .collect()
+}
+
+/// The tier of group foes in an area.
+fn area_tier(danger: f32) -> Tier {
+    if danger < 0.45 {
+        Tier::Common
+    } else if danger < 0.75 {
+        Tier::Skilled
+    } else {
+        Tier::Veteran
+    }
+}
+
 /// Places the camps. Runs after factions so it knows where the settlements and borders are.
 pub(super) fn generate(s: &mut Society, map: &WorldMap, rng: &mut Rng) {
+    let danger = danger(s, map);
+
     // The crypts that already have a built layout come first.
     for (di, d) in map.dungeons.iter().enumerate() {
         let o = d.crypt_origin();
@@ -196,8 +405,8 @@ pub(super) fn generate(s: &mut Society, map: &WorldMap, rng: &mut Rng) {
             territory: s.atlas.owner_at(pos),
             leader: None,
             members: Vec::new(),
-            foes: d.foes.len().min(255) as u8,
-            threat: 3,
+            tier: Tier::Skilled,
+            foes: vec![FoeGroup { foe: Foe::Undead, tier: Tier::Skilled, count: d.foes.len().min(255) as u8 }],
             hostile: true,
             patron: None,
             goal: None,
@@ -218,18 +427,33 @@ pub(super) fn generate(s: &mut Society, map: &WorldMap, rng: &mut Rng) {
         block(&s.atlas, &mut taken, c.pos);
     }
 
+    // The strongest go first so they get the wildest spots.
     let land = s.atlas.land_km2();
-    let ruins = rng.int(1, 3);
+    let mut kinds: Vec<CampKind> = Vec::new();
+    let mut pool = LEGENDS.to_vec();
+    rng.shuffle(&mut pool);
+    kinds.extend(pool.into_iter().take(rng.weighted(&[1.0, 2.0, 1.0]).unwrap_or(0)));
+    let experts = rng.int(1, 3) + (land / 40.0) as i32;
+    let w: Vec<f32> = EXPERTS.iter().map(|e| e.1).collect();
+    for _ in 0..experts {
+        kinds.push(EXPERTS[rng.weighted(&w).unwrap_or(0)].0);
+    }
+    kinds.extend(std::iter::repeat_n(CampKind::SeraphRuin, rng.int(1, 3) as usize));
     let count = (land * 1.2 * rng.range(0.8, 1.2)).round().clamp(6.0, 120.0) as i32;
-    let weights: Vec<f32> = MIX.iter().map(|m| m.1).collect();
-    let mut kinds: Vec<CampKind> = std::iter::repeat_n(CampKind::SeraphRuin, ruins as usize).collect();
+    let w: Vec<f32> = MIX.iter().map(|m| m.1).collect();
     for _ in 0..count {
-        kinds.push(MIX[rng.weighted(&weights).unwrap_or(0)].0);
+        kinds.push(MIX[rng.weighted(&w).unwrap_or(0)].0);
     }
 
     for kind in kinds {
         let rule = kind.rule();
-        let Some(cell) = choose_cell(&s.atlas, &site_dist, &taken, &rule, rng) else { continue };
+        let lone = kind.fixed_tier().is_some();
+        // Crowded worlds: special places settle for half the distance from people rather than not appearing.
+        let relaxed = Rule { gap: rule.gap * 0.5, ..rule };
+        let special = lone || matches!(kind, CampKind::SeraphRuin | CampKind::TrollCamp | CampKind::NecromancerTower);
+        let cell = choose_cell(&s.atlas, &site_dist, &taken, &danger, lone, &rule, rng)
+            .or_else(|| special.then(|| choose_cell(&s.atlas, &site_dist, &taken, &danger, lone, &relaxed, rng)).flatten());
+        let Some(cell) = cell else { continue };
         let pos = s.atlas.center(cell);
         let id = CampId(s.camps.len() as u32);
         let territory = s.atlas.owner(cell);
@@ -243,6 +467,9 @@ pub(super) fn generate(s: &mut Society, map: &WorldMap, rng: &mut Rng) {
         block(&s.atlas, &mut taken, pos);
         let name = camp_name(kind, s, rng);
         let hostile = kind != CampKind::HunterCabin || rng.chance(0.25);
+        let area = area_tier(danger[cell] + rng.range(-0.08, 0.08));
+        let foes = kind.roster(area, rng);
+        let tier = kind.fixed_tier().or(foes.iter().map(|g| g.tier).max()).unwrap_or(area);
         s.camps.push(Camp {
             id,
             kind,
@@ -252,8 +479,8 @@ pub(super) fn generate(s: &mut Society, map: &WorldMap, rng: &mut Rng) {
             territory,
             leader: None,
             members: Vec::new(),
-            foes: rng.int(rule.foes.0, rule.foes.1) as u8,
-            threat: rng.int(rule.threat.0, rule.threat.1) as u8,
+            tier,
+            foes,
             hostile,
             patron: None,
             goal: None,
@@ -280,7 +507,8 @@ fn block(atlas: &Atlas, taken: &mut [bool], p: DVec2) {
     }
 }
 
-fn choose_cell(atlas: &Atlas, site_dist: &[f64], taken: &[bool], rule: &Rule, rng: &mut Rng) -> Option<usize> {
+/// `deep`: prefer the most dangerous places (for lone Expert and Legendary opponents).
+fn choose_cell(atlas: &Atlas, site_dist: &[f64], taken: &[bool], danger: &[f32], deep: bool, rule: &Rule, rng: &mut Rng) -> Option<usize> {
     let mut best: Option<(f32, usize)> = None;
     for c in 0..atlas.len() {
         if !atlas.land(c) || taken[c] || site_dist[c] < rule.gap {
@@ -300,7 +528,8 @@ fn choose_cell(atlas: &Atlas, site_dist: &[f64], taken: &[bool], rule: &Rule, rn
         if place <= 0.0 {
             continue;
         }
-        let score = b * place * rng.range(0.4, 1.0);
+        let depth = if deep { 0.2 + danger[c] } else { 1.0 };
+        let score = b * place * depth * rng.range(0.4, 1.0);
         if best.is_none_or(|(v, _)| score > v) {
             best = Some((score, c));
         }
@@ -332,7 +561,8 @@ pub(super) fn link(s: &mut Society, rng: &mut Rng) {
             .filter(|x| Some(x.faction) == c.territory || c.territory.is_none())
             .min_by(|a, b| a.pos.distance(c.pos).total_cmp(&b.pos.distance(c.pos)))
             .map(|x| x.id);
-        let ruin = s.camps.iter().filter(|x| x.kind == CampKind::SeraphRuin).min_by(|a, b| a.pos.distance(c.pos).total_cmp(&b.pos.distance(c.pos))).map(|x| x.id);
+        let nearest = |kind: CampKind| s.camps.iter().filter(|x| x.kind == kind).min_by(|a, b| a.pos.distance(c.pos).total_cmp(&b.pos.distance(c.pos))).map(|x| x.id);
+        let (ruin, demon) = (nearest(CampKind::SeraphRuin), nearest(CampKind::Demon));
 
         let mut patron = None;
         if matches!(c.kind, CampKind::BanditHideout | CampKind::RoamingGang)
@@ -356,9 +586,15 @@ pub(super) fn link(s: &mut Society, rng: &mut Rng) {
 
         let goal = match c.kind {
             CampKind::BanditHideout | CampKind::RoamingGang => nearest_site.map(|x| Goal::at(GoalKind::Raid, Target::Site(x))),
-            CampKind::GiantCamp => Some(Goal::new(if rng.chance(0.5) { GoalKind::Hoard } else { GoalKind::Survive })),
+            CampKind::TrollCamp | CampKind::TrollLair => Some(Goal::new(if rng.chance(0.5) { GoalKind::Hoard } else { GoalKind::Survive })),
+            CampKind::TrollKing => nearest_site.map(|x| Goal::at(GoalKind::Conquer, Target::Site(x))),
+            CampKind::DragonLair(_) => Some(Goal::new(GoalKind::Hoard)),
+            CampKind::Demon => Some(Goal::new(GoalKind::Summon)),
             CampKind::HunterCabin => Some(Goal::new(if rng.chance(0.5) { GoalKind::Freedom } else { GoalKind::Survive })),
-            CampKind::CultLair => Some(Goal { kind: GoalKind::Relic, target: ruin.map(Target::Camp) }),
+            CampKind::CultLair => Some(match demon {
+                Some(d) => Goal::at(GoalKind::Summon, Target::Camp(d)),
+                None => Goal { kind: GoalKind::Relic, target: ruin.map(Target::Camp) },
+            }),
             CampKind::NecromancerTower => Some(Goal::new(if rng.chance(0.5) { GoalKind::Power } else { GoalKind::Knowledge })),
             _ => None,
         };

@@ -84,6 +84,8 @@ pub(crate) struct Creature {
     pub dead: Option<f32>,
     pub hurt: f32,
     pub slowed: f32,
+    /// Seconds left fleeing from its target (Illusion magic).
+    pub feared: f32,
     pub attacking: f32,
     pub yaw: f32,
     pub since_hit: f32,
@@ -112,6 +114,7 @@ impl Creature {
             dead: None,
             hurt: 0.0,
             slowed: 0.0,
+            feared: 0.0,
             attacking: 0.0,
             yaw: spawn.yaw,
             since_hit: 10.0,
@@ -362,6 +365,7 @@ impl Sim {
         for (e, t, c) in self.world.query_mut::<(Entity, &mut Transform, &mut Creature)>() {
             c.hurt = (c.hurt - dt).max(0.0);
             c.slowed = (c.slowed - dt).max(0.0);
+            c.feared = (c.feared - dt).max(0.0);
             c.attacking = (c.attacking - dt).max(0.0);
             c.cooldown = (c.cooldown - dt).max(0.0);
             c.since_hit += dt;
@@ -419,6 +423,14 @@ impl Sim {
             let speed_mul = if c.slowed > 0.0 { 0.45 } else { 1.0 };
             let mut wish = DVec3::ZERO;
             c.guarding = false;
+            if c.feared > 0.0
+                && let Some(p) = target
+            {
+                // Run from whoever scared it, no attacks.
+                c.ai = Ai::Chase;
+                wish = (t.pos - p.pos).with_y(0.0).normalize_or_zero() * st.speed;
+                c.yaw = turn_toward(c.yaw, wish, 8.0 * dt);
+            } else {
             match c.ai {
                 Ai::Stagger(left) => {
                     c.ai = if left - dt <= 0.0 { Ai::Chase } else { Ai::Stagger(left - dt) };
@@ -474,6 +486,7 @@ impl Sim {
                                 owner: e,
                                 level: st.level,
                                 hostile: true,
+                                skill: None,
                             });
                             c.ai = Ai::Recover(st.recover);
                         }
@@ -548,6 +561,7 @@ impl Sim {
                         }
                     }
                 },
+            }
             }
 
             let wish = wish * speed_mul;

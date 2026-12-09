@@ -9,7 +9,7 @@ pub enum Layer {
     Moisture,
     Temperature,
     /// Relief tinted by faction territory, with settlements (white, bigger is more important) and camps
-    /// (red hostile, green friendly, gold Seraph ruins).
+    /// (red hostile, green friendly, gold Seraph ruins, orange Expert, purple Legendary).
     Political,
 }
 
@@ -116,10 +116,12 @@ fn stamp_markers(map: &WorldMap, px: usize, out: &mut [u8]) {
     for c in &s.camps {
         let fill = match c.kind {
             crate::society::CampKind::SeraphRuin => 0xffd040,
+            _ if c.tier >= crate::Tier::Expert => c.tier.color(),
             _ if !c.hostile => 0x40d060,
             _ => 0xe03030,
         };
-        dot(c.pos, 1, fill);
+        let r = if c.tier >= crate::Tier::Expert { 2 } else { 1 };
+        dot(c.pos, r, fill);
     }
     for site in &s.sites {
         let r = 1 + site.kind.rank() as i64;

@@ -3,7 +3,8 @@ use hecs::Entity;
 use net::{ClientId, CreatureKind, EntityKind, GameEvent, Hitbox, PlayerStatus, ProjectileKind, ServerMsg};
 
 use crate::ai::Creature;
-use crate::items::{self, Hands, ItemDef, ItemId, ItemKind, LEFT, Loadouts, RIGHT, Spell, Worn};
+use crate::items::{self, Hands, ItemDef, ItemId, ItemKind, LEFT, Loadouts, Missile, RIGHT, Skill, Spell, Worn};
+use crate::stats::{self, Attributes, Skills};
 use crate::moves::{Melee, step_damage};
 use crate::world::{NetId, Sim, Transform};
 
@@ -21,6 +22,10 @@ pub const PARRY_WINDOW: f32 = 0.22;
 const MELEE_HEAD: f32 = 1.5;
 const ARROW_HEAD: f32 = 2.0;
 const STAGGER_BONUS: f32 = 1.5;
+/// Skill practice per point of damage dealt (or blocked, or healed).
+const PRACTICE: f32 = 0.25;
+/// Practice for landing a spell that does no damage, like Fear.
+const SPELL_PRACTICE: f32 = 6.0;
 const PLAYER_BOXES: [Hitbox; 4] = [
     Hitbox { center: Vec3::new(0.0, 1.65, 0.0), radius: 0.17, head: true },
     Hitbox { center: Vec3::new(0.0, 1.28, 0.0), radius: 0.3, head: false },
@@ -74,6 +79,10 @@ pub(crate) struct Fighter {
     pub xp: u32,
     pub inventory: Vec<ItemId>,
     pub worn: Worn,
+    pub attr: Attributes,
+    pub skills: Skills,
+    /// Skills that went up since the host last told the client.
+    pub skill_ups: Vec<(Skill, u8)>,
     /// Seconds the block has been held, for parry timing.
     pub blocking_for: f32,
     pub guard_broken: f32,
@@ -116,6 +125,9 @@ impl Fighter {
             xp: 0,
             inventory: items::starting_inventory(),
             worn: items::starting_worn(),
+            attr: Attributes::default(),
+            skills: Skills::default(),
+            skill_ups: Vec::new(),
             blocking_for: 0.0,
             guard_broken: 0.0,
             dodge: 0.0,
@@ -125,20 +137,29 @@ impl Fighter {
     }
 
     pub fn max_health(&self) -> f32 {
-        MAX_HEALTH + 12.0 * (self.level - 1) as f32
+        self.attr.health + 12.0 * (self.level - 1) as f32
     }
 
     pub fn max_stamina(&self) -> f32 {
-        MAX_STAMINA + 6.0 * (self.level - 1) as f32
+        self.attr.stamina + 6.0 * (self.level - 1) as f32
     }
 
     pub fn max_mana(&self) -> f32 {
-        MAX_MANA + 6.0 * (self.level - 1) as f32
+        self.attr.magic + 6.0 * (self.level - 1) as f32
     }
 
-    /// Outgoing damage multiplier from character level.
-    pub fn power(&self) -> f32 {
-        1.0 + 0.05 * (self.level - 1) as f32
+    /// Whether this character's skills and level allow using the item.
+    pub fn can_use(&self, def: &ItemDef) -> bool {
+        stats::can_use(def, &self.skills, self.level)
+    }
+
+    /// Practice with a skill; remembers level ups so the client can be told.
+    pub fn train(&mut self, skill: Option<Skill>, points: f32) {
+        if let Some(s) = skill
+            && let Some(level) = self.skills.train(s, points)
+        {
+            self.skill_ups.push((s, level));
+        }
     }
 
     pub fn armor(&self) -> f32 {
@@ -156,7 +177,7 @@ impl Fighter {
         }
         match (self.item(LEFT), self.item(RIGHT)) {
             (Some(d), _) => match d.kind {
-                ItemKind::Shield { block } => Some(1.0 - (block * d.quality.multiplier()).min(0.95)),
+                ItemKind::Shield { .. } => d.block().map(|b| 1.0 - b),
                 _ => None,
             },
             (None, Some(r)) if matches!(r.kind, ItemKind::Melee { .. }) => Some(if r.hands == Hands::Two { 0.35 } else { 0.5 }),
@@ -182,6 +203,11 @@ impl Fighter {
             armor: self.armor(),
             inventory: self.inventory.clone(),
             worn: self.worn,
+            health_regen: self.attr.health_regen,
+            stamina_regen: self.attr.stamina_regen,
+            mana_regen: self.attr.magic_regen,
+            skills: self.skills.levels(),
+            skill_progress: self.skills.progresses(),
         }
     }
 
@@ -233,6 +259,8 @@ impl Fighter {
                 let blocked = amount * (1.0 - keep);
                 let cost = blocked * 0.6;
                 out.blocked = true;
+                let guard = self.item(LEFT).or(self.item(RIGHT)).and_then(|d| d.skill);
+                self.train(guard, blocked * PRACTICE);
                 if self.stamina >= cost {
                     self.stamina -= cost;
                     amount -= blocked;
@@ -276,7 +304,9 @@ impl Fighter {
 pub(crate) struct Projectile {
     pub kind: ProjectileKind,
     pub vel: DVec3,
+    /// Seconds of fear for Fear spells.
     pub damage: f32,
+    pub skill: Option<Skill>,
     pub owner: Entity,
     pub level: u32,
     pub hostile: bool,
@@ -292,9 +322,16 @@ pub(crate) struct Shot {
     pub owner: Entity,
     pub level: u32,
     pub hostile: bool,
+    pub skill: Option<Skill>,
+}
+
+/// Arrows, bolts and darts fall and stick in things; spells do not.
+fn physical(kind: ProjectileKind) -> bool {
+    matches!(kind, ProjectileKind::Arrow | ProjectileKind::Bolt | ProjectileKind::Dart)
 }
 
 struct Swing {
+    skill: Option<Skill>,
     attacker: Entity,
     eye: DVec3,
     fwd: DVec3,
@@ -325,6 +362,9 @@ pub(crate) fn world_boxes(boxes: &[Hitbox], pos: DVec3, rot: Quat) -> impl Itera
 
 pub(crate) struct HitInfo {
     pub damage: f32,
+    pub skill: Option<Skill>,
+    /// Seconds the target flees.
+    pub fear: f32,
     pub head: bool,
     pub finisher: bool,
     pub slow: bool,
@@ -336,6 +376,11 @@ impl Sim {
         self.step_fighters(dt);
         self.step_creatures(dt);
         self.step_projectiles(dt);
+        let ups: Vec<(ClientId, Skill, u8)> =
+            self.world.query_mut::<&mut Fighter>().into_iter().flat_map(|f| f.skill_ups.drain(..).map(|(s, l)| (f.client, s, l)).collect::<Vec<_>>()).collect();
+        for (client, skill, level) in ups {
+            self.outbox.push((client, ServerMsg::Event(GameEvent::SkillUp { skill: skill.index() as u8, level })));
+        }
         let mut due = Vec::new();
         self.respawns.retain_mut(|r| {
             r.0 -= dt;
@@ -396,19 +441,19 @@ impl Sim {
                 f.stamina = (f.stamina - SPRINT_COST * dt).max(0.0);
                 f.rest = 0.6;
             } else if f.rest <= 0.0 {
-                f.stamina = (f.stamina + 22.0 * dt).min(max_s);
+                f.stamina = (f.stamina + f.attr.stamina_regen * dt).min(max_s);
             }
-            f.mana = (f.mana + 5.0 * dt).min(max_m);
-            f.health = (f.health + 0.5 * dt).min(max_h);
+            f.mana = (f.mana + f.attr.magic_regen * dt).min(max_m);
+            f.health = (f.health + f.attr.health_regen * dt).min(max_h);
 
             let eye = t.pos + DVec3::Y * 1.6;
             let fwd = aim(f.yaw, f.pitch);
-            let power = f.power();
             for hand in [LEFT, RIGHT] {
                 let item = f.item(hand);
                 let mut h = f.hands[hand];
                 h.cooldown = (h.cooldown - dt).max(0.0);
                 if let Some(def) = item {
+                    let power = f.skills.damage(def.skill);
                     match def.kind {
                         ItemKind::Melee { reach, swing, stamina, .. } => {
                             if h.pressed && h.melee.press() && f.stamina >= stamina * 0.5 {
@@ -419,6 +464,7 @@ impl Sim {
                             let tick = h.melee.update(dt);
                             if let Some(step) = tick.hit {
                                 swings.push(Swing {
+                                    skill: def.skill,
                                     attacker: e,
                                     eye,
                                     fwd,
@@ -454,24 +500,43 @@ impl Sim {
                                         owner: e,
                                         level: f.level,
                                         hostile: false,
+                                        skill: def.skill,
                                     });
                                 }
                                 h.draw = 0.0;
                             }
                         }
-                        ItemKind::Spell { spell, mana, cooldown, power: heal } => match spell {
+                        ItemKind::Shooter { speed, reload, missile, .. } => {
+                            // Loads by itself; fires at full power once loaded.
+                            h.draw = (h.draw + dt).min(reload);
+                            if h.pressed && h.draw >= reload {
+                                let kind = match missile {
+                                    Missile::Bolt => ProjectileKind::Bolt,
+                                    Missile::Dart => ProjectileKind::Dart,
+                                };
+                                shots.push(Shot { kind, from: eye + fwd * 0.5, vel: fwd * speed as f64, damage: def.damage() * power, owner: e, level: f.level, hostile: false, skill: def.skill });
+                                h.draw = 0.0;
+                            }
+                        }
+                        ItemKind::Spell { spell, mana, cooldown, .. } => match spell {
                             Spell::Heal => {
                                 if h.held && f.mana > 0.0 && f.health < max_h {
                                     f.mana = (f.mana - mana * dt).max(0.0);
-                                    f.health = (f.health + heal * def.quality.multiplier() * dt).min(max_h);
+                                    let healed = (def.damage() * power * dt).min(max_h - f.health);
+                                    f.health += healed;
+                                    f.train(def.skill, healed * PRACTICE);
                                 }
                             }
-                            Spell::Firebolt | Spell::Frostbite => {
+                            Spell::Firebolt | Spell::Frostbite | Spell::Fear => {
                                 if h.held && h.cooldown <= 0.0 && f.mana >= mana {
                                     f.mana -= mana;
                                     h.cooldown = cooldown;
-                                    let (kind, speed) = if spell == Spell::Firebolt { (ProjectileKind::Firebolt, 34.0) } else { (ProjectileKind::Frost, 42.0) };
-                                    shots.push(Shot { kind, from: eye + fwd * 0.6, vel: fwd * speed, damage: def.damage() * power, owner: e, level: f.level, hostile: false });
+                                    let (kind, speed) = match spell {
+                                        Spell::Firebolt => (ProjectileKind::Firebolt, 34.0),
+                                        Spell::Frostbite => (ProjectileKind::Frost, 42.0),
+                                        _ => (ProjectileKind::Fear, 30.0),
+                                    };
+                                    shots.push(Shot { kind, from: eye + fwd * 0.6, vel: fwd * speed, damage: def.damage() * power, owner: e, level: f.level, hostile: false, skill: def.skill });
                                 }
                             }
                         },
@@ -494,7 +559,17 @@ impl Sim {
         for (client, e) in respawned {
             let spawn = self.spawn;
             if let Ok((t, f)) = self.world.query_one_mut::<(&mut Transform, &mut Fighter)>(e) {
-                let keep = Fighter { loadouts: f.loadouts, active: f.active, level: f.level, xp: f.xp, inventory: std::mem::take(&mut f.inventory), worn: f.worn, ..Fighter::new(client) };
+                let keep = Fighter {
+                    loadouts: f.loadouts,
+                    active: f.active,
+                    level: f.level,
+                    xp: f.xp,
+                    inventory: std::mem::take(&mut f.inventory),
+                    worn: f.worn,
+                    attr: f.attr,
+                    skills: std::mem::take(&mut f.skills),
+                    ..Fighter::new(client)
+                };
                 *f = keep;
                 f.health = f.max_health();
                 f.stamina = f.max_stamina();
@@ -509,7 +584,7 @@ impl Sim {
         let e = self.spawn_entity(EntityKind::Projectile(s.kind), s.from, facing(s.vel));
         let _ = self.world.insert_one(
             e,
-            Projectile { kind: s.kind, vel: s.vel, damage: s.damage, owner: s.owner, level: s.level, hostile: s.hostile, life: 0.0, stuck: false },
+            Projectile { kind: s.kind, vel: s.vel, damage: s.damage, skill: s.skill, owner: s.owner, level: s.level, hostile: s.hostile, life: 0.0, stuck: false },
         );
     }
 
@@ -548,7 +623,7 @@ impl Sim {
         if self.colliders.trace(&self.map, s.eye, point, 0.25).is_some_and(|t| t * dist < dist - 0.15) {
             return;
         }
-        let info = HitInfo { damage: s.damage, head, finisher: s.finisher, slow: false, from: s.eye };
+        let info = HitInfo { damage: s.damage, skill: s.skill, fear: 0.0, head, finisher: s.finisher, slow: false, from: s.eye };
         self.hit_creature(target, info, s.attacker, MELEE_HEAD);
     }
 
@@ -576,6 +651,9 @@ impl Sim {
         }
         let poise = dmg * if hit.head { 1.5 } else { 1.0 } * if hit.finisher { 2.0 } else { 1.0 } * if blocked { 0.5 } else { 1.0 };
         let killed = c.damage(dmg, poise, hit.slow);
+        if hit.fear > 0.0 && !killed {
+            c.feared = c.feared.max(hit.fear);
+        }
         c.target = Some(attacker);
         c.awake = true;
         c.push = -to_attacker * if hit.finisher { 2.5 } else { 1.2 };
@@ -583,6 +661,9 @@ impl Sim {
         let (xp, enemy_level) = (stats.xp, stats.level);
         let at = t.pos;
         self.alert(at, attacker);
+        if let Ok(mut f) = self.world.get::<&mut Fighter>(attacker) {
+            f.train(hit.skill, if hit.fear > 0.0 { SPELL_PRACTICE } else { dmg * PRACTICE });
+        }
         self.outbox.push((client, ServerMsg::Event(GameEvent::Hit { target: target_id, damage: dmg, head: hit.head, kill: killed, blocked, stagger })));
         if killed && xp > 0 {
             self.reward(attacker, kill_xp(xp, enemy_level, level));
@@ -655,9 +736,9 @@ impl Sim {
                 gone.push(e);
                 continue;
             }
-            let pad = if p.kind == ProjectileKind::Arrow { 0.04 } else { 0.15 };
+            let pad = if physical(p.kind) { 0.04 } else { 0.15 };
             'sub: for _ in 0..SUBSTEPS {
-                if p.kind == ProjectileKind::Arrow {
+                if physical(p.kind) {
                     p.vel.y -= ARROW_GRAVITY * h;
                 }
                 let from = t.pos;
@@ -697,7 +778,11 @@ impl Sim {
                     match creature {
                         Some(ce) => creature_hits.push((
                             ce,
-                            HitInfo { damage: p.damage, head, finisher: false, slow: p.kind == ProjectileKind::Frost, from: from - dir * 5.0 },
+                            if p.kind == ProjectileKind::Fear {
+                                HitInfo { damage: 0.0, skill: p.skill, fear: p.damage, head: false, finisher: false, slow: false, from: from - dir * 5.0 }
+                            } else {
+                                HitInfo { damage: p.damage, skill: p.skill, fear: 0.0, head, finisher: false, slow: p.kind == ProjectileKind::Frost, from: from - dir * 5.0 }
+                            },
                             p.owner,
                         )),
                         None => player_hits.push((target, p.damage * if head { 1.5 } else { 1.0 }, p.owner, from - dir * 5.0, p.level)),
@@ -707,7 +792,7 @@ impl Sim {
                 }
                 let in_water = map.water_at(t.pos.x, t.pos.z).is_some_and(|w| t.pos.y < w as f64) && !colliders.underground(t.pos);
                 if t.pos.y < colliders.terrain(&map, t.pos) || colliders.blocks(t.pos) || in_water {
-                    if p.kind == ProjectileKind::Arrow && !in_water {
+                    if physical(p.kind) && !in_water {
                         p.stuck = true;
                         p.life = 0.0;
                     } else {

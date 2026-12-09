@@ -1,27 +1,45 @@
-// Weapons, shields, spells and armor. `hands`: One (either hand), Two (both hands), Off (left hand only), Worn (armor).
-// quality scales damage, blocking and armor: Crude 0.8, Common 1.0, Fine 1.2, Superior 1.45, Legendary 1.75.
+#![enable(implicit_some)]
+// Weapons, shields, spells and armor.
+// hands: One (either hand), Two (both hands), Off (left hand only), Worn (armor).
+// tier: Common, Skilled, Veteran, Expert, Legendary. Scales power by 1.0, 1.25, 1.55, 1.9, 2.3.
+//   Weapons and spells need skill 0, 20, 40, 60, 80 in their skill to use; armor needs character level 1, 5, 10, 18, 25.
+// skill: ShortSword, Dagger, LongSword, Axe, TwoHandedAxe, TwoHandedHammer, Mace, Shield, Bow, Crossbow, Spear,
+//   Destruction, Healing, Conjuration, Illusion, BlowDarts. Armor has none.
 // Melee: damage per hit, reach in meters, swing time in seconds, stamina per swing.
 // Bow: damage at full draw, arrow speed in m/s, seconds to full draw.
-// Spell: mana per cast (per second for Heal), cooldown in seconds, power is damage or healing per second.
+// Shooter (crossbow, blowpipe): damage per shot, speed in m/s, seconds to reload, missile Bolt or Dart.
+// Spell: mana per cast (per second for Heal), cooldown in seconds, power is damage, healing per second, or seconds of fear.
 // Armor: rating adds up over the worn pieces. Damage taken is cut by armor / (armor + 80).
+// Every Common item is in the starting inventory.
 [
-    (id: "iron_sword", name: "Iron Sword", hands: One, quality: Common, model: Sword, kind: Melee(damage: 14.0, reach: 2.6, swing: 0.5, stamina: 8.0)),
-    (id: "steel_dagger", name: "Steel Dagger", hands: One, quality: Common, model: Dagger, kind: Melee(damage: 9.0, reach: 2.1, swing: 0.32, stamina: 4.0)),
-    (id: "war_axe", name: "War Axe", hands: One, quality: Common, model: Axe, kind: Melee(damage: 17.0, reach: 2.5, swing: 0.6, stamina: 10.0)),
-    (id: "iron_mace", name: "Iron Mace", hands: One, quality: Common, model: Mace, kind: Melee(damage: 19.0, reach: 2.4, swing: 0.68, stamina: 12.0)),
-    (id: "greatsword", name: "Greatsword", hands: Two, quality: Common, model: Greatsword, kind: Melee(damage: 32.0, reach: 3.1, swing: 0.95, stamina: 18.0)),
-    (id: "oak_shield", name: "Oak Shield", hands: Off, quality: Common, model: Shield, kind: Shield(block: 0.8)),
-    (id: "hunting_bow", name: "Hunting Bow", hands: Two, quality: Common, model: Bow, kind: Bow(damage: 24.0, speed: 60.0, draw: 0.8)),
-    (id: "firebolt", name: "Firebolt", hands: One, quality: Common, model: Flame, kind: Spell(spell: Firebolt, mana: 14.0, cooldown: 0.7, power: 24.0)),
-    (id: "frostbite", name: "Frostbite", hands: One, quality: Common, model: Frost, kind: Spell(spell: Frostbite, mana: 10.0, cooldown: 0.5, power: 13.0)),
-    (id: "healing", name: "Healing", hands: One, quality: Common, model: Heal, kind: Spell(spell: Heal, mana: 16.0, cooldown: 0.0, power: 20.0)),
-    (id: "leather_cap", name: "Leather Cap", hands: Worn, quality: Common, model: Armor, kind: Armor(slot: Head, rating: 5.0)),
-    (id: "leather_armor", name: "Leather Armor", hands: Worn, quality: Common, model: Armor, kind: Armor(slot: Body, rating: 14.0)),
-    (id: "leather_gloves", name: "Leather Gloves", hands: Worn, quality: Common, model: Armor, kind: Armor(slot: Hands, rating: 3.0)),
-    (id: "leather_boots", name: "Leather Boots", hands: Worn, quality: Common, model: Armor, kind: Armor(slot: Feet, rating: 4.0)),
-    (id: "barrow_blade", name: "Barrow Blade", hands: One, quality: Superior, model: Sword, kind: Melee(damage: 15.0, reach: 2.7, swing: 0.46, stamina: 8.0)),
-    (id: "barrow_greatsword", name: "Barrow Lord's Greatsword", hands: Two, quality: Superior, model: Greatsword, kind: Melee(damage: 33.0, reach: 3.2, swing: 0.92, stamina: 18.0)),
-    (id: "bronze_shield", name: "Bronze Shield", hands: Off, quality: Fine, model: Shield, kind: Shield(block: 0.8)),
-    (id: "iron_helm", name: "Iron Helm", hands: Worn, quality: Fine, model: Armor, kind: Armor(slot: Head, rating: 9.0)),
-    (id: "iron_cuirass", name: "Iron Cuirass", hands: Worn, quality: Fine, model: Armor, kind: Armor(slot: Body, rating: 24.0)),
+    // Common: one of each weapon type
+    (id: "iron_shortsword", name: "Iron Short Sword", hands: One, tier: Common, skill: ShortSword, model: ShortSword, kind: Melee(damage: 11.0, reach: 2.3, swing: 0.4, stamina: 6.0)),
+    (id: "steel_dagger", name: "Steel Dagger", hands: One, tier: Common, skill: Dagger, model: Dagger, kind: Melee(damage: 9.0, reach: 2.1, swing: 0.32, stamina: 4.0)),
+    (id: "iron_sword", name: "Iron Long Sword", hands: One, tier: Common, skill: LongSword, model: Sword, kind: Melee(damage: 14.0, reach: 2.6, swing: 0.5, stamina: 8.0)),
+    (id: "greatsword", name: "Iron Greatsword", hands: Two, tier: Common, skill: LongSword, model: Greatsword, kind: Melee(damage: 32.0, reach: 3.1, swing: 0.95, stamina: 18.0)),
+    (id: "war_axe", name: "War Axe", hands: One, tier: Common, skill: Axe, model: Axe, kind: Melee(damage: 17.0, reach: 2.5, swing: 0.6, stamina: 10.0)),
+    (id: "iron_battleaxe", name: "Iron Battleaxe", hands: Two, tier: Common, skill: TwoHandedAxe, model: BattleAxe, kind: Melee(damage: 30.0, reach: 2.9, swing: 0.9, stamina: 17.0)),
+    (id: "iron_warhammer", name: "Iron Warhammer", hands: Two, tier: Common, skill: TwoHandedHammer, model: Warhammer, kind: Melee(damage: 36.0, reach: 2.8, swing: 1.05, stamina: 21.0)),
+    (id: "iron_mace", name: "Iron Mace", hands: One, tier: Common, skill: Mace, model: Mace, kind: Melee(damage: 19.0, reach: 2.4, swing: 0.68, stamina: 12.0)),
+    (id: "iron_spear", name: "Iron Spear", hands: One, tier: Common, skill: Spear, model: Spear, kind: Melee(damage: 15.0, reach: 3.4, swing: 0.55, stamina: 9.0)),
+    (id: "oak_shield", name: "Oak Shield", hands: Off, tier: Common, skill: Shield, model: Shield, kind: Shield(block: 0.8)),
+    (id: "hunting_bow", name: "Hunting Bow", hands: Two, tier: Common, skill: Bow, model: Bow, kind: Bow(damage: 24.0, speed: 60.0, draw: 0.8)),
+    (id: "light_crossbow", name: "Light Crossbow", hands: Two, tier: Common, skill: Crossbow, model: Crossbow, kind: Shooter(damage: 34.0, speed: 75.0, reload: 1.8, missile: Bolt)),
+    (id: "blowpipe", name: "Reed Blowpipe", hands: One, tier: Common, skill: BlowDarts, model: Blowpipe, kind: Shooter(damage: 7.0, speed: 45.0, reload: 0.45, missile: Dart)),
+    (id: "firebolt", name: "Firebolt", hands: One, tier: Common, skill: Destruction, model: Flame, kind: Spell(spell: Firebolt, mana: 14.0, cooldown: 0.7, power: 24.0)),
+    (id: "frostbite", name: "Frostbite", hands: One, tier: Common, skill: Destruction, model: Frost, kind: Spell(spell: Frostbite, mana: 10.0, cooldown: 0.5, power: 13.0)),
+    (id: "healing", name: "Healing", hands: One, tier: Common, skill: Healing, model: Heal, kind: Spell(spell: Heal, mana: 16.0, cooldown: 0.0, power: 20.0)),
+    (id: "fear", name: "Fear", hands: One, tier: Common, skill: Illusion, model: Illusion, kind: Spell(spell: Fear, mana: 25.0, cooldown: 1.5, power: 5.0)),
+    (id: "leather_cap", name: "Leather Cap", hands: Worn, tier: Common, model: Armor, kind: Armor(slot: Head, rating: 5.0)),
+    (id: "leather_armor", name: "Leather Armor", hands: Worn, tier: Common, model: Armor, kind: Armor(slot: UpperBody, rating: 12.0)),
+    (id: "leather_gloves", name: "Leather Gloves", hands: Worn, tier: Common, model: Armor, kind: Armor(slot: Gloves, rating: 3.0)),
+    (id: "leather_pants", name: "Leather Pants", hands: Worn, tier: Common, model: Armor, kind: Armor(slot: Pants, rating: 6.0)),
+    (id: "leather_boots", name: "Leather Boots", hands: Worn, tier: Common, model: Armor, kind: Armor(slot: Boots, rating: 4.0)),
+
+    // Barrow loot
+    (id: "barrow_blade", name: "Barrow Blade", hands: One, tier: Skilled, skill: LongSword, model: Sword, kind: Melee(damage: 15.0, reach: 2.7, swing: 0.46, stamina: 8.0)),
+    (id: "barrow_greatsword", name: "Barrow Lord's Greatsword", hands: Two, tier: Veteran, skill: LongSword, model: Greatsword, kind: Melee(damage: 33.0, reach: 3.2, swing: 0.92, stamina: 18.0)),
+    (id: "bronze_shield", name: "Bronze Shield", hands: Off, tier: Skilled, skill: Shield, model: Shield, kind: Shield(block: 0.8)),
+    (id: "iron_helm", name: "Iron Helm", hands: Worn, tier: Skilled, model: Armor, kind: Armor(slot: Head, rating: 8.0)),
+    (id: "iron_cuirass", name: "Iron Cuirass", hands: Worn, tier: Skilled, model: Armor, kind: Armor(slot: UpperBody, rating: 20.0)),
 ]

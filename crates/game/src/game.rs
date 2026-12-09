@@ -459,10 +459,14 @@ impl Session {
                 }
                 GameEvent::Xp { amount } => self.toast(format!("+{amount} xp"), egui::Color32::from_rgb(230, 200, 110)),
                 GameEvent::LevelUp { level } => self.banner = Some((format!("Level {level}"), 3.5)),
+                GameEvent::SkillUp { skill, level } => {
+                    let name = sim::items::Skill::ALL.get(skill as usize).map_or("Skill", |s| s.name());
+                    self.toast(format!("{name} {level}"), egui::Color32::from_rgb(140, 200, 255));
+                }
                 GameEvent::Loot { items } => {
                     for id in items {
                         if let Some(d) = sim::items::get(id) {
-                            self.toast(format!("Found {}", d.name), hud::quality_color(d.quality));
+                            self.toast(format!("Found {}", d.name), hud::tier_color(d.tier));
                         }
                     }
                 }
@@ -603,7 +607,8 @@ impl Session {
                 let color = match kind {
                     ProjectileKind::Firebolt => Some((Vec3::new(1.0, 0.5, 0.15) * 2.0, 7.0)),
                     ProjectileKind::Frost => Some((Vec3::new(0.5, 0.85, 1.0) * 1.5, 5.0)),
-                    ProjectileKind::Arrow => None,
+                    ProjectileKind::Fear => Some((Vec3::new(0.7, 0.35, 1.0) * 1.5, 5.0)),
+                    ProjectileKind::Arrow | ProjectileKind::Bolt | ProjectileKind::Dart => None,
                 };
                 if let Some((color, radius)) = color {
                     dynamic.push(PointLight { pos, color, radius, indoor: false, flicker: true, everywhere: true });
@@ -743,7 +748,7 @@ impl Session {
                     self.player.vel = Vec3::ZERO;
                 }
             }
-            ui.label("Red: you   Grey: wolves   White: settlements   Red dots: camps   Green: hunters   Gold: Seraph ruins   Dark squares: crypts");
+            ui.label("Red: you   Grey: wolves   White: settlements   Red dots: camps   Green: hunters   Gold: Seraph ruins   Orange: expert   Purple: legendary   Dark squares: crypts");
         });
         self.show_map = open;
     }

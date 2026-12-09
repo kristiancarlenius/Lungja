@@ -54,6 +54,30 @@ pub fn model(kind: Model) -> MeshData {
     };
     match kind {
         Model::Sword => blade(&mut m, 0.09, 0.72, 0.03),
+        Model::ShortSword => blade(&mut m, 0.08, 0.5, 0.028),
+        Model::BattleAxe => {
+            cube(&mut m, Vec3::new(0.0, 0.35, 0.0), Vec3::new(0.024, 0.62, 0.024), 0x6e4a2c);
+            for side in [1.0f32, -1.0] {
+                cube(&mut m, Vec3::new(0.11 * side, 0.85, 0.0), Vec3::new(0.11, 0.06, 0.012), STEEL);
+                cube(&mut m, Vec3::new(0.21 * side, 0.85, 0.0), Vec3::new(0.025, 0.15, 0.012), STEEL);
+            }
+        }
+        Model::Warhammer => {
+            cube(&mut m, Vec3::new(0.0, 0.35, 0.0), Vec3::new(0.024, 0.62, 0.024), 0x6e4a2c);
+            cube(&mut m, Vec3::new(0.0, 0.9, 0.0), Vec3::new(0.16, 0.08, 0.08), 0x6a6e74);
+        }
+        Model::Spear => {
+            cube(&mut m, Vec3::new(0.0, 0.45, 0.0), Vec3::new(0.018, 0.85, 0.018), 0x6e4a2c);
+            m.append(&MeshData::frustum(4, 0.04, 0.0, 0.22, rgb(STEEL)).translated(Vec3::new(0.0, 1.3, 0.0)));
+        }
+        // Shooters are modeled pointing forward along -z.
+        Model::Crossbow => {
+            cube(&mut m, Vec3::new(0.0, 0.0, -0.2), Vec3::new(0.03, 0.035, 0.26), 0x6e4a2c);
+            cube(&mut m, Vec3::new(0.0, 0.01, -0.44), Vec3::new(0.28, 0.015, 0.02), 0x5a3a20);
+            cube(&mut m, Vec3::new(0.0, 0.03, -0.3), Vec3::new(0.27, 0.003, 0.003), 0xe8e0d0);
+            cube(&mut m, Vec3::new(0.0, -0.07, 0.0), Vec3::new(0.022, 0.05, 0.025), LEATHER);
+        }
+        Model::Blowpipe => cube(&mut m, Vec3::new(0.0, 0.0, -0.25), Vec3::new(0.014, 0.014, 0.32), 0x9a8a50),
         Model::Dagger => blade(&mut m, 0.07, 0.3, 0.022),
         Model::Greatsword => blade(&mut m, 0.2, 1.1, 0.04),
         Model::Axe => {
@@ -97,6 +121,7 @@ pub fn model(kind: Model) -> MeshData {
         Model::Flame => return MeshData::icosphere(0.05, rgb(0xff9a3a)).glowing(),
         Model::Frost => return MeshData::icosphere(0.045, rgb(0xa8ecff)).glowing(),
         Model::Heal => return MeshData::icosphere(0.048, rgb(0xfff0a0)).glowing(),
+        Model::Illusion => return MeshData::icosphere(0.046, rgb(0xb070ff)).glowing(),
         Model::Armor => cube(&mut m, Vec3::ZERO, Vec3::splat(0.05), LEATHER),
     }
     m
@@ -158,19 +183,7 @@ fn swing_pose(p: f32, s: f32, step: u8) -> (Vec3, f32, f32) {
 
 impl Viewmodel {
     pub fn new(renderer: &mut Renderer) -> Self {
-        let kinds = [
-            Model::Sword,
-            Model::Dagger,
-            Model::Axe,
-            Model::Mace,
-            Model::Greatsword,
-            Model::Shield,
-            Model::Bow,
-            Model::Flame,
-            Model::Frost,
-            Model::Heal,
-        ];
-        let models = kinds.iter().map(|&k| (k, renderer.upload_mesh(&model(k)))).collect();
+        let models = Model::ALL.iter().map(|&k| (k, renderer.upload_mesh(&model(k)))).collect();
         let mut string = MeshData::default();
         cube(&mut string, Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.004, 0.5, 0.004), 0xe8e0d0);
         let mut arrow = MeshData::default();
@@ -257,7 +270,7 @@ impl Viewmodel {
             }
             let target = if h.held { 1.0 } else { 0.0 };
             h.raise += (target - h.raise) * (dt * 12.0).min(1.0);
-            if let Some(ItemKind::Spell { spell: Spell::Firebolt | Spell::Frostbite, cooldown, .. }) = item.map(|d| d.kind)
+            if let Some(ItemKind::Spell { spell: Spell::Firebolt | Spell::Frostbite | Spell::Fear, cooldown, .. }) = item.map(|d| d.kind)
                 && h.held
                 && h.cooldown <= 0.0
                 && mana > 0.0
@@ -319,6 +332,13 @@ impl Viewmodel {
                 }
                 return lights;
             }
+            if let ItemKind::Shooter { .. } = def.kind {
+                let pos = Vec3::new(0.14, -0.24, -0.5);
+                put(renderer, self.models[&def.model], pos, Quat::IDENTITY, Vec3::ONE);
+                put(renderer, self.fist, pos + Vec3::new(0.0, -0.08, 0.0), Quat::IDENTITY, Vec3::ONE);
+                put(renderer, self.arm, pos + Vec3::new(0.0, -0.08, 0.0), Quat::IDENTITY, Vec3::ONE);
+                return lights;
+            }
             let (off, roll, pitch) = h.melee.swing.map_or((Vec3::ZERO, 0.0, 0.0), |sw| swing_pose(sw.t, 1.0, sw.step));
             let guard = block;
             let pos = Vec3::new(0.28, -0.42, -0.78).lerp(Vec3::new(0.02, -0.26, -0.72), guard) + off;
@@ -360,6 +380,7 @@ impl Viewmodel {
                         Spell::Firebolt => Vec3::new(1.0, 0.5, 0.15),
                         Spell::Frostbite => Vec3::new(0.5, 0.85, 1.0),
                         Spell::Heal => Vec3::new(1.0, 0.95, 0.55),
+                        Spell::Fear => Vec3::new(0.7, 0.35, 1.0),
                     };
                     let grow = 1.0 + h.pulse * 0.8 + if spell == Spell::Heal { h.raise * 0.6 } else { 0.0 };
                     let orb = pos + Vec3::new(0.0, 0.075, -0.04);
@@ -375,6 +396,10 @@ impl Viewmodel {
                     put(renderer, self.fist, pos, rot, Vec3::ONE);
                     put(renderer, self.arm, pos, rot, Vec3::ONE);
                     continue;
+                }
+                ItemKind::Shooter { .. } => {
+                    pos = Vec3::new(0.2 * s, -0.24, -0.45);
+                    rot = Quat::IDENTITY;
                 }
                 ItemKind::Bow { .. } | ItemKind::Armor { .. } => {}
             }
