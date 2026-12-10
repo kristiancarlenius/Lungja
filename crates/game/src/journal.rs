@@ -94,11 +94,11 @@ impl Journal {
     }
 
     fn list(&mut self, ui: &mut egui::Ui) {
-        let rows: Vec<(u32, String, QuestKind, QuestStage)> = self.quests.iter().rev().map(|q| (q.id, q.title.clone(), q.kind, q.stage)).collect();
+        let rows: Vec<(u32, String, QuestKind, QuestStage, Option<String>)> = self.quests.iter().rev().map(|q| (q.id, q.title.clone(), q.kind, q.stage, q.line.clone())).collect();
         if rows.iter().all(|r| r.3 == QuestStage::Done) {
             ui.label(RichText::new("No quests in hand. Talk to people: some of them need help.").italics().color(TEXT.gamma_multiply(0.6)));
         }
-        let mut row = |ui: &mut egui::Ui, (id, title, kind, stage): &(u32, String, QuestKind, QuestStage)| {
+        let mut row = |ui: &mut egui::Ui, (id, title, kind, stage, line): &(u32, String, QuestKind, QuestStage, Option<String>)| {
             let tracked = self.tracked == Some(*id);
             let selected = self.selected == Some(*id);
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), egui::Sense::click());
@@ -109,10 +109,11 @@ impl Journal {
             p.rect_filled(stripe(rect), CornerRadius::same(1), kind_color(*kind).gamma_multiply(if *stage == QuestStage::Done { 0.4 } else { 1.0 }));
             let done = *stage == QuestStage::Done;
             p.text(rect.left_top() + Vec2::new(12.0, 3.0), Align2::LEFT_TOP, title, FontId::proportional(16.0), if done { TEXT.gamma_multiply(0.5) } else { TEXT });
-            let sub = match stage {
-                QuestStage::Return => "Return to the giver",
-                QuestStage::Done => "Done",
-                _ => kind.name(),
+            let sub = match (stage, line) {
+                (QuestStage::Return, _) => "Return to the giver".to_string(),
+                (QuestStage::Done, _) => "Done".to_string(),
+                (_, Some(l)) => l.clone(),
+                _ => kind.name().to_string(),
             };
             p.text(rect.left_bottom() + Vec2::new(12.0, -3.0), Align2::LEFT_BOTTOM, sub, FontId::proportional(12.0), kind_color(*kind).gamma_multiply(0.85));
             if tracked {
@@ -148,6 +149,9 @@ impl Journal {
             return None;
         };
         egui::ScrollArea::vertical().id_salt("quest details").max_height(height).show(ui, |ui| {
+            if let Some(l) = &q.line {
+                ui.label(RichText::new(l).font(heading_font(15.0)).color(GOLD));
+            }
             ui.label(RichText::new(&q.title).font(title_font(24.0)).color(BRONZE));
             ui.label(RichText::new(format!("{}  ·  danger: {}", q.kind.name(), danger(q.danger).name())).color(kind_color(q.kind)));
             ui.label(RichText::new(format!("From {}", q.giver)).italics().color(TEXT.gamma_multiply(0.75)));

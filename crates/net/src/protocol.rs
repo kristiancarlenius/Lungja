@@ -1,7 +1,7 @@
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// The four kinds of quest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +55,9 @@ pub struct QuestInfo {
     /// "Danger: Veteran", the tier of what you face.
     pub danger: u8,
     pub reward: String,
+    /// The questline it is a chapter of: "The Fall of Grimtooth · part 2 of 4".
+    #[serde(default)]
+    pub line: Option<String>,
 }
 
 /// Weapon sets: the bottom row of the inventory grid, one split tile (left hand, right hand) per column.

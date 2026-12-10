@@ -76,6 +76,9 @@ pub(crate) struct Quest {
     pub news: String,
     /// How likely a person is to bring this up rather than their other concerns.
     pub weight: f32,
+    /// The questline it is a chapter of (its key) and which chapter, from 0.
+    #[serde(default)]
+    pub line: Option<(String, u8)>,
 }
 
 /// One player's quests, by name.
@@ -88,6 +91,10 @@ pub(crate) struct Book {
     pub offered: Vec<Quest>,
     /// The player's deeds, as the chronicle tells them.
     pub story: Vec<String>,
+    /// How far the player is along each questline, by its key.
+    pub lines: HashMap<String, crate::questline::LineState>,
+    /// Ranks earned by finishing questlines: "Magister of the Grey Tower".
+    pub titles: Vec<String>,
 }
 
 #[derive(Default)]
@@ -100,18 +107,18 @@ pub(crate) struct Quests {
     refresh: f32,
 }
 
-fn pronouns(sex: Sex) -> (&'static str, &'static str, &'static str) {
+pub(crate) fn pronouns(sex: Sex) -> (&'static str, &'static str, &'static str) {
     match sex {
         Sex::Male => ("he", "his", "him"),
         Sex::Female => ("she", "her", "her"),
     }
 }
 
-fn cap(s: &str) -> String {
+pub(crate) fn cap(s: &str) -> String {
     worldgen::society::lore::capitalize(s)
 }
 
-fn xp_for(tier: Tier) -> u32 {
+pub(crate) fn xp_for(tier: Tier) -> u32 {
     [80, 160, 300, 550, 1000][tier as usize]
 }
 
@@ -147,7 +154,7 @@ fn keepsake(s: &Society, id: NpcId, rng: &mut Rng) -> &'static str {
     rng.pick(options)
 }
 
-fn camp_group(c: &Camp) -> Group {
+pub(crate) fn camp_group(c: &Camp) -> Group {
     match c.dungeon {
         Some(d) => Group::Dungeon(d as u32),
         None => Group::Camp(c.id.0),
@@ -155,7 +162,7 @@ fn camp_group(c: &Camp) -> Group {
 }
 
 /// "The wolves of Greyfang Den hunt the roads around Oakvale."
-fn trouble(s: &Society, c: &Camp, site: &str) -> String {
+pub(crate) fn trouble(s: &Society, c: &Camp, site: &str) -> String {
     let leader = c.leader.filter(|l| s.npc(*l).alive).map(|l| s.npc(l).display_name());
     match c.kind {
         CampKind::BanditHideout | CampKind::RoamingGang => match leader {
@@ -166,7 +173,7 @@ fn trouble(s: &Society, c: &Camp, site: &str) -> String {
         CampKind::TrollCamp => format!("Young trolls have made a camp at {} and grow bolder every season.", c.name),
         CampKind::TrollLair => format!("A troll has made its lair at {}, too close to {site}.", c.name),
         CampKind::TrollKing => format!("The troll king at {} eyes {site} as his own.", c.name),
-        CampKind::DragonLair(d) => format!("The {} of {} has burned farms within sight of {site}.", d.title(), c.name),
+        CampKind::DragonLair(_) => format!("The dragon at {} has burned farms within sight of {site}.", c.name),
         CampKind::CultLair => match leader {
             Some(l) => format!("{l} gathers cultists at {}, and children have gone missing from {site}.", c.name),
             None => format!("Cultists gather at {}, and children have gone missing from {site}.", c.name),
@@ -181,20 +188,20 @@ fn trouble(s: &Society, c: &Camp, site: &str) -> String {
 }
 
 impl Sim {
-    fn player_name(&self, client: ClientId) -> String {
+    pub(crate) fn player_name(&self, client: ClientId) -> String {
         self.names.get(&client).cloned().unwrap_or_default()
     }
 
-    fn client_named(&self, name: &str) -> Option<ClientId> {
+    pub(crate) fn client_named(&self, name: &str) -> Option<ClientId> {
         self.names.iter().find(|(_, n)| n.as_str() == name).map(|(c, _)| *c)
     }
 
-    fn folk_positions(&mut self) -> HashMap<u32, DVec2> {
+    pub(crate) fn folk_positions(&mut self) -> HashMap<u32, DVec2> {
         self.world.query_mut::<(&Folk, &Transform)>().into_iter().map(|(f, t)| (f.npc, DVec2::new(t.pos.x, t.pos.z))).collect()
     }
 
     /// Living, hostile creatures in each group.
-    fn group_counts(&mut self) -> HashMap<Group, u32> {
+    pub(crate) fn group_counts(&mut self) -> HashMap<Group, u32> {
         let mut out = HashMap::new();
         for c in self.world.query_mut::<&Creature>() {
             if let Some(g) = c.spawn.group
@@ -207,7 +214,7 @@ impl Sim {
         out
     }
 
-    fn who(&self, id: NpcId) -> String {
+    pub(crate) fn who(&self, id: NpcId) -> String {
         let n = self.society.npc(id);
         match n.home {
             Home::Site(h) => format!("{}, {} in {}", n.display_name(), n.occupation, self.society.site(h).name),
@@ -215,20 +222,20 @@ impl Sim {
         }
     }
 
-    fn reward_item(&self, tier: Tier, id: u32) -> Option<ItemId> {
+    pub(crate) fn reward_item(&self, tier: Tier, id: u32) -> Option<ItemId> {
         let tier = tier.max(Tier::Skilled);
         let pool: Vec<ItemId> = items::ITEMS.iter().enumerate().filter(|(_, d)| d.tier == tier && (d.skill.is_some() || d.armor().is_some())).map(|(k, _)| k as ItemId).collect();
         if pool.is_empty() { None } else { Some(pool[(id as usize * 7 + 3) % pool.len()]) }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn quest(&self, kind: QuestKind, key: String, contact: NpcId, giver: QuestGiver, title: String, story: String, tier: Tier, task: Task, deed: String, news: String) -> Quest {
+    pub(crate) fn quest(&self, kind: QuestKind, key: String, contact: NpcId, giver: QuestGiver, title: String, story: String, tier: Tier, task: Task, deed: String, news: String) -> Quest {
         let xp = match kind {
             QuestKind::Deliver => 0,
             QuestKind::War => 900,
             _ => xp_for(tier),
         };
-        Quest { id: 0, kind, key, contact, giver, title, story, tier, xp, item: None, task, stage: QuestStage::Offered, deed, news, weight: 1.0 }
+        Quest { id: 0, kind, key, contact, giver, title, story, tier, xp, item: None, task, stage: QuestStage::Offered, deed, news, weight: 1.0, line: None }
     }
 
     /// The quests this person could give the player right now: what they want themselves first, then what their
@@ -594,7 +601,7 @@ impl Sim {
         (mine, duty)
     }
 
-    fn slay(&self, npc: NpcId, giver: QuestGiver, c: &Camp, live: &dyn Fn(Group) -> u32, title: String, story: String) -> Quest {
+    pub(crate) fn slay(&self, npc: NpcId, giver: QuestGiver, c: &Camp, live: &dyn Fn(Group) -> u32, title: String, story: String) -> Quest {
         let g = camp_group(c);
         let single = c.tier >= Tier::Expert;
         let deed = match (single, giver) {
@@ -618,7 +625,7 @@ impl Sim {
     }
 
     /// Where two factions' armies meet: dry, open ground between their nearest towns.
-    fn battlefield(&self, ours: FactionId, theirs: FactionId) -> Option<(DVec2, String)> {
+    pub(crate) fn battlefield(&self, ours: FactionId, theirs: FactionId) -> Option<(DVec2, String)> {
         let s = &self.society;
         let mut best: Option<(f64, SiteId, SiteId)> = None;
         for a in &s.faction(ours).sites {
@@ -648,7 +655,7 @@ impl Sim {
         None
     }
 
-    fn info(&self, q: &Quest, folk: &HashMap<u32, DVec2>) -> QuestInfo {
+    pub(crate) fn info(&self, q: &Quest, folk: &HashMap<u32, DVec2>) -> QuestInfo {
         let s = &self.society;
         let at = |p: DVec2| Some([p.x, p.y]);
         let (objective, target) = match (q.stage, &q.task) {
@@ -685,6 +692,7 @@ impl Sim {
             target,
             danger: q.tier as u8,
             reward,
+            line: self.line_label(&q.line),
         }
     }
 
@@ -700,11 +708,11 @@ impl Sim {
         self.outbox.push((client, ServerMsg::Journal { quests, story }));
     }
 
-    fn news(&mut self, client: ClientId, title: &str, news: impl Into<String>) {
+    pub(crate) fn news(&mut self, client: ClientId, title: &str, news: impl Into<String>) {
         self.outbox.push((client, ServerMsg::Event(GameEvent::Quest { title: title.to_string(), news: news.into() })));
     }
 
-    fn level_of(&self, client: ClientId) -> u32 {
+    pub(crate) fn level_of(&self, client: ClientId) -> u32 {
         self.players.get(&client).and_then(|e| self.world.get::<&Fighter>(*e).ok().map(|f| f.level)).unwrap_or(1)
     }
 
@@ -719,6 +727,8 @@ impl Sim {
             return Vec::new();
         }
         let (mine, duty) = self.candidates(npc, player, level);
+        // A questline's next chapter is always offered, besides one other duty (a call to war comes first).
+        let chapter = self.line_offer(&name, npc, player, level);
         let book = self.quests.books.entry(name.clone()).or_default();
         let taken = |q: &Quest| book.quests.iter().any(|x| x.key == q.key);
         // Each person brings up one concern of their own, the same one every time until it is dealt with (or
@@ -731,7 +741,10 @@ impl Sim {
         if let Some(k) = rng.weighted(&w).filter(|k| *k < open.len()) {
             picked.push(open[k].clone());
         }
-        if let Some(q) = duty.into_iter().find(|q| !taken(q) && !picked.iter().any(|p| p.key == q.key)) {
+        if let Some(q) = duty.into_iter().find(|q| !taken(q) && !picked.iter().any(|p| p.key == q.key) && chapter.as_ref().is_none_or(|c| c.key != q.key)) {
+            picked.push(q);
+        }
+        if let Some(q) = chapter.filter(|q| !picked.iter().any(|p| p.key == q.key)) {
             picked.push(q);
         }
         for q in &mut picked {
@@ -1002,6 +1015,9 @@ impl Sim {
         self.society.chronicle.push(Event::new(0, EventKind::Deed, actors, deed.clone()));
         if let Some(b) = self.quests.books.get_mut(&name) {
             b.story.push(deed);
+        }
+        if let Some((key, n)) = &q.line {
+            self.line_step(client, key, *n, &q.deed);
         }
         if let Some(&e) = self.players.get(&client) {
             if q.xp > 0 {
@@ -1334,5 +1350,82 @@ mod tests {
         let (_, news) = r.talk(entity);
         assert!(!news.is_empty());
         assert!(r.story().iter().any(|s| s.contains("tester")));
+    }
+
+    /// Does whatever a quest asks, the quick way.
+    fn complete(r: &mut Rig, id: u32) {
+        match r.task(id) {
+            Task::Clear { group, .. } => {
+                r.kill_group(group);
+                r.steps(3);
+            }
+            Task::Fetch { chest, pos, .. } => {
+                let chest = chest.expect("no chest placed");
+                let at = r.sim.world.query_mut::<(&crate::world::NetId, &Transform)>().into_iter().find(|(n, _)| n.0 == chest).map(|(_, t)| t.pos).unwrap_or(r.sim.ground(pos.x, pos.y));
+                r.goto(at + DVec3::new(1.0, 0.0, 0.0));
+                r.client.send(ClientMsg::Interact { entity: chest });
+                r.pump();
+            }
+            Task::Deliver { .. } => {
+                let target = r.journal().into_iter().find(|q| q.id == id).and_then(|q| q.target).expect("no recipient");
+                let to = r.nearest_person(target);
+                r.talk(to);
+            }
+            Task::Battle { field, .. } => {
+                r.goto(r.sim.ground(field.x - 30.0, field.y));
+                r.steps(2);
+                r.kill_group(Group::Army(id));
+                r.steps(3);
+            }
+        }
+    }
+
+    #[test]
+    fn a_guild_questline_runs_to_the_end() {
+        let mut r = Rig::new(3);
+        let cid = r.client_id();
+        let e = r.sim.players[&cid];
+        r.sim.world.get::<&mut Fighter>(e).unwrap().level = 20;
+        // Someone in town with a questline to give.
+        let people = r.people();
+        // A guild's or an order's line rather than the realm's (the war test covers factions).
+        let mut found = None;
+        for (entity, _, _) in &people {
+            let (offers, _) = r.talk(*entity);
+            if let Some(o) = offers.into_iter().find(|o| o.line.as_deref().is_some_and(|l| !l.starts_with("In the Service"))) {
+                found = Some((*entity, o));
+                break;
+            }
+        }
+        let (giver, mut offer) = found.expect("nobody offered a questline");
+        let line = offer.line.clone().unwrap();
+        eprintln!("line: {line}");
+        let mut chapters = 0;
+        let mut done = false;
+        for _ in 0..8 {
+            eprintln!("  [{}] {} | {} | {}", offer.kind.name(), offer.line.as_deref().unwrap_or(""), offer.title, offer.story);
+            // Take it in a fresh conversation (offers last until the next one).
+            let (offers, _) = r.talk(giver);
+            let o = offers.into_iter().find(|o| o.title == offer.title && o.line.is_some()).expect("the chapter was not offered again");
+            r.client.send(ClientMsg::AcceptQuest(o.id));
+            r.pump();
+            complete(&mut r, o.id);
+            r.inbox.clear();
+            let (offers, news) = r.talk(giver);
+            assert!(!news.is_empty() || r.journal().iter().any(|q| q.id == o.id && q.stage == QuestStage::Done), "chapter {} was not handed in", chapters + 1);
+            chapters += 1;
+            let finished = r.sim.quests.books["tester"].titles.len() == 1;
+            if finished {
+                done = true;
+                assert!(offers.iter().all(|x| x.line.as_deref().is_none_or(|l| !l.starts_with(line.split(" · ").next().unwrap()))), "the line goes on after its end");
+                break;
+            }
+            offer = offers.into_iter().find(|x| x.line.is_some()).expect("no next chapter after handing one in");
+            assert!(offer.line.as_ref().unwrap().starts_with(line.split(" · ").next().unwrap()), "a different line came next");
+        }
+        assert!(done, "the line never finished");
+        eprintln!("title: {:?} after {chapters} chapters; story: {:?}", r.sim.quests.books["tester"].titles, r.story());
+        assert!(chapters >= 2);
+        assert!(r.story().iter().any(|s| s.contains("was named")));
     }
 }

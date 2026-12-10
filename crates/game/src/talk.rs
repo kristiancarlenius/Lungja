@@ -318,6 +318,9 @@ impl Talker {
                                     }
                                 });
                             });
+                            if let Some(l) = &q.line {
+                                ui.label(RichText::new(l).size(13.0).color(crate::journal::GOLD.gamma_multiply(0.85)));
+                            }
                             ui.label(RichText::new(&q.story).size(15.0).color(TEXT.gamma_multiply(0.9)));
                             ui.label(RichText::new(format!("Danger: {}    Reward: {}", crate::journal::danger(q.danger).name(), q.reward)).size(13.0).color(TEXT.gamma_multiply(0.6)));
                         });

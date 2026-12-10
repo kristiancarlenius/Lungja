@@ -254,6 +254,21 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
 
 - Clean seams where built things meet the ground (2026-12-10). Roads, streets, the plaza, door footpaths, elven paths, orc yards and goblin mud are no longer separate meshes draped over the terrain (they had gaps, terrain poking through, flicker in the distance and wedges at bends). `worldgen::marks` collects them as segments and discs with a grid index, and each terrain vertex carries the frame of the two nearest marks: signed distance across and along a straight segment, which interpolates exactly across a triangle of any size. The shader paints them per pixel with antialiased edges (ragged for dirt, wheel ruts and a grassy hump on roads, darker border setts on paved streets), so they stay sharp at every level of detail. Terrain skirts take the color, material and marks of the ground they hang from and point their normals up, so cracks between detail levels no longer show as dark lines. Every blueprint part grows by its own 1 to 8 mm, so coplanar faces of different parts never fight and touching parts overlap. Town walls build their body, walkway and parapet as unbroken runs over pieces of equal height. The shader's thin lines (cracks, mortar, joints, seams, veins) are drawn with `aa_step`, never thinner than a pixel and fading as they shrink below it, which removes the dotted lines up close and crawling streaks far away. Sky light in the shade is toned halfway to grey so shaded ledges no longer paint blue stripes. LUNGJA_GALLERY=seams reviews streets, plaza, wall top, gate, bridge, a far view, an elven city, an orc camp and a goblin cove.
 
+- Questlines (2026-12-10), `crates/sim/src/questline.rs`.
+  - Every organization (not cults or hidden ones) and every faction has a questline of four chapters, shaped by what the group wants:
+    - sworn to destroy a camp: carry the summons, steal the enemy's orders, clear the camp, a champion's deed;
+    - after a relic: an old map from a crypt, take it to the order's scholar, the relic, then the cult that wants it;
+    - traders: ledgers, bandits on the roads, stolen goods, a charter for the ruler;
+    - soldiers and lawmen: bandits, a goblin cove, an orc stronghold, the worst beast near home;
+    - faiths, scholars and others: word, an old map, the restless dead, a champion's deed;
+    - factions: a trouble near home, a sealed letter, an orc stronghold, then their war (or a champion's deed).
+  - Each chapter's target is chosen when it is offered, from the world as it is then; a chapter that cannot be met (no one to carry word to, nothing of that kind left) is skipped.
+  - Handing a chapter in to whoever gave it opens the next, offered in the same conversation, and its story starts from the last deed ("You cleared Grim Hollow for the Free Wolves. Now Liaa has more for you...").
+  - Members of an organization give its chapters. Rulers, town leaders, soldiers and lawmen give their faction's.
+  - A person offers the next chapter besides their own concern and one other duty (a call to war first).
+  - Finishing a line names the player to the group's second highest rank (Lieutenant of the Free Wolves, Champion of Crown of Fengate). It also raises the group's opinion of them, and is told in the chronicle and the journal's Story tab.
+  - The journal and the dialog box show each chapter's line and part ("Steel and Oath · part 2 of 4").
+  - Progress is saved with the book. Tested by playing a guild line and a faction line to the end.
 - Weather (2026-12-10), `worldgen::weather`.
   - Fronts of cloud and rain drift across the land with a slowly veering wind, building and breaking up over about 15 minutes. Badlands and steppe are drier, swamps and forests wetter.
   - Weather is a pure function of the seed, the place and the host's clock (the snapshot tick), so every player sees the same sky with nothing sent. At any one place it rains about 13% of the time (tested).
