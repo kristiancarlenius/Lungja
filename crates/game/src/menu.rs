@@ -526,6 +526,18 @@ fn settings(ui: &mut egui::Ui, cfg: &mut Config, eng: &mut Engine, k: f32, world
             eng.renderer.set_vsync(eng.settings.vsync);
         }
         ui.end_row();
+        ui.label("Surfaces");
+        let names = ["Painted", "Photo textures", "Pixel art"];
+        let before = eng.settings.textures.min(2);
+        egui::ComboBox::from_id_salt("surfaces").selected_text(names[before as usize]).show_ui(ui, |ui| {
+            for (k, name) in names.iter().enumerate() {
+                ui.selectable_value(&mut eng.settings.textures, k as u32, *name);
+            }
+        });
+        if eng.settings.textures != before {
+            eng.renderer.texture_style = eng.settings.textures;
+        }
+        ui.end_row();
         ui.label("Fullscreen");
         let mut full = eng.settings.fullscreen;
         if ui.checkbox(&mut full, "").changed() {

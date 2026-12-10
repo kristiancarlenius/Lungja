@@ -159,6 +159,14 @@ pub struct Renderer {
     globals_buf: wgpu::Buffer,
     globals_bg: wgpu::BindGroup,
     shadow_bg: wgpu::BindGroup,
+    shadow_layout: wgpu::BindGroupLayout,
+    shadow_sampler: wgpu::Sampler,
+    tex_sampler: wgpu::Sampler,
+    pixel_sampler: wgpu::Sampler,
+    tex_view: wgpu::TextureView,
+    tex_table: wgpu::Buffer,
+    /// How materials are drawn: 0 painted in the shader, 1 photo textures, 2 pixel art.
+    pub texture_style: u32,
     mesh_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
@@ -316,16 +324,64 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
             ],
         });
-        let shadow_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shadow"),
-            layout: &shadow_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&shadow_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&shadow_sampler) },
-            ],
+        let tex_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("materials"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
         });
+        let pixel_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("materials, pixel art"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let (tex_view, table) = crate::textures::upload(&device, &queue, &[], &[]);
+        let tex_table = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("material texture table"),
+            size: std::mem::size_of::<crate::textures::Table>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&tex_table, 0, bytemuck::cast_slice(&table));
+        let shadow_bg = Self::make_shadow_bg(&device, &shadow_layout, &shadow_view, &shadow_sampler, &tex_view, &tex_sampler, &pixel_sampler, &tex_table);
 
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("main"),
@@ -465,6 +521,13 @@ impl Renderer {
             globals_buf,
             globals_bg,
             shadow_bg,
+            shadow_layout,
+            shadow_sampler,
+            tex_sampler,
+            pixel_sampler,
+            tex_view,
+            tex_table,
+            texture_style: 0,
             mesh_pipeline,
             sky_pipeline,
             water_pipeline,
@@ -496,6 +559,39 @@ impl Renderer {
             capture: None,
             can_capture,
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_shadow_bg(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        shadow: &wgpu::TextureView,
+        shadow_sampler: &wgpu::Sampler,
+        tex: &wgpu::TextureView,
+        tex_sampler: &wgpu::Sampler,
+        pixel_sampler: &wgpu::Sampler,
+        table: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow and materials"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(shadow) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(shadow_sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(tex) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(tex_sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(pixel_sampler) },
+                wgpu::BindGroupEntry { binding: 5, resource: table.as_entire_binding() },
+            ],
+        })
+    }
+
+    /// Replaces the material textures (see `textures`).
+    pub fn set_material_textures(&mut self, layers: &[crate::textures::Layer], materials: &[crate::textures::Material]) {
+        let (view, table) = crate::textures::upload(&self.device, &self.queue, layers, materials);
+        self.queue.write_buffer(&self.tex_table, 0, bytemuck::cast_slice(&table));
+        self.tex_view = view;
+        self.shadow_bg = Self::make_shadow_bg(&self.device, &self.shadow_layout, &self.shadow_view, &self.shadow_sampler, &self.tex_view, &self.tex_sampler, &self.pixel_sampler, &self.tex_table);
     }
 
     fn make_joints(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, cap: usize) -> (wgpu::Buffer, wgpu::BindGroup) {
@@ -796,7 +892,7 @@ impl Renderer {
             horizon: l.horizon.extend(0.0).into(),
             ground: l.ground.extend(0.0).into(),
             fog: [l.fog_density, l.ambient, 0.0, 0.0],
-            params: [self.started.elapsed().as_secs_f32(), count as f32, l.outdoor_lights, 0.0],
+            params: [self.started.elapsed().as_secs_f32(), count as f32, l.outdoor_lights, self.texture_style as f32],
             camera: [camera.pos.x as f32, camera.pos.y as f32, camera.pos.z as f32, 0.0],
             light_pos,
             light_col,

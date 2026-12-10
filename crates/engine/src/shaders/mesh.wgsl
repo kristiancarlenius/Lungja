@@ -21,6 +21,20 @@ struct Globals {
 @group(1) @binding(0) var shadow_map: texture_depth_2d;
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
 
+/// Photo textures for materials (see engine::textures): per material its first layer (or -1), how many, how they are laid
+/// and how much of the photos' own hue to keep; then per layer its average color and tile size in meters.
+struct TexTable {
+    mat: array<vec4<f32>, 32>,
+    layer: array<vec4<f32>, 96>,
+};
+@group(1) @binding(2) var mat_tex: texture_2d_array<f32>;
+@group(1) @binding(3) var mat_sampler: sampler;
+@group(1) @binding(4) var pixel_sampler: sampler;
+@group(1) @binding(5) var<uniform> tex_table: TexTable;
+const TEX_SIZE: f32 = 1024.0;
+/// Texels per meter in the pixel art style.
+const PIXELS_PER_M: f32 = 16.0;
+
 struct VsIn {
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -47,6 +61,8 @@ struct VsOut {
     @location(6) lnormal: vec3<f32>,
     @location(7) mark: vec4<f32>,
     @location(8) mark2: vec4<f32>,
+    /// 0 to 1, the same over one placed object: picks its bricks, planks or roof tiles.
+    @location(9) @interpolate(flat) seed: f32,
 };
 
 fn model_of(v: VsIn) -> mat4x4<f32> {
@@ -102,7 +118,13 @@ fn vs_main(v: VsIn) -> VsOut {
     o.lnormal = v.normal;
     o.mark = v.mark;
     o.mark2 = v.mark2;
+    o.seed = object_seed(v.m3.xyz);
     return o;
+}
+
+/// From where an object stands (its model's translation, relative to the camera).
+fn object_seed(t: vec3<f32>) -> f32 {
+    return hash3(floor((t + g.camera.xyz) * 0.5) + vec3<f32>(0.31, 0.17, 0.73));
 }
 
 /// Rain and snow: a box of drops around the camera, each falling through it and wrapping around, anchored to the
@@ -134,9 +156,10 @@ fn vs_precip(v: VsIn) -> VsOut {
     let speed = select(8.5, 1.1, snow) * (0.85 + 0.3 * fract(r * 13.7));
     var p = v.pos * size + vec3<f32>(r * 37.0, 0.0, r * 91.0);
     p.y -= t * speed;
-    p.x += t * wind.x * select(0.6, 0.8, snow);
-    p.z += t * wind.y * select(0.6, 0.8, snow);
+    // Rain falls straight down; snow drifts with the wind.
     if (snow) {
+        p.x += t * wind.x * 0.8;
+        p.z += t * wind.y * 0.8;
         p.x += sin(t * 1.3 + r * 40.0) * 0.5;
         p.z += cos(t * 1.1 + r * 30.0) * 0.5;
     }
@@ -151,9 +174,9 @@ fn vs_precip(v: VsIn) -> VsOut {
         let up = cross(to_cam, right);
         off = (right * corner.x + up * corner.y) * 0.03;
     } else {
-        // A streak along the way it falls, turned to face you.
-        let fall = normalize(vec3<f32>(wind.x * 0.6, -speed, wind.y * 0.6));
-        let right = normalize(cross(fall, to_cam));
+        // A vertical streak, turned to face you.
+        let fall = vec3<f32>(0.0, -1.0, 0.0);
+        let right = normalize(cross(fall, to_cam) + vec3<f32>(0.0001, 0.0, 0.0));
         off = right * corner.x * 0.011 + fall * corner.y * 0.32;
     }
     let pos = rel + off;
@@ -221,6 +244,7 @@ fn vs_skin(v: SkinIn) -> VsOut {
     o.local = posed.xyz;
     o.material = v.material;
     o.lnormal = (skin * vec4<f32>(v.normal, 0.0)).xyz;
+    o.seed = object_seed(v.m3.xyz);
     o.mark = vec4<f32>(0.0);
     o.mark2 = vec4<f32>(0.0);
     return o;
@@ -787,6 +811,255 @@ fn overlays(s_in: Surf, flags: u32, world: vec3<f32>, n: vec3<f32>) -> Surf {
     return s;
 }
 
+/// Screen derivatives of the world and model positions, taken up front where control flow is still uniform.
+struct Grads {
+    wx: vec3<f32>,
+    wy: vec3<f32>,
+    lx: vec3<f32>,
+    ly: vec3<f32>,
+};
+
+fn is_ground(mat: u32) -> bool {
+    return mat <= 6u || mat == 17u || mat == 19u || mat == 26u;
+}
+
+/// One texture lookup, `uv` in repeats. The pixel art style reads a coarse mip without filtering, so texels show as
+/// square pixels.
+fn tex_at(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, tile: f32) -> vec3<f32> {
+    if (g.params.w > 1.5) {
+        let natural = log2(max(max(length(dx), length(dy)) * TEX_SIZE, 1.0));
+        let coarse = clamp(round(log2(TEX_SIZE / (PIXELS_PER_M * tile))), 0.0, 10.0);
+        return textureSampleLevel(mat_tex, pixel_sampler, uv, layer, max(coarse, ceil(natural))).rgb;
+    }
+    return textureSampleGrad(mat_tex, mat_sampler, uv, layer, dx, dy).rgb;
+}
+
+fn hex_corner(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, tile: f32, v: vec2<f32>, turn: bool) -> vec3<f32> {
+    let shift = vec2<f32>(hash2(v + 0.37), hash2(v + 9.13));
+    var r = mat2x2<f32>(1.0, 0.0, 0.0, 1.0);
+    if (turn) {
+        let a = hash2(v + 4.71) * 6.2831853;
+        r = mat2x2<f32>(cos(a), sin(a), -sin(a), cos(a));
+    }
+    return tex_at(layer, r * uv + shift, r * dx, r * dy, tile);
+}
+
+/// Hex tiling: the plane split into hexagons a little under a repeat across, each with its own shift (and turn) of
+/// the texture, blended at their edges, so the repeat never lines up into a grid.
+fn hex_tex(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, tile: f32, turn: bool) -> vec3<f32> {
+    let p = uv * 1.6;
+    let sk = vec2<f32>(p.x - 0.57735027 * p.y, 1.15470054 * p.y);
+    let b = floor(sk);
+    let f = fract(sk);
+    let z = 1.0 - f.x - f.y;
+    var w: vec3<f32>;
+    var v1: vec2<f32>;
+    var v2: vec2<f32>;
+    var v3: vec2<f32>;
+    if (z > 0.0) {
+        w = vec3<f32>(z, f.y, f.x);
+        v1 = b;
+        v2 = b + vec2<f32>(0.0, 1.0);
+        v3 = b + vec2<f32>(1.0, 0.0);
+    } else {
+        w = vec3<f32>(-z, 1.0 - f.y, 1.0 - f.x);
+        v1 = b + vec2<f32>(1.0, 1.0);
+        v2 = b + vec2<f32>(1.0, 0.0);
+        v3 = b + vec2<f32>(0.0, 1.0);
+    }
+    w = pow(w, vec3<f32>(6.0));
+    w /= w.x + w.y + w.z;
+    var c = vec3<f32>(0.0);
+    if (w.x > 0.01) {
+        c += hex_corner(layer, uv, dx, dy, tile, v1, turn) * w.x;
+    }
+    if (w.y > 0.01) {
+        c += hex_corner(layer, uv, dx, dy, tile, v2, turn) * w.y;
+    }
+    if (w.z > 0.01) {
+        c += hex_corner(layer, uv, dx, dy, tile, v3, turn) * w.z;
+    }
+    return c / max(w.x * f32(w.x > 0.01) + w.y * f32(w.y > 0.01) + w.z * f32(w.z > 0.01), 1e-4);
+}
+
+/// One layer over a plane: `uv` in meters with its screen derivatives.
+fn plane_tex(layer: i32, lay: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, far: bool) -> vec3<f32> {
+    let tile = tex_table.layer[layer].w;
+    if (lay >= 2u || far) {
+        return tex_at(layer, uv / tile, dx / tile, dy / tile, tile);
+    }
+    return hex_tex(layer, uv / tile, dx / tile, dy / tile, tile, lay == 0u);
+}
+
+/// One layer over a surface. `how`: 0 the ground from above (world), 1 world blended from three sides (cliffs),
+/// 2 model space blended from three sides (roofs), 3 model space along the face (walls, furniture, bodies).
+fn layer_tex(layer: i32, lay: u32, how: u32, world: vec3<f32>, local: vec3<f32>, n: vec3<f32>, ln: vec3<f32>, d: Grads, far: bool) -> vec3<f32> {
+    let down = vec2<f32>(1.0, -1.0);
+    if (how == 0u) {
+        return plane_tex(layer, lay, world.xz, d.wx.xz, d.wy.xz, far);
+    }
+    if (how == 1u || how == 2u) {
+        var p = world;
+        var px = d.wx;
+        var py = d.wy;
+        var nn = n;
+        if (how == 2u) {
+            p = local;
+            px = d.lx;
+            py = d.ly;
+            nn = ln;
+        }
+        var w = pow(abs(nn), vec3<f32>(4.0));
+        w /= w.x + w.y + w.z;
+        var c = vec3<f32>(0.0);
+        if (w.x > 0.02) {
+            c += plane_tex(layer, lay, p.zy * down, px.zy * down, py.zy * down, far) * w.x;
+        }
+        if (w.y > 0.02) {
+            c += plane_tex(layer, lay, p.xz, px.xz, py.xz, far) * w.y;
+        }
+        if (w.z > 0.02) {
+            c += plane_tex(layer, lay, p.xy * down, px.xy * down, py.xy * down, far) * w.z;
+        }
+        return c / max(w.x * f32(w.x > 0.02) + w.y * f32(w.y > 0.02) + w.z * f32(w.z > 0.02), 1e-4);
+    }
+    var flip = vec2<f32>(1.0, 1.0);
+    if (abs(ln.y) <= 0.7) {
+        flip.y = -1.0;
+    }
+    return plane_tex(layer, lay, planar(local, ln) * flip, planar(d.lx, ln) * flip, planar(d.ly, ln) * flip, far);
+}
+
+/// A material drawn from its photos. Ground and other natural surfaces take patches of each of their photos,
+/// meeting along the photos' own bumps rather than a soft fade; built things take one photo per object. The photos'
+/// light and dark is laid over the game's color for the surface, keeping as much of their own hue as the material
+/// asks for, with a broad wash of lighter and darker over it all so no two stretches look alike.
+fn photo(mat_in: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec3<f32>, ln: vec3<f32>, d: Grads, seed: f32, dist: f32) -> Surf {
+    var mat = mat_in;
+    if (mat == 26u) {
+        mat = 1u;
+    }
+    let entry = tex_table.mat[mat];
+    let first = i32(entry.x);
+    let count = i32(entry.y);
+    let lay = u32(entry.z + 0.5);
+    var hue = entry.w;
+    if (mat_in == 26u) {
+        hue = 0.0;
+    }
+    var how = 3u;
+    if (is_ground(mat)) {
+        how = select(0u, 1u, mat == 6u && abs(n.y) < 0.85);
+    } else if (mat == 10u || mat == 11u) {
+        how = 2u;
+    }
+    let far = dist > 110.0;
+
+    var i0 = 0;
+    var i1 = 0;
+    var t = 0.0;
+    if (lay >= 2u) {
+        var span = count;
+        var start = 0;
+        if (lay == 3u && count >= 2) {
+            span = count / 2;
+            if (base.r > base.b * 1.35 && base.r > base.g * 1.15) {
+                start = span;
+            }
+        }
+        i0 = start + min(i32(fract(seed * 7.31 + f32(mat) * 0.137) * f32(span)), span - 1);
+        i1 = i0;
+    } else if (count > 1) {
+        var q = world.xz;
+        if (abs(n.y) < 0.7 && how != 0u) {
+            q = vec2<f32>(world.x + world.z, world.y);
+        }
+        q = q / 11.0 + vec2<f32>(f32(mat) * 17.3, f32(mat) * 5.1);
+        q += (vec2<f32>(vnoise(q * 0.7 + 3.1), vnoise(q * 0.7 + 8.4)) - 0.5) * 1.6;
+        let x = clamp((fbm(q) - 0.3) / 0.4, 0.0, 0.9999) * f32(count);
+        i0 = i32(floor(x));
+        i1 = min(i0 + 1, count - 1);
+        t = smoothstep(0.78, 1.0, fract(x)) * f32(i1 != i0);
+    }
+    let l0 = first + i0;
+    let l1 = first + i1;
+    var c = layer_tex(l0, lay, how, world, local, n, ln, d, far);
+    var m = tex_table.layer[l0].xyz;
+    var tile = tex_table.layer[l0].w;
+    if (t > 0.001) {
+        let c1 = layer_tex(l1, lay, how, world, local, n, ln, d, far);
+        let m1 = tex_table.layer[l1].xyz;
+        // Height blend: the taller of the two (by its brightness against its average) wins near the seam.
+        let a = (1.0 - t) + (luma(c) / max(luma(m), 0.01)) * 0.5;
+        let b = t + (luma(c1) / max(luma(m1), 0.01)) * 0.5;
+        let top = max(a, b) - 0.18;
+        let wa = max(a - top, 0.0);
+        let wb = max(b - top, 0.0);
+        let k = wb / max(wa + wb, 1e-4);
+        c = mix(c, c1, k);
+        m = mix(m, m1, k);
+        tile = mix(tile, tex_table.layer[l1].w, k);
+    }
+    m = max(m, vec3<f32>(0.01));
+    let rel = c / m;
+    var s: Surf;
+    s.color = mix(rel * base, c * (luma(base) / luma(m)), hue);
+    // Broad, slow changes in tone: damp and dry ground, sun-bleached and grimy walls.
+    var wash = world.xz;
+    if (abs(n.y) < 0.7) {
+        wash = vec2<f32>(world.x + world.z, world.y * 1.7);
+    }
+    let broad = fbm(wash / 37.0 + vec2<f32>(seed * 9.0)) - 0.5;
+    let mid = vnoise(wash / 6.0 + vec2<f32>(f32(mat) * 3.3)) - 0.5;
+    s.color *= 1.0 + broad * 0.32 + mid * 0.1 + (seed - 0.5) * 0.1 * f32(lay >= 2u);
+    s.spec = 0.0;
+    if (mat == 4u) {
+        s.spec = 0.25;
+    } else if (mat == 5u) {
+        s.spec = 0.35;
+    } else if (mat == 13u) {
+        s.spec = 0.45;
+    } else if (mat == 22u || mat == 30u) {
+        s.spec = 0.15;
+    }
+    s.glow = vec3<f32>(0.0);
+    s.h = (luma(c) / luma(m) - 1.0) * 0.012 * min(tile, 3.0);
+    return s;
+}
+
+fn snap(p: vec3<f32>) -> vec3<f32> {
+    return (floor(p * PIXELS_PER_M) + 0.5) / PIXELS_PER_M;
+}
+
+/// A surface in the chosen style: painted by `surface`, from a photo texture, or as pixel art.
+fn shade(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec3<f32>, ln: vec3<f32>, far: f32, px: f32, d: Grads, seed: f32, dist: f32) -> Surf {
+    let style = g.params.w;
+    let slot = select(mat, 1u, mat == 26u);
+    if (style > 0.5 && slot < 32u && tex_table.mat[slot].x >= 0.0) {
+        return photo(mat, base, world, local, n, ln, d, seed, dist);
+    }
+    if (style > 1.5) {
+        return surface(mat, base, snap(world), snap(local), n, ln, far, max(px, 1.0 / PIXELS_PER_M));
+    }
+    return surface(mat, base, world, local, n, ln, far, px);
+}
+
+/// The photo style's grade: less saturated, as daylight looks next to photographed surfaces.
+fn grade(c: vec3<f32>) -> vec3<f32> {
+    if (g.params.w < 0.5 || g.params.w > 1.5) {
+        return c;
+    }
+    return mix(vec3<f32>(luma(c)), c, 0.75);
+}
+
+/// Fewer shades per channel, for the pixel art style.
+fn posterize(c: vec3<f32>) -> vec3<f32> {
+    if (g.params.w < 1.5) {
+        return c;
+    }
+    return pow(round(pow(c, vec3<f32>(1.0 / 2.2)) * 18.0) / 18.0, vec3<f32>(2.2));
+}
+
 /// Tilts a face's normal by the slope of a height field over it, from screen space derivatives (the surface
 /// gradient method), so carved and raised detail catches the light. Must run in uniform control flow.
 fn bump(n: vec3<f32>, p: vec3<f32>, h: f32) -> vec3<f32> {
@@ -873,7 +1146,12 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     let aa1 = fwidth(i.mark.x) + fwidth(i.mark.y);
     let px = max(length(fwidth(world)), 1e-4);
     let aa2 = fwidth(i.mark2.x) + fwidth(i.mark2.y);
-    var surf = surface(m & 31u, i.color, world, i.local, flat_n, normalize(i.lnormal), smoothstep(12.0, 60.0, dist), px);
+    var d: Grads;
+    d.wx = dpdx(world);
+    d.wy = dpdy(world);
+    d.lx = dpdx(i.local);
+    d.ly = dpdy(i.local);
+    var surf = shade(m & 31u, i.color, world, i.local, flat_n, normalize(i.lnormal), smoothstep(12.0, 60.0, dist), px, d, i.seed, dist);
     surf = overlays(surf, m >> 5u, world, flat_n);
     // Roads, paths, plazas and yards painted onto the ground: the two nearest, the stronger one on top.
     var mk = ground_mark(i.mark, world, aa1);
@@ -882,11 +1160,12 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
         mk = mk2;
     }
     if (mk.cover > 0.001) {
-        let ms = surface(mk.material, mk.color, world, i.local, flat_n, normalize(i.lnormal), smoothstep(12.0, 60.0, dist), px);
+        let ms = shade(mk.material, mk.color, world, i.local, flat_n, normalize(i.lnormal), smoothstep(12.0, 60.0, dist), px, d, i.seed, dist);
         surf.color = mix(surf.color, ms.color, mk.cover);
         surf.spec = mix(surf.spec, ms.spec, mk.cover);
         surf.h = mix(surf.h, ms.h, mk.cover);
     }
+    surf.color = posterize(surf.color);
     // Relief fades out with distance, where it would only shimmer.
     let relief = surf.h * (1.0 - smoothstep(30.0, 75.0, dist));
     let n = bump(flat_n, i.rel, relief);
@@ -920,7 +1199,7 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
         }
         c = apply_fog(i.color * bright, i.rel);
     }
-    return vec4<f32>(c, 1.0);
+    return vec4<f32>(grade(c), 1.0);
 }
 
 /// Water. Vertex color carries the flow direction (red and green, 0.5 is still) and closeness to the shore (blue).
@@ -968,7 +1247,7 @@ fn fs_water(i: VsOut) -> @location(0) vec4<f32> {
     c = mix(c, vec3<f32>(0.9, 0.94, 0.95) * (g.sun_color.rgb * 0.6 + g.zenith.rgb * g.fog.y * 1.5), clamp(foam, 0.0, 1.0) * 0.85);
     c = apply_fog(c, i.rel);
     let alpha = mix(mix(0.78, 0.55, shore), 1.0, fresnel);
-    return vec4<f32>(c, alpha);
+    return vec4<f32>(grade(c), alpha);
 }
 
 struct SkyOut {
@@ -993,5 +1272,5 @@ fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
     var c = sky_color(dir);
     let s = dot(dir, g.sun_dir.xyz);
     c += g.sun_color.rgb * smoothstep(0.9994, 0.9997, s) * 4.0;
-    return vec4<f32>(c, 1.0);
+    return vec4<f32>(grade(c), 1.0);
 }

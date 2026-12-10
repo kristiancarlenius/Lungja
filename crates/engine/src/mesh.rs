@@ -57,6 +57,13 @@ pub mod material {
     pub const SWAY: f32 = 26.0;
     /// A flame: licks and flickers. `mark` is (how far up the flame, a phase 0 to 1, the flame's height in meters).
     pub const FLAME: f32 = 27.0;
+    /// Fur and hair.
+    pub const FUR: f32 = 28.0;
+    /// Bone, teeth, horn and tusk.
+    pub const BONE: f32 = 29.0;
+    /// Fired clay: pots, jugs, plates.
+    pub const CERAMIC: f32 = 30.0;
+    pub const SKIN: f32 = 31.0;
     /// Overlay: moss on top of the base material.
     pub const MOSS: f32 = 32.0;
     /// Overlay: snow on top of the base material.

@@ -154,7 +154,9 @@ fn yaw_toward(dir: DVec3) -> f32 {
 }
 
 impl GameApp {
-    pub fn new(_eng: &mut Engine, cfg: Config) -> Self {
+    pub fn new(eng: &mut Engine, cfg: Config) -> Self {
+        crate::textures::load(&mut eng.renderer);
+        eng.renderer.texture_style = std::env::var("LUNGJA_TEXTURES").ok().and_then(|v| v.parse().ok()).unwrap_or(cfg.graphics.textures).min(2);
         Self {
             cfg,
             phase: Phase::Menu(crate::menu::Screen::Main),
@@ -215,6 +217,7 @@ impl GameApp {
         use crate::capture::Step;
         use crate::menu::{Draft, Screen};
         match step {
+            Step::Textures(style) => eng.renderer.texture_style = style,
             Step::NewGame => self.phase = Phase::Menu(Screen::Character(Draft::default())),
             Step::Character { race, height } => {
                 if let Phase::Menu(Screen::Character(d)) = &mut self.phase {

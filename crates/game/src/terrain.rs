@@ -395,9 +395,12 @@ fn ground_surface(world: &WorldMap, pal: &[Vec3], x: f64, z: f64, y: f32, normal
         c = rgb(0xf2f5f8);
         m = mat::SNOW_GROUND;
     }
-    if world.water_at(x, z).is_some_and(|w| y < w + 0.3) {
-        c = c.lerp(rgb(0x8c7d5a), 0.7);
-        m = mat::DIRT;
+    if let Some(w) = world.water_level(x, z) {
+        // Wet ground eases in toward the waterline.
+        c = c.lerp(rgb(0x8c7d5a), 0.7 * smoothstep(w + 0.45, w + 0.05, y));
+        if y < w + 0.15 {
+            m = mat::DIRT;
+        }
     }
     if y < 1.5 {
         c = c.lerp(rgb(0xd8c890), smoothstep(1.5, 0.3, y));

@@ -87,14 +87,15 @@ pub struct Roof {
 }
 
 impl Roof {
-    /// World height of the underside and top surface above a point, if covered.
+    /// World height of the underside (a flat ceiling, if the roof has one) and top surface above a point, if covered.
     fn surfaces(&self, x: f64, z: f64) -> Option<(f64, f64)> {
         let d = Vec2::new((x - self.origin.x) as f32, (z - self.origin.z) as f32);
         let (s, c) = self.yaw.sin_cos();
         let (lx, lz) = (d.x * c - d.y * s, d.x * s + d.y * c);
         self.spec.underside(lx, lz).map(|u| {
-            let under = self.origin.y + u as f64;
-            (under, under + self.spec.thickness as f64 + 0.1)
+            let slope = self.origin.y + u as f64;
+            let under = self.spec.ceiling.map_or(slope, |h| self.origin.y + h as f64);
+            (under, slope + self.spec.thickness as f64 + 0.1)
         })
     }
 }
@@ -486,9 +487,42 @@ mod tests {
 
     #[test]
     fn roof_underside_peaks_at_ridge() {
-        let spec = RoofSpec { ridge_x: true, half_len: 5.0, half_span: 4.0, eave: 3.0, rise: 3.0, overhang: 0.5, thickness: 0.3, hip: false };
+        let spec = RoofSpec { ridge_x: true, half_len: 5.0, half_span: 4.0, eave: 3.0, rise: 3.0, overhang: 0.5, thickness: 0.3, hip: false, ceiling: None };
         assert_eq!(spec.underside(0.0, 0.0), Some(6.0));
         assert_eq!(spec.underside(0.0, 4.0), Some(3.0));
         assert!(spec.underside(0.0, 5.0).is_none());
     }
+
+    #[test]
+    fn jumping_from_tables_stays_under_ceilings() {
+        let map = worldgen::generate(worldgen::WorldConfig { seed: 3, size: 4096.0, ..Default::default() }, &|_, _| {});
+        let col = Colliders::for_world(&map);
+        let mut checked = 0;
+        for b in map.settlements.iter().flat_map(|t| &t.buildings) {
+            let bp = blueprint::building(b);
+            let rot = Quat::from_rotation_y(b.yaw);
+            for part in bp.parts.iter().filter(|p| matches!(p.prop, Some(blueprint::PropShape::Table { .. }))) {
+                let half = part.shape.collision_half().unwrap();
+                let top = b.pos + (rot * (part.pos + Vec3::Y * half.y)).as_dvec3();
+                let (mut boxes, mut roofs) = (Vec::new(), Vec::new());
+                col.near(top, &mut boxes, &mut roofs);
+                let flat = roofs.iter().filter(|r| r.surfaces(top.x, top.z).is_some()).filter_map(|r| r.spec.ceiling.map(|h| r.origin.y + h as f64));
+                let Some(ceiling) = flat.filter(|&u| u > top.y).reduce(f64::min) else { continue };
+                for dir in 0..8 {
+                    let a = dir as f32 * std::f32::consts::FRAC_PI_4;
+                    let mut c = Controller::new(top);
+                    for f in 0..120 {
+                        let wish = if f < 8 { Vec3::ZERO } else { Vec3::new(a.cos(), 0.0, a.sin()) };
+                        c.update(&map, &col, &[], &MoveInput { wish, jump: true }, 1.0 / 60.0);
+                        if c.feet.distance(top) < 1.5 {
+                            assert!(c.feet.y + c.height <= ceiling + 0.01, "{:?}: head {:.2} m above the ceiling", b.kind, c.feet.y + c.height - ceiling);
+                        }
+                    }
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 10, "only {checked} tables under a roof");
+    }
 }
+

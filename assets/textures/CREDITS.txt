@@ -1,0 +1,63 @@
+Material textures, all CC0 (public domain), from Poly Haven (https://polyhaven.com) and ambientCG (https://ambientcg.com).
+
+plain_1.jpg            plastered_wall_04        Poly Haven  Rob Tuytel
+grass_1.jpg            Grass004                 ambientCG   ambientCG
+grass_2.jpg            Grass001                 ambientCG   ambientCG
+grass_3.jpg            leafy_grass              Poly Haven  Charlotte Baglioni
+grass_4.jpg            Ground037                ambientCG   ambientCG
+dirt_1.jpg             forest_ground_04         Poly Haven  Rob Tuytel, Rico Cilliers
+dirt_2.jpg             dirt                     Poly Haven  Charlotte Baglioni
+dirt_3.jpg             forrest_ground_03        Poly Haven  Rob Tuytel
+sand_1.jpg             coast_sand_01            Poly Haven  Rob Tuytel
+sand_2.jpg             coast_sand_02            Poly Haven  Rob Tuytel
+sand_3.jpg             sand_01                  Poly Haven  Rob Tuytel
+snow_1.jpg             snow_02                  Poly Haven  Rob Tuytel
+snow_2.jpg             snow_01                  Poly Haven  Rob Tuytel
+snow_3.jpg             snow_03                  Poly Haven  Rob Tuytel
+swamp_1.jpg            brown_mud_02             Poly Haven  Rob Tuytel
+swamp_2.jpg            mud_forest               Poly Haven  eye-candy.xyz
+rock_1.jpg             rock_face_03             Poly Haven  Dario Barresi, Rico Cilliers
+rock_2.jpg             rock_face                Poly Haven  Greg Zaal, Dario Barresi
+bricks_1.jpg           castle_brick_01          Poly Haven  Rob Tuytel
+bricks_2.jpg           castle_brick_02_red      Poly Haven  Rob Tuytel
+bricks_3.jpg           brick_wall_02            Poly Haven  Dimitrios Savva
+stone_wall_1.jpg       castle_wall_varriation   Poly Haven  Rob Tuytel
+stone_wall_2.jpg       stone_wall               Poly Haven  Dario Barresi, Charlotte Baglioni
+stone_wall_3.jpg       old_stone_wall           Poly Haven  Charlotte Baglioni
+wood_1.jpg             brown_planks_05          Poly Haven  Rob Tuytel
+wood_2.jpg             weathered_planks         Poly Haven  Dario Barresi, Dimitrios Savva
+wood_3.jpg             wood_plank_wall          Poly Haven  Dimitrios Savva
+wood_4.jpg             brown_planks_07          Poly Haven  Rob Tuytel
+thatch_1.jpg           thatch_roof_angled       Poly Haven  Rob Tuytel, Dimitrios Savva
+thatch_2.jpg           reed_roof_04             Poly Haven  Rob Tuytel
+slate_1.jpg            roof_slates_02           Poly Haven  Rob Tuytel
+slate_2.jpg            roof_slates_03           Poly Haven  Rob Tuytel
+slate_3.jpg            clay_roof_tiles          Poly Haven  Amal Kumar
+slate_4.jpg            clay_roof_tiles_02       Poly Haven  Amal Kumar
+cloth_1.jpg            rough_linen              Poly Haven  colormass, Rico Cilliers
+cloth_2.jpg            Fabric036                ambientCG   ambientCG
+cloth_3.jpg            Fabric061                ambientCG   ambientCG
+metal_1.jpg            Metal046A                ambientCG   ambientCG
+metal_2.jpg            Metal049A                ambientCG   ambientCG
+metal_3.jpg            Metal055A                ambientCG   ambientCG
+bark_1.jpg             bark_brown_02            Poly Haven  Rob Tuytel
+bark_2.jpg             bark_brown_01            Poly Haven  Rob Tuytel
+bark_3.jpg             pine_bark                Poly Haven  Dimitrios Savva
+leaves_1.jpg           forest_leaves_03         Poly Haven  Rob Tuytel, Dimitrios Savva
+moss_ground_1.jpg      forrest_ground_01        Poly Haven  Rob Tuytel
+moss_ground_2.jpg      Ground037                ambientCG   ambientCG
+plaster_1.jpg          plaster_grey_04          Poly Haven  Rob Tuytel
+plaster_2.jpg          plastered_wall_04        Poly Haven  Rob Tuytel
+plaster_3.jpg          worn_mossy_plasterwall   Poly Haven  Amal Kumar
+cobble_1.jpg           cobblestone_floor_08     Poly Haven  Rob Tuytel
+cobble_2.jpg           cobblestone_floor_01     Poly Haven  Rob Tuytel
+cobble_3.jpg           mossy_cobblestone        Poly Haven  Sơn Nguyễn
+carved_1.jpg           stone_block_wall         Poly Haven  Amal Kumar
+carved_2.jpg           granite_tile             Poly Haven  Charlotte Baglioni
+marble_1.jpg           marble_01                Poly Haven  Rob Tuytel
+hide_1.jpg             Leather030               ambientCG   ambientCG
+hide_2.jpg             Leather037               ambientCG   ambientCG
+rust_1.jpg             rusty_metal_02           Poly Haven  Rob Tuytel
+rust_2.jpg             rusty_metal_03           Poly Haven  Amal Kumar
+fur_1.jpg              Fabric084                ambientCG   ambientCG
+ceramic_1.jpg          clay_floor_001           Poly Haven  Dimitrios Savva, Rico Cilliers

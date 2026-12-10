@@ -60,6 +60,8 @@ pub enum Step {
     Journal(bool),
     /// Open or close the Escape menu.
     Pause(bool),
+    /// How surfaces are drawn: 0 painted, 1 photo textures, 2 pixel art.
+    Textures(u32),
     /// Say something in the open conversation.
     Say(&'static str),
     /// End the conversation.
@@ -97,6 +99,10 @@ impl Script {
                 quest_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("talk") {
                 talk_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("looks") {
+                looks_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("lake") {
+                lake_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("pause") {
                 pause_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("inventory") {
@@ -273,6 +279,28 @@ fn talk_steps() -> Vec<Step> {
 /// Character review: the gallery's row of rigged characters, a closer look, then skeletons in the crypt.
 /// The equipment screen as a new character sees it, then after a few drags: the hood taken off into the pack, the
 /// sword put into the last weapon set too, the spear into the fifth, a pack item moved; then the character tab.
+/// The same places painted, with photo textures and as pixel art.
+fn looks_steps() -> Vec<Step> {
+    use crate::gallery::Spot;
+    use Step::*;
+    let mut steps = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(3.0), Time(0.4)];
+    for (spot, name) in [(Spot::Town, "town"), (Spot::Room, "room"), (Spot::Plains, "plains"), (Spot::Lake, "lake"), (Spot::Mountain, "mountain")] {
+        steps.extend([Spot(spot), Wait(6.0)]);
+        for (style, look) in [(0, "painted"), (1, "photo"), (2, "pixel")] {
+            steps.extend([Textures(style), Wait(0.3), Shot(Box::leak(format!("t_{name}_{look}").into_boxed_str()))]);
+        }
+    }
+    steps.push(Quit);
+    steps
+}
+
+/// A lake shore by day.
+fn lake_steps() -> Vec<Step> {
+    use crate::gallery::Spot;
+    use Step::*;
+    vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(3.0), Time(0.42), Spot(Spot::Lake), Wait(7.0), Shot("l_lake"), Quit]
+}
+
 /// The Escape menu over the world, and its settings page.
 fn pause_steps() -> Vec<Step> {
     use Step::*;

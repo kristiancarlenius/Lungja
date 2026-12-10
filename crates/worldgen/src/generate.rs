@@ -34,6 +34,7 @@ pub fn generate(cfg: WorldConfig, progress: ProgressFn) -> WorldMap {
         n,
         height,
         water: hydro.water,
+        level: Vec::new(),
         river: hydro.river,
         temperature,
         moisture,
@@ -64,6 +65,8 @@ pub fn generate(cfg: WorldConfig, progress: ProgressFn) -> WorldMap {
     progress("Flooding goblin coves", 0.9999);
     crate::cove::generate(&mut map);
     map.marks = crate::marks::build(&map);
+    flood_shallows(&mut map, &hydro.shallows);
+    map.level = shore_levels(&map.water, n);
     progress("Done", 1.0);
     map
 }
@@ -314,6 +317,8 @@ pub(crate) struct Hydro {
     pub river: Vec<f32>,
     pub ocean: Vec<bool>,
     pub lake: Vec<bool>,
+    /// Water level of the shallow cells around lakes, flooded at the end.
+    pub shallows: Vec<f32>,
 }
 
 #[derive(PartialEq)]
@@ -331,6 +336,100 @@ impl Ord for Item {
 }
 
 const NEIGHBORS: [(i32, i32); 8] = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
+
+/// Lakes: filled pits more than 0.8 m deep. Also the shallow rest of each lake's basin, with its water level: those
+/// cells are flooded once the world is built (`flood_shallows`), so the water reaches the shore instead of stopping
+/// where the bed gets shallow, without changing where anything was placed.
+fn lakes(height: &[f32], filled: &[f32], ocean: &[bool], n: usize) -> (Vec<bool>, Vec<f32>) {
+    let total = n * n;
+    let wet: Vec<bool> = (0..total).map(|k| !ocean[k] && filled[k] - height[k] > 0.01).collect();
+    let lake: Vec<bool> = (0..total).map(|k| !ocean[k] && filled[k] - height[k] > 0.8).collect();
+    let mut shallows = vec![NO_WATER; total];
+    let mut seen = vec![false; total];
+    let mut basin = Vec::new();
+    for start in 0..total {
+        if !wet[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        basin.clear();
+        basin.push(start);
+        let mut deepest = 0.0f32;
+        let mut next = 0;
+        while next < basin.len() {
+            let k = basin[next];
+            next += 1;
+            deepest = deepest.max(filled[k] - height[k]);
+            let (i, j) = ((k % n) as i32, (k / n) as i32);
+            for (di, dj) in NEIGHBORS {
+                let (ni, nj) = (i + di, j + dj);
+                if ni < 0 || nj < 0 || ni >= n as i32 || nj >= n as i32 {
+                    continue;
+                }
+                let nk = nj as usize * n + ni as usize;
+                if wet[nk] && !seen[nk] {
+                    seen[nk] = true;
+                    basin.push(nk);
+                }
+            }
+        }
+        if deepest > 0.8 {
+            for &k in basin.iter().filter(|&&k| !lake[k]) {
+                shallows[k] = filled[k];
+            }
+        }
+    }
+    (lake, shallows)
+}
+
+/// Floods the shallow edges of lakes, except where something was built or a road runs.
+fn flood_shallows(map: &mut WorldMap, shallows: &[f32]) {
+    let cell = map.cfg.cell as f64;
+    for k in 0..shallows.len() {
+        let w = shallows[k];
+        if w <= NO_WATER || map.water[k] > NO_WATER || map.height[k] >= w {
+            continue;
+        }
+        let (x, z) = ((k % map.n) as f64 * cell, (k / map.n) as f64 * cell);
+        if map.flat_influence(x, z) > 0.0 || map.keeps_clear(x, z) {
+            continue;
+        }
+        map.water[k] = w;
+    }
+}
+
+/// Water level spread a few cells past every shore: level with the water for two cells, then sinking, so the ground
+/// can ease its detail in toward the water and the shoreline follows the ground instead of the grid.
+pub(crate) fn shore_levels(water: &[f32], n: usize) -> Vec<f32> {
+    let mut level = water.to_vec();
+    for pass in 1..=7 {
+        let drop = if pass > 2 { 0.8 } else { 0.0 };
+        let prev = level.clone();
+        for j in 0..n {
+            for i in 0..n {
+                let k = j * n + i;
+                if prev[k] > NO_WATER {
+                    continue;
+                }
+                let mut low = f32::MAX;
+                for (di, dj) in NEIGHBORS {
+                    let (ni, nj) = (i as i32 + di, j as i32 + dj);
+                    if ni < 0 || nj < 0 || ni >= n as i32 || nj >= n as i32 {
+                        continue;
+                    }
+                    let w = prev[nj as usize * n + ni as usize];
+                    if w > NO_WATER {
+                        low = low.min(w);
+                    }
+                }
+                if low < f32::MAX {
+                    level[k] = low - drop;
+                }
+            }
+        }
+    }
+    level
+}
 
 /// Priority flood from the map edge: fills pits into lakes, gives every cell a downstream
 /// neighbor, then accumulates rainfall to find rivers and carves them.
@@ -372,7 +471,7 @@ fn hydrology(height: &mut [f32], moisture: &[f32], n: usize) -> Hydro {
     }
 
     let ocean: Vec<bool> = (0..total).map(|k| height[k] < 0.0 && filled[k] <= 0.0).collect();
-    let lake: Vec<bool> = (0..total).map(|k| !ocean[k] && filled[k] - height[k] > 0.8).collect();
+    let (lake, shallows) = lakes(height, &filled, &ocean, n);
 
     let mut acc: Vec<f32> = (0..total).map(|k| if ocean[k] { 0.0 } else { 0.3 + moisture[k] }).collect();
     for &k in order.iter().rev() {
@@ -422,7 +521,7 @@ fn hydrology(height: &mut [f32], moisture: &[f32], n: usize) -> Hydro {
         }
     }
 
-    Hydro { water, river, ocean, lake }
+    Hydro { water, river, ocean, lake, shallows }
 }
 
 fn biomes(height: &[f32], hydro: &Hydro, temp: &[f32], moist: &[f32], n: usize, cfg: &WorldConfig) -> Vec<Biome> {

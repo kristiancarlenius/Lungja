@@ -7,7 +7,7 @@ edition.workspace = true
 anyhow = "1.0.105"
 dialog = { path = "../dialog" }
 engine = { version = "0.1.0", path = "../engine" }
-image = { version = "0.25.10", default-features = false, features = ["png"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 uiart = { version = "0.1.0", path = "../uiart" }
 env_logger = "0.11.12"
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }

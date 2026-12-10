@@ -291,6 +291,8 @@ impl Gallery {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spot {
     River,
+    /// On a lake shore, looking along it.
+    Lake,
     Swamp,
     Forest,
     /// Open grassland: tall grass and hardly a tree.
@@ -762,6 +764,22 @@ pub fn spot(map: &WorldMap, which: Spot) -> Option<(DVec3, f32, f32)> {
                         let bank = p + DVec2::new(a.cos(), a.sin()) * 12.0;
                         if dry(bank) && dry(bank + (bank - p).normalize() * 3.0) {
                             return Some((ground(bank), yaw_toward(p - bank), -0.18));
+                        }
+                    }
+                }
+                Spot::Lake => {
+                    if map.biome_at(p.x, p.y) != Biome::Lake {
+                        continue;
+                    }
+                    // Walk out until dry land, then look back across the shore at an angle.
+                    for d in 0..12 {
+                        let a = d as f64 / 12.0 * std::f64::consts::TAU;
+                        let dir = DVec2::new(a.cos(), a.sin());
+                        let Some(k) = (1..40).find(|&k| dry(p + dir * k as f64 * 2.0)) else { continue };
+                        let bank = p + dir * (k as f64 * 2.0 + 5.0);
+                        if dry(bank) {
+                            let side = DVec2::new(-dir.y, dir.x);
+                            return Some((ground(bank), yaw_toward(-dir + side * 0.6), -0.22));
                         }
                     }
                 }

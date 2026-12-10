@@ -35,6 +35,8 @@ pub struct WorldMap {
     pub n: usize,
     pub height: Vec<f32>,
     pub water: Vec<f32>,
+    /// `water` spread past the shores (see `generate::shore_levels`), for smooth shorelines.
+    pub level: Vec<f32>,
     pub river: Vec<f32>,
     pub temperature: Vec<f32>,
     pub moisture: Vec<f32>,
@@ -97,7 +99,7 @@ impl WorldMap {
     pub fn height_at(&self, x: f64, z: f64) -> f32 {
         let base = self.base_height_at(x, z);
         let rough = self.biome_at(x, z).info().roughness;
-        let water = self.water_at(x, z).unwrap_or(NO_WATER);
+        let water = self.water_level(x, z).unwrap_or(NO_WATER);
         let shore = smoothstep(0.5, 4.0, base - water);
         let (fx, fz) = (x as f32, z as f32);
         let d = self.detail.fbm(fx / 37.0, fz / 37.0, 3);
@@ -112,6 +114,17 @@ impl WorldMap {
         let i = if fx > 0.5 { i + 1 } else { i };
         let j = if fz > 0.5 { j + 1 } else { j };
         self.biome[self.idx(i, j)]
+    }
+
+    /// Smooth water level near water, reaching a few cells past the shore: below it the ground is wet. Before the
+    /// level grid is made during generation, falls back to `water_at`.
+    pub fn water_level(&self, x: f64, z: f64) -> Option<f32> {
+        if self.level.is_empty() {
+            return self.water_at(x, z);
+        }
+        let (i, j, _, _) = self.cell_coords(x, z);
+        let corners = [self.idx(i, j), self.idx(i + 1, j), self.idx(i, j + 1), self.idx(i + 1, j + 1)];
+        corners.iter().all(|&k| self.level[k] > NO_WATER).then(|| self.bilinear(&self.level, x, z))
     }
 
     /// Water surface level near a point: the highest water among the four surrounding cells.

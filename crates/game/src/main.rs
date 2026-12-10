@@ -17,6 +17,7 @@ mod props;
 mod sky;
 mod talk;
 mod terrain;
+mod textures;
 mod theme;
 mod town;
 mod viewmodel;

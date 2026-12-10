@@ -282,6 +282,8 @@ pub struct RoofSpec {
     pub thickness: f32,
     /// Sloped at the ends too, rather than gabled.
     pub hip: bool,
+    /// Height of a flat ceiling closing the roof from below, if it has one.
+    pub ceiling: Option<f32>,
 }
 
 impl RoofSpec {
@@ -1043,7 +1045,7 @@ fn hip_roof(bp: &mut Blueprint, width: f32, depth: f32, base: f32, color: u32, p
             bp.add(Shape::Box(Vec3::new(0.17, 0.02, 0.22)), frame * p, frame * tile, color, false, PartKind::Roof);
         }
     }
-    bp.roofs.push(RoofSpec { ridge_x, half_len: length / 2.0, half_span: span / 2.0, eave: base, rise, overhang, thickness: thick * 2.0, hip: true });
+    bp.roofs.push(RoofSpec { ridge_x, half_len: length / 2.0, half_span: span / 2.0, eave: base, rise, overhang, thickness: thick * 2.0, hip: true, ceiling: Some(base - drop - thick) });
 }
 
 /// A dormer window standing out of the front slope of the roof.
@@ -1235,7 +1237,7 @@ fn roof(bp: &mut Blueprint, width: f32, depth: f32, base: f32, color: u32, gable
     } else {
         ridge_tiles(bp, frame, ridge + Vec3::Y * 0.03, reach, color, &mut rng);
     }
-    bp.roofs.push(RoofSpec { ridge_x, half_len: length / 2.0, half_span: span / 2.0, eave: base, rise, overhang: overhang * 0.7, thickness: thick * 2.0, hip: false });
+    bp.roofs.push(RoofSpec { ridge_x, half_len: length / 2.0, half_span: span / 2.0, eave: base, rise, overhang: overhang * 0.7, thickness: thick * 2.0, hip: false, ceiling: None });
 }
 
 /// Ridge tiles laid end to end along x from `-reach` to `reach`, each sitting a little differently.
@@ -2246,4 +2248,35 @@ fn mine(seed: u64) -> Blueprint {
         }
     }
     bp
+}
+
+#[cfg(test)]
+mod plain_probe {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn plain_parts() {
+        let map = crate::generate(crate::WorldConfig { seed: 1, size: 8192.0, ..Default::default() }, &|_, _| {});
+        let mut counts: std::collections::HashMap<(String, u32), usize> = std::collections::HashMap::new();
+        let mut add = |bp: &Blueprint| {
+            for p in &bp.parts {
+                if p.surface() == Surface::Plain && p.prop.is_none() {
+                    *counts.entry((format!("{:?}", p.kind), p.color)).or_default() += 1;
+                }
+            }
+        };
+        for t in &map.settlements {
+            for b in &t.buildings { add(&building(b)); }
+            for s in &t.structures { add(&structure(s)); }
+            for p in &t.props { add(&prop(p.kind, p.variant)); }
+        }
+        for c in &map.cities { for (bp, _, _) in c.pieces() { add(&bp); } }
+        for c in &map.coves { for (bp, _, _) in c.pieces() { add(&bp); } }
+        for c in &map.warcamps { for (bp, _, _) in c.pieces() { add(&bp); } }
+        for h in &map.strongholds { for bp in h.sections() { add(&bp); } }
+        for d in &map.dungeons { add(&d.crypt()); add(&d.underground()); }
+        let mut v: Vec<_> = counts.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1));
+        for ((k, c), n) in v { println!("{k:12} {c:06x} {n}"); }
+    }
 }

@@ -104,6 +104,8 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `LUNGJA_GALLERY=save`, then `LUNGJA_GALLERY=load`: a new game that takes quests and saves, then Continue from the menu and the journal after loading. Other capture runs write no saves.
 - `LUNGJA_GALLERY=quests` with `LUNGJA_CAPTURE` talks to people in town, takes the quests they offer, and captures the dialog box, the journal, the map pin and the compass marker.
 - `LUNGJA_GALLERY=pause` with `LUNGJA_CAPTURE` captures the Escape menu over the world.
+- `LUNGJA_GALLERY=looks` with `LUNGJA_CAPTURE` captures a town, a room, the plains, a lake shore and a mountain, each painted, with photo textures and as pixel art. `LUNGJA_GALLERY=lake` captures one lake shore.
+- `LUNGJA_TEXTURES=0|1|2` overrides the Surfaces setting (painted, photo textures, pixel art). The photo textures are CC0 from Poly Haven, listed in `assets/textures/CREDITS.txt`.
 - `LUNGJA_GALLERY=inventory` with `LUNGJA_CAPTURE` captures the equipment screen as a new character sees it and after a few drags.
 - `LUNGJA_GALLERY=seams` with `LUNGJA_CAPTURE` checks where built things meet the ground: streets and footpaths, the plaza, the town wall's walkway, the gate, the bridge, the town from afar, an elven city, an orc camp and a goblin cove.
 - `LUNGJA_PERF=1` with `LUNGJA_CAPTURE` measures frame rate and draw counts in the town, a forest, by a river and on a mountain, with culling off and on, and writes them to the log (lines starting with PERF).
