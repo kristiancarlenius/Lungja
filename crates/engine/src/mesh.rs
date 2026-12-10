@@ -12,6 +12,10 @@ pub struct Vertex {
     pub light: f32,
     /// Surface material for procedural detail in the shader, see `material`.
     pub material: f32,
+    /// Ground marks (roads, paths) painted over this surface, for terrain: the frames of the two nearest marks
+    /// (`worldgen::marks::GroundMark::frame`), zero for none.
+    pub mark: [f32; 4],
+    pub mark2: [f32; 4],
 }
 
 /// Surface materials. The shader paints detail (bricks, grain, strata, ...) from these, so meshes stay simple.
@@ -88,7 +92,7 @@ impl MeshData {
         let n = (b - a).cross(c - a).normalize_or_zero();
         let base = self.vertices.len() as u32;
         for p in [a, b, c] {
-            self.vertices.push(Vertex { pos: p.into(), normal: n.into(), color: color.into(), light: 1.0, material: 0.0 });
+            self.vertices.push(Vertex { pos: p.into(), normal: n.into(), color: color.into(), light: 1.0, material: 0.0, mark: [0.0; 4], mark2: [0.0; 4] });
         }
         self.indices.extend_from_slice(&[base, base + 1, base + 2]);
     }
@@ -113,6 +117,8 @@ impl MeshData {
             color: (Vec3::from(v.color) * tint).into(),
             light: v.light,
             material: v.material,
+            mark: v.mark,
+            mark2: v.mark2,
         }));
         self.indices.extend(other.indices.iter().map(|i| i + base));
     }

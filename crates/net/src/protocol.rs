@@ -1,7 +1,23 @@
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
+
+/// Weapon sets: the bottom row of the inventory grid, one split tile (left hand, right hand) per column.
+pub const SETS: usize = 6;
+/// Pack slots above them: three rows of `SETS`.
+pub const PACK: usize = SETS * 3;
+
+/// Somewhere an item can be in the inventory, for drag and drop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Place {
+    /// A pack slot, row by row from the top left.
+    Bag(u8),
+    /// An armor slot on the body, indexed like `sim::items::ArmorSlot::ALL`.
+    Worn(u8),
+    /// One hand of a weapon set. Hand 0 is left, 1 is right.
+    Hand { set: u8, hand: u8 },
+}
 
 /// What a player chose at character creation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -30,6 +46,8 @@ pub enum ClientMsg {
     Equip { slot: u8, hand: u8, item: Option<u16> },
     /// Put on an armor piece, or take off whatever is worn in that armor slot.
     Wear { slot: u8, item: Option<u16> },
+    /// An item dragged from one place in the inventory to another, or off the grid (`None`).
+    Move { from: Place, to: Option<Place> },
     Dodge,
     /// Start a conversation with a person.
     Talk { entity: u64 },
@@ -87,6 +105,8 @@ pub enum GameEvent {
     /// A skill went up. `skill` is the index into `sim::items::Skill::ALL`.
     SkillUp { skill: u8, level: u8 },
     Loot { items: Vec<u16> },
+    /// Some loot did not fit in the pack and was left where it was.
+    PackFull { left: Vec<u16> },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -98,7 +118,7 @@ pub struct PlayerStatus {
     pub mana: f32,
     pub max_mana: f32,
     pub active: u8,
-    pub loadouts: [[Option<u16>; 2]; 5],
+    pub loadouts: [[Option<u16>; 2]; SETS],
     pub dead: bool,
     /// Seconds of red flash left after taking damage.
     pub hurt: f32,
@@ -106,7 +126,8 @@ pub struct PlayerStatus {
     pub xp: u32,
     pub xp_next: u32,
     pub armor: f32,
-    pub inventory: Vec<u16>,
+    /// Pack slots, row by row: at least `PACK`, more with the all-items dev option.
+    pub bag: Vec<Option<u16>>,
     pub worn: [Option<u16>; 5],
     pub health_regen: f32,
     pub stamina_regen: f32,

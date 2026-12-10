@@ -70,7 +70,6 @@ struct Session {
     art: Option<hud::Art>,
     show_map: bool,
     show_inventory: bool,
-    inventory_slot: usize,
     inventory_tab: usize,
     joined_at: Instant,
     target: Option<Target>,
@@ -282,7 +281,6 @@ impl GameApp {
             art: None,
             show_map: false,
             show_inventory: false,
-            inventory_slot: 0,
             inventory_tab: 0,
             joined_at: Instant::now(),
             target: None,
@@ -549,6 +547,7 @@ impl Session {
             Step::Say(text) => self.talker.script_say(text),
             Step::Leave => self.end_talk(eng),
             Step::Inventory(open) => self.show_inventory = open,
+            Step::Move(from, to) => self.client.send(ClientMsg::Move { from, to }),
             Step::InventoryTab(tab) => self.inventory_tab = tab,
             Step::Map(open) => self.show_map = open,
             Step::Gallery(row) => {
@@ -575,7 +574,7 @@ impl Session {
             let step = if input.scroll > 0.0 { SLOTS - 1 } else { 1 };
             slot = Some((status.active as usize + step) % SLOTS);
         }
-        for (k, key) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5].iter().enumerate() {
+        for (k, key) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6].iter().take(SLOTS).enumerate() {
             if input.pressed(*key) {
                 slot = Some(k);
             }
@@ -646,6 +645,10 @@ impl Session {
                 GameEvent::SkillUp { skill, level } => {
                     let name = sim::items::Skill::ALL.get(skill as usize).map_or("Skill", |s| s.name());
                     self.toast(format!("{name} {level}"), egui::Color32::from_rgb(140, 200, 255));
+                }
+                GameEvent::PackFull { left } => {
+                    let names: Vec<&str> = left.iter().filter_map(|&i| sim::items::get(i)).map(|d| d.name.as_str()).collect();
+                    self.toast(format!("Your pack is full: left {}", names.join(", ")), egui::Color32::from_rgb(230, 140, 90));
                 }
                 GameEvent::Loot { items } => {
                     for id in items {
@@ -755,7 +758,6 @@ impl Session {
         }
         if eng.input.pressed(KeyCode::Tab) && !busy {
             self.show_inventory = !self.show_inventory;
-            self.inventory_slot = self.status().active as usize;
             eng.set_mouse_captured(!self.show_inventory);
         }
         self.combat_input(eng, was_captured);
@@ -904,9 +906,9 @@ impl Session {
 
         if self.show_inventory {
             let mut open = true;
-            match hud::inventory(ctx, &status, &mut self.inventory_slot, &mut self.inventory_tab, &mut open) {
-                Some(InventoryAction::Equip { slot, hand, item }) => self.client.send(ClientMsg::Equip { slot, hand, item }),
-                Some(InventoryAction::Wear { slot, item }) => self.client.send(ClientMsg::Wear { slot, item }),
+            match hud::inventory(ctx, &status, &mut self.inventory_tab, &mut open) {
+                Some(InventoryAction::Move { from, to }) => self.client.send(ClientMsg::Move { from, to }),
+                Some(InventoryAction::Select(set)) => self.client.send(ClientMsg::SelectSlot(set)),
                 None => {}
             }
             if !open {
@@ -916,7 +918,7 @@ impl Session {
 
         if !eng.mouse_captured() && self.joined_at.elapsed().as_secs_f32() < 15.0 && !self.show_inventory {
             egui::Area::new(egui::Id::unique("hint")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -130.0]).show(ctx, |ui| {
-                ui.label(egui::RichText::new("Click to play   Mouse: left/right hand   Wheel or 1-5: weapon set   Ctrl: dodge   Tab: inventory").size(18.0));
+                ui.label(egui::RichText::new("Click to play   Mouse: left/right hand   Wheel or 1-6: weapon set   Ctrl: dodge   Tab: inventory").size(18.0));
             });
         }
     }
@@ -1212,7 +1214,7 @@ impl GameApp {
             }
             ui.separator();
             ui.label("WASD move   Shift sprint   Space jump   Ctrl dodge   E use");
-            ui.label("Left/right mouse: left/right hand   Wheel or 1-5: weapon set");
+            ui.label("Left/right mouse: left/right hand   Wheel or 1-6: weapon set");
             ui.label("Tab inventory   F fly   M map   F1 debug   F11 fullscreen");
         });
     }

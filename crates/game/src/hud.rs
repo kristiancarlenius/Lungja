@@ -1,8 +1,7 @@
 use engine::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, Vec2};
 use net::PlayerStatus;
-use sim::items::{self, ArmorSlot, Hands, ItemDef, ItemKind, LEFT, RIGHT, Requirement, SLOTS, Skill, Spell, Tier};
+use sim::items::{self, ItemDef, ItemKind, LEFT, RIGHT, Requirement, SLOTS, Skill, Spell, Tier};
 
-use crate::viewmodel::slot_label;
 
 const MARKER_TIME: f32 = 0.28;
 
@@ -483,7 +482,7 @@ pub fn death(ctx: &egui::Context) {
     p.text(r.center(), Align2::CENTER_CENTER, "You died", FontId::proportional(48.0), Color32::from_rgb(230, 210, 200));
 }
 
-fn describe(d: &ItemDef) -> String {
+pub fn describe(d: &ItemDef) -> String {
     match d.kind {
         ItemKind::Melee { reach, swing, .. } => format!("{:.0} dmg  {:.1} m  {:.2} s", d.damage(), reach, swing),
         ItemKind::Bow { .. } => format!("{:.0} dmg at full draw", d.damage()),
@@ -494,16 +493,6 @@ fn describe(d: &ItemDef) -> String {
         ItemKind::Shield { .. } => format!("blocks {:.0}%", d.block().unwrap_or(0.0) * 100.0),
         ItemKind::Armor { .. } => format!("armor {:.0}", d.armor().map_or(0.0, |a| a.1)),
     }
-}
-
-fn item_label(ui: &mut egui::Ui, d: &ItemDef) {
-    let skill = d.skill.map_or(String::new(), |s| format!("{}, ", s.name()));
-    ui.label(egui::RichText::new(&d.name).color(tier_color(d.tier))).on_hover_text(format!("{} {skill}{}", d.tier.name(), describe(d)));
-}
-
-/// Shown instead of the equip buttons when you lack the skill or level.
-fn locked(ui: &mut egui::Ui, why: &str) {
-    ui.label(egui::RichText::new(why).small().color(Color32::from_rgb(220, 120, 100)));
 }
 
 /// Attributes and skills.
@@ -533,17 +522,18 @@ fn character(ui: &mut egui::Ui, s: &PlayerStatus) {
 }
 
 pub enum InventoryAction {
-    Equip { slot: u8, hand: u8, item: Option<u16> },
-    Wear { slot: u8, item: Option<u16> },
+    /// An item dragged from one place to another, or off the grid.
+    Move { from: net::Place, to: Option<net::Place> },
+    /// Make a weapon set the one in use.
+    Select(u8),
 }
 
-/// Weapon sets on the left, worn armor on the right. Only items you own are listed.
-pub const INVENTORY_TABS: [&str; 3] = ["Weapons", "Armor", "Character"];
+pub const INVENTORY_TABS: [&str; 2] = ["Equipment", "Character"];
 
-/// The inventory window, with one tab each for weapon sets, armor, and attributes and skills.
-pub fn inventory(ctx: &egui::Context, s: &PlayerStatus, slot: &mut usize, tab: &mut usize, open: &mut bool) -> Option<InventoryAction> {
+/// The inventory window: the equipment screen (paper doll, pack and weapon sets), and attributes and skills.
+pub fn inventory(ctx: &egui::Context, s: &PlayerStatus, tab: &mut usize, open: &mut bool) -> Option<InventoryAction> {
     let mut request = None;
-    let max_h = (ctx.content_rect().height() - 190.0).max(200.0);
+    let max_h = (ctx.content_rect().height() - 140.0).max(200.0);
     egui::Window::new("Inventory").open(open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
         ui.horizontal(|ui| {
             for (k, name) in INVENTORY_TABS.iter().enumerate() {
@@ -551,118 +541,11 @@ pub fn inventory(ctx: &egui::Context, s: &PlayerStatus, slot: &mut usize, tab: &
             }
         });
         ui.separator();
-        egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
-            if *tab == 0 {
-            ui.vertical(|ui| {
-                ui.heading("Weapon sets");
-                ui.horizontal(|ui| {
-                    ui.label("Set:");
-                    for i in 0..SLOTS {
-                        ui.selectable_value(slot, i, format!("{}", i + 1));
-                    }
-                });
-                let current = s.loadouts[*slot];
-                for (hand, name) in [(LEFT, "Left"), (RIGHT, "Right")] {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{name}: {}", slot_label(current[hand])));
-                        if ui.small_button("x").clicked() {
-                            request = Some(InventoryAction::Equip { slot: *slot as u8, hand: hand as u8, item: None });
-                        }
-                    });
-                }
-                ui.separator();
-                egui::Grid::new("weapons").striped(true).show(ui, |ui| {
-                    for &id in &s.inventory {
-                        let Some(def) = items::get(id) else { continue };
-                        if def.hands == Hands::Worn {
-                            continue;
-                        }
-                        item_label(ui, def);
-                        ui.label(egui::RichText::new(describe(def)).small().color(Color32::from_gray(170)));
-                        if let Some(why) = missing(def, s) {
-                            locked(ui, &why);
-                            ui.label("");
-                            ui.end_row();
-                            continue;
-                        }
-                        let id = Some(id);
-                        let equip = |hand: usize| Some(InventoryAction::Equip { slot: *slot as u8, hand: hand as u8, item: id });
-                        match def.hands {
-                            Hands::Two => {
-                                if ui.button("Both").clicked() {
-                                    request = equip(RIGHT);
-                                }
-                                ui.label("");
-                            }
-                            Hands::Off => {
-                                if ui.button("Left").clicked() {
-                                    request = equip(LEFT);
-                                }
-                                ui.label("");
-                            }
-                            _ => {
-                                if ui.button("Left").clicked() {
-                                    request = equip(LEFT);
-                                }
-                                if ui.button("Right").clicked() {
-                                    request = equip(RIGHT);
-                                }
-                            }
-                        }
-                        ui.end_row();
-                    }
-                });
-            });
-            }
-            if *tab == 1 {
-            ui.vertical(|ui| {
-                ui.heading("Armor");
-                ui.label(format!("Total armor {:.0}, damage taken x{:.2}", s.armor, sim::armor_factor(s.armor)));
-                ui.separator();
-                for (k, part) in ArmorSlot::ALL.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(part.name()).strong());
-                        match s.worn[k].and_then(items::get) {
-                            Some(d) => {
-                                item_label(ui, d);
-                                if ui.small_button("x").clicked() {
-                                    request = Some(InventoryAction::Wear { slot: k as u8, item: None });
-                                }
-                            }
-                            None => {
-                                ui.label("-");
-                            }
-                        }
-                    });
-                    for &id in &s.inventory {
-                        let Some(d) = items::get(id) else { continue };
-                        if d.armor().is_some_and(|(sl, _)| sl == *part) && s.worn[k] != Some(id) {
-                            ui.horizontal(|ui| {
-                                ui.add_space(16.0);
-                                item_label(ui, d);
-                                ui.label(egui::RichText::new(describe(d)).small().color(Color32::from_gray(170)));
-                                match missing(d, s) {
-                                    Some(why) => locked(ui, &why),
-                                    None => {
-                                        if ui.small_button("Wear").clicked() {
-                                            request = Some(InventoryAction::Wear { slot: k as u8, item: Some(id) });
-                                        }
-                                    }
-                                }
-                            });
-                        }
-                    }
-                }
-            });
-            }
-            if *tab == 2 {
-                character(ui, s);
-            }
-        });
-        ui.separator();
-        ui.label("Using a weapon or spell trains its skill. Higher skill hits harder and unlocks better tiers.");
-        ui.label("Left mouse uses the left hand, right mouse the right hand. Two handed: right attacks, left blocks.");
-        ui.label("Block just before a hit lands to parry. Press again late in a swing to chain a combo.");
+        if *tab == 0 {
+            request = crate::pack_ui::equipment(ui, s);
+        } else {
+            egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| character(ui, s));
+        }
     });
     request
 }

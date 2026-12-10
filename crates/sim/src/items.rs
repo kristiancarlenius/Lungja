@@ -360,7 +360,7 @@ pub fn find(key: &str) -> Option<ItemId> {
     ITEMS.iter().position(|i| i.id == key).map(|i| i as ItemId)
 }
 
-pub const SLOTS: usize = 5;
+pub const SLOTS: usize = net::SETS;
 pub const LEFT: usize = 0;
 pub const RIGHT: usize = 1;
 
@@ -375,13 +375,9 @@ pub fn starting_loadouts() -> Loadouts {
         [None, f("hunting_bow")],
         [f("firebolt"), f("iron_spear")],
         [f("healing"), f("frostbite")],
+        // The same shield and axe as above: a set only points at items in the pack.
+        [f("oak_shield"), f("iron_axe")],
     ]
-}
-
-/// Every common weapon type and spell, and a set of cloth clothes.
-pub fn starting_inventory() -> Vec<ItemId> {
-    let wanted = |d: &ItemDef| d.skill.is_some() || d.material.as_deref() == Some("cloth");
-    ITEMS.iter().enumerate().filter(|(_, d)| d.tier == Tier::Common && wanted(d)).map(|(k, _)| k as ItemId).collect()
 }
 
 pub fn starting_worn() -> Worn {
@@ -444,10 +440,10 @@ mod tests {
                 assert_eq!(d.hands, Hands::Worn, "{} is armor for {:?} but not worn", d.id, slot);
             }
         }
-        let start = starting_inventory();
-        // Conjuration has no spell yet: it needs summoned allies, which come later.
+        // Every skill can be trained with some common item (found or bought; a new character starts with only
+        // the weapons in their sets). Conjuration has no spell yet: it needs summoned allies, which come later.
         for s in Skill::ALL.iter().filter(|s| **s != Skill::Conjuration) {
-            assert!(start.iter().filter_map(|i| get(*i)).any(|d| d.skill == Some(*s)), "nothing to train {} with", s.name());
+            assert!(ITEMS.iter().any(|d| d.skill == Some(*s) && d.tier == Tier::Common), "nothing common to train {} with", s.name());
         }
     }
 

@@ -317,6 +317,12 @@ pub enum Spot {
     Shop,
     /// In the smithy, looking at the forge.
     Forge,
+    /// On a street where a footpath from a door joins it, looking down at the join.
+    Street,
+    /// On the town wall's walkway, looking along its stepped pieces.
+    WallTop,
+    /// Outside the town, far enough that the terrain is at a coarser level of detail.
+    TownFar,
     /// Places in the first dwarven stronghold, see `hold_spot`.
     Hold(HoldSpot),
     /// Places in the first orc stronghold, see `camp_spot`.
@@ -607,6 +613,31 @@ fn town_spot(map: &WorldMap, which: Spot) -> Option<(DVec3, f32, f32)> {
     // Inside a building: feet at a local spot on a floor, looking at another local spot.
     let inside = |b: &Building, from: Vec3, at: Vec3| Some(look(b.to_world(from), b.to_world(at)));
     match which {
+        Spot::Street => {
+            let b = t.buildings.iter().find(|b| b.kind == BuildingKind::House)?;
+            let front = b.to_world(Vec3::new(0.0, 0.0, b.depth / 2.0 + 0.4));
+            let out = (DVec2::new(front.x, front.z) - DVec2::new(b.pos.x, b.pos.z)).normalize();
+            let along = DVec2::new(-out.y, out.x);
+            let feet = DVec2::new(front.x, front.z) + out * 7.0 + along * 7.0;
+            return Some(look(ground(DVec3::new(feet.x, 0.0, feet.y)), ground(DVec3::new(front.x + out.x * 4.0, 0.0, front.z + out.y * 4.0))));
+        }
+        Spot::WallTop => {
+            let (s, length, pieces) = t.structures.iter().find_map(|s| match &s.kind {
+                StructureKind::Wall { length, pieces } if *length > 20.0 && pieces.iter().all(Option::is_some) => Some((s, *length, pieces)),
+                _ => None,
+            })?;
+            let k = pieces.len() / 3;
+            let (_, mean) = pieces[k]?;
+            let top = ((mean + blueprint::WALL_HEIGHT) * 2.0).round() / 2.0;
+            let x = (k as f32 + 0.5) * length / pieces.len() as f32;
+            return Some(look(s.to_world(Vec3::new(x, top, -0.3)), s.to_world(Vec3::new(length + 6.0, top - 3.0, 10.0))));
+        }
+        Spot::TownFar => {
+            let g = t.structures.iter().find(|s| matches!(s.kind, StructureKind::Gate { .. }))?;
+            let out = (DVec2::new(g.pos.x, g.pos.z) - t.center).normalize();
+            let p = t.center + out * (t.wall_radius + 120.0) + DVec2::new(-out.y, out.x) * 40.0;
+            return Some(look(ground(DVec3::new(p.x, 0.0, p.y)), DVec3::new(t.center.x, t.ground as f64 + 4.0, t.center.y)));
+        }
         Spot::Gate => {
             let g = structures(t, |k| matches!(k, StructureKind::Gate { .. }))?;
             Some(look(ground(g.to_world(Vec3::new(4.0, 0.0, 24.0))), g.to_world(Vec3::new(0.0, 6.0, 0.0))))

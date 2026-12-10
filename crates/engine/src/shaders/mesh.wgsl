@@ -32,6 +32,8 @@ struct VsIn {
     @location(7) m3: vec4<f32>,
     @location(8) tint: vec4<f32>,
     @location(9) material: f32,
+    @location(12) mark: vec4<f32>,
+    @location(13) mark2: vec4<f32>,
 };
 
 struct VsOut {
@@ -43,6 +45,8 @@ struct VsOut {
     @location(4) local: vec3<f32>,
     @location(5) material: f32,
     @location(6) lnormal: vec3<f32>,
+    @location(7) mark: vec4<f32>,
+    @location(8) mark2: vec4<f32>,
 };
 
 fn model_of(v: VsIn) -> mat4x4<f32> {
@@ -71,6 +75,8 @@ fn vs_main(v: VsIn) -> VsOut {
     o.local = v.pos;
     o.material = v.material;
     o.lnormal = v.normal;
+    o.mark = v.mark;
+    o.mark2 = v.mark2;
     return o;
 }
 
@@ -113,6 +119,8 @@ fn vs_skin(v: SkinIn) -> VsOut {
     o.local = posed.xyz;
     o.material = v.material;
     o.lnormal = (skin * vec4<f32>(v.normal, 0.0)).xyz;
+    o.mark = vec4<f32>(0.0);
+    o.mark2 = vec4<f32>(0.0);
     return o;
 }
 
@@ -281,10 +289,22 @@ fn bond(uv: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(e, hash2(floor(b)), row);
 }
 
-/// A thin wandering crack where `p` crosses a noise contour; 1 on the crack.
-fn crack(p: vec2<f32>, width: f32) -> f32 {
+/// `smoothstep(a, b, x)` for the edge of a thin line or joint about `b` wide, safe at any distance. `pxs` is the
+/// size of a pixel in x's units. The edge is never made sharper than a pixel, and as the line gets thinner than a
+/// pixel it fades towards 1 (no line) in step with how little of the pixel it still covers, which is what the
+/// pixel would average to. Without this, thin lines break into dotted trails up close and into crawling dark
+/// streaks in the distance.
+fn aa_step(a: f32, b: f32, x: f32, pxs: f32) -> f32 {
+    let w = max(b - a, pxs);
+    let s = smoothstep(a, a + w, x);
+    return mix(1.0, s, clamp(b * 2.0 / max(pxs, 1e-6), 0.0, 1.0));
+}
+
+/// A thin wandering crack where `p` crosses a noise contour; 1 on the crack. `pxs` is the size of a pixel in `p`'s
+/// units.
+fn crack(p: vec2<f32>, width: f32, pxs: f32) -> f32 {
     let v = abs(vnoise(p) + vnoise(p * 2.1 + 3.7) * 0.5 - 0.75);
-    return 1.0 - smoothstep(0.0, width, v);
+    return 1.0 - aa_step(0.0, width, v, pxs * 2.0);
 }
 
 /// Moss growing on top of things and in hollows: 0 to 1.
@@ -308,8 +328,9 @@ fn weather(c: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec3<f32>) -> ve
     return out;
 }
 
-/// `far` is 0 close up and 1 in the distance: fine detail fades out there so it does not shimmer.
-fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec3<f32>, ln: vec3<f32>, far: f32) -> Surf {
+/// `far` is 0 close up and 1 in the distance: fine detail fades out there so it does not shimmer. `px` is the size
+/// of a pixel on the surface in meters, for drawing thin lines without aliasing (see `aa_step`).
+fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec3<f32>, ln: vec3<f32>, far: f32, px: f32) -> Surf {
     let near = 1.0 - far;
     var s: Surf;
     s.color = base;
@@ -387,9 +408,9 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
             let band = sin(world.y * 2.3 + fbm(world.xz * 0.08) * 5.0) * 0.5 + 0.5;
             let c = cells(pp * 1.3);
             var col = base * (0.76 + 0.3 * band) * (0.88 + 0.22 * c.y) * (0.9 + 0.15 * vnoise(world.xz * 0.5 + world.y));
-            let joint = smoothstep(0.0, 0.06, c.x);
+            let joint = aa_step(0.0, 0.06, c.x, px * 1.3);
             col *= mix(0.55, 1.0, joint);
-            let fine = crack(pp * 3.0, 0.03) * near;
+            let fine = crack(pp * 3.0, 0.03, px * 3.0) * near;
             col *= 1.0 - 0.3 * fine;
             let lichen = smoothstep(0.7, 0.78, vnoise(pp * 2.5 + 5.0)) * near;
             col = mix(col, vec3<f32>(0.62, 0.62, 0.38), lichen * 0.5);
@@ -399,7 +420,7 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
         }
         case 7u: { // bricks: proud and sunken bricks, chipped edges, burnt and pale ones, salt stains, moss in the joints
             let b = bond(uv, vec2<f32>(0.26, 0.085));
-            let face = smoothstep(0.004, 0.014, b.x);
+            let face = aa_step(0.004, 0.014, b.x, px);
             let chip = step(0.78, vnoise(uv * 35.0)) * (1.0 - smoothstep(0.01, 0.03, b.x));
             var brick = base * (0.74 + 0.42 * b.y);
             brick *= mix(vec3<f32>(1.0), vec3<f32>(0.62, 0.5, 0.45), step(0.9, hash2(vec2<f32>(b.y * 31.0, 1.0))));
@@ -421,12 +442,12 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
             let tint = mix(vec3<f32>(1.06, 1.0, 0.92), vec3<f32>(0.92, 0.97, 1.05), hash2(vec2<f32>(c.y * 13.0, 1.0)));
             var stone = base * tint * (0.68 + 0.5 * c.y) * (0.88 + 0.18 * vnoise(uv * 11.0));
             let cracked = step(0.75, hash2(vec2<f32>(c.y * 5.0, 2.0)));
-            let fine = crack(uv * 5.0 + c.y * 10.0, 0.025) * cracked;
+            let fine = crack(uv * 5.0 + c.y * 10.0, 0.025, px * 5.0) * cracked;
             stone *= 1.0 - 0.45 * fine;
             let lichen = smoothstep(0.74, 0.8, vnoise(uv * 4.0 + c.y * 3.0));
             stone = mix(stone, vec3<f32>(0.7, 0.7, 0.5), lichen * 0.5);
             let mortar = vec3<f32>(0.3, 0.28, 0.25) * (0.8 + 0.3 * vnoise(uv * 20.0));
-            var col = mix(mortar, stone, smoothstep(0.02, 0.08, c.x));
+            var col = mix(mortar, stone, aa_step(0.02, 0.08, c.x, px * 3.0));
             let m = moss_amount(world, n, (1.0 - bulge) * 0.5 + smoothstep(0.6, 0.0, local.y) * 0.5);
             col = mix(col, moss_color(world), m * 0.75);
             s.color = weather(col, world, local, n);
@@ -443,7 +464,7 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
             var c = base * (0.78 + 0.3 * grain) * (0.9 + 0.15 * vnoise(vec2<f32>(along * 0.8, w.y * 40.0)));
             c *= 0.9 + 0.2 * hash2(vec2<f32>(plank, 4.0));
             let fy = fract(w.y / 0.2);
-            let seam = 1.0 - smoothstep(0.0, 0.05, min(fy, 1.0 - fy));
+            let seam = 1.0 - aa_step(0.0, 0.05, min(fy, 1.0 - fy), px * 5.0);
             let kp = vec2<f32>(along * 1.5, w.y * 5.0);
             let kc = floor(kp);
             let kd = length((fract(kp) - 0.5) * vec2<f32>(1.0, 2.2));
@@ -475,7 +496,7 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
             let f = fract(t);
             let id = hash2(floor(t));
             var c = base * (0.78 + 0.32 * id) * mix(0.5, 1.0, smoothstep(0.0, 0.25, f.y));
-            let side = 1.0 - smoothstep(0.0, 0.04, min(f.x, 1.0 - f.x));
+            let side = 1.0 - aa_step(0.0, 0.04, min(f.x, 1.0 - f.x), px / 0.3);
             c *= 1.0 - 0.4 * side;
             let chip = step(0.8, hash2(floor(t) + 3.0)) * step(0.85, f.y) * step(0.7, f.x);
             let lichen = smoothstep(0.7, 0.78, vnoise(uv * 3.0 + id * 4.0));
@@ -493,7 +514,7 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
         }
         case 13u: { // metal: dents, scratches, a duller patina in places
             let dents = cells(uv * 3.0);
-            let scratch = crack(vec2<f32>(uv.x * 20.0, uv.y * 3.0), 0.02);
+            let scratch = crack(vec2<f32>(uv.x * 20.0, uv.y * 3.0), 0.02, px * 20.0);
             s.color = base * (0.85 + 0.2 * vnoise(uv * 6.0)) * (1.0 + 0.25 * scratch);
             s.color = mix(s.color, s.color * vec3<f32>(0.8, 0.85, 0.82), smoothstep(0.6, 0.8, fbm(uv * 1.5)));
             s.spec = 0.9;
@@ -532,15 +553,16 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
         case 18u: { // plaster: uneven, cracked, stained by rain, fallen away in patches to show the bricks behind
             let fall = smoothstep(0.75, 0.78, fbm(uv * 1.3 + 3.0) + smoothstep(0.8, 0.0, local.y) * 0.1);
             var c = base * (0.92 + 0.09 * fbm(uv * 1.5)) * (0.95 + 0.05 * vnoise(uv * 30.0));
-            let cr = crack(uv * 1.8, 0.018) * smoothstep(0.45, 0.6, vnoise(uv * 0.7 + 8.0));
+            let cr = crack(uv * 1.8, 0.018, px * 1.8) * smoothstep(0.45, 0.6, vnoise(uv * 0.7 + 8.0));
             c *= 1.0 - 0.4 * cr;
             var hh = fbm(uv * 2.0) * 0.006 - cr * 0.004;
             if (fall > 0.0) {
                 let b = bond(uv, vec2<f32>(0.26, 0.085));
                 let brick = vec3<f32>(0.6, 0.32, 0.23) * (0.75 + 0.4 * b.y);
-                let under = mix(vec3<f32>(0.5, 0.46, 0.4), brick, smoothstep(0.004, 0.012, b.x));
+                let brick_face = aa_step(0.004, 0.012, b.x, px);
+                let under = mix(vec3<f32>(0.5, 0.46, 0.4), brick, brick_face);
                 c = mix(c, under, fall);
-                hh = mix(hh, -0.012 + smoothstep(0.004, 0.012, b.x) * 0.006, fall);
+                hh = mix(hh, -0.012 + brick_face * 0.006, fall);
                 c *= mix(1.0, 0.75, (1.0 - smoothstep(0.75, 0.82, fbm(uv * 1.3 + 3.0))) * fall);
             }
             s.color = weather(c, world, local, n);
@@ -555,10 +577,11 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
                 var col = base * (0.86 + 0.18 * hash2(id)) * (0.92 + 0.1 * vnoise(world.xz * 3.0));
                 col *= mix(0.93, 1.07, step(0.5, fract((id.x + id.y) * 0.5)));
                 let d = abs(f.x - 0.5) + abs(f.y - 0.5);
-                col = mix(col, col * 1.22, 1.0 - smoothstep(0.0, 0.03, abs(d - 0.3)));
-                let wear = crack(world.xz * 1.2, 0.02) * 0.6;
-                s.color = mix(col * 0.45, col, smoothstep(0.0, 0.03, joint)) * (1.0 - 0.25 * wear);
-                s.h = smoothstep(0.0, 0.05, joint) * 0.01 - wear * 0.003;
+                col = mix(col, col * 1.22, 1.0 - aa_step(0.0, 0.03, abs(d - 0.3), px / 1.6));
+                let wear = crack(world.xz * 1.2, 0.02, px * 1.2) * 0.6;
+                let tile = aa_step(0.0, 0.03, joint, px / 1.6);
+                s.color = mix(col * 0.45, col, tile) * (1.0 - 0.25 * wear);
+                s.h = tile * 0.01 - wear * 0.003;
             } else {
                 var b = uv / vec2<f32>(1.5, 0.75);
                 let row = floor(b.y);
@@ -569,13 +592,14 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
                 var groove = 0.0;
                 if (fract(row / 4.0) > 0.7) {
                     let zig = abs(fract(uv.x / 0.75) - 0.5) * 2.0;
-                    groove = 1.0 - smoothstep(0.0, 0.06, abs(f.y - (0.2 + 0.6 * zig)));
+                    groove = 1.0 - aa_step(0.0, 0.06, abs(f.y - (0.2 + 0.6 * zig)), px / 0.75);
                     col *= 1.0 - 0.38 * groove;
                 }
                 let joint = min(min(f.x, 1.0 - f.x) * 2.0, min(f.y, 1.0 - f.y));
-                let chips = crack(uv * 2.0 + id, 0.02);
-                s.color = mix(col * 0.5, col, smoothstep(0.0, 0.035, joint)) * (1.0 - 0.3 * chips);
-                s.h = smoothstep(0.0, 0.05, joint) * 0.02 - groove * 0.01 - chips * 0.004;
+                let chips = crack(uv * 2.0 + id, 0.02, px * 2.0);
+                let block = aa_step(0.0, 0.035, joint, px / 0.75);
+                s.color = mix(col * 0.5, col, block) * (1.0 - 0.3 * chips);
+                s.h = block * 0.02 - groove * 0.01 - chips * 0.004;
             }
         }
         case 21u: { // lava: a dark crust broken by glowing cracks, creeping along; falls run downwards
@@ -594,7 +618,7 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
         case 22u: { // marble: faint mottling, thin grey veins, a soft polish, the odd chip
             let q = uv * 0.9;
             let v = abs(sin(q.x * 2.3 + q.y * 1.1 + fbm(q * 1.4) * 6.0));
-            let vein = 1.0 - smoothstep(0.0, 0.05, v);
+            let vein = 1.0 - aa_step(0.0, 0.05, v, px * 2.7);
             let chip = step(0.86, vnoise(uv * 6.0)) * 0.5;
             s.color = base * (0.95 + 0.06 * fbm(q * 3.0)) * (1.0 - 0.22 * vein) * (1.0 - 0.08 * chip);
             s.spec = 0.25;
@@ -604,7 +628,7 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
             let c = cells(uv * 0.8);
             let wr = fbm(uv * 3.5 + c.y * 9.0);
             s.color = base * (0.82 + 0.3 * c.y) * (0.86 + 0.22 * wr);
-            let seam = 1.0 - smoothstep(0.02, 0.07, c.x);
+            let seam = 1.0 - aa_step(0.02, 0.07, c.x, px * 0.8);
             let stitch = step(0.5, fract((uv.x + uv.y) * 10.0));
             s.color *= 1.0 - seam * (0.3 + 0.3 * stitch);
             s.spec = 0.06;
@@ -632,7 +656,7 @@ fn surface(mat: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: vec
             let rounded = smoothstep(0.0, 0.22, c.x);
             let tone = (0.7 + 0.44 * c.y) * vec3<f32>(1.0, 0.97 + 0.06 * hash2(floor(p) + 3.0), 0.94 + 0.08 * c.y);
             var col = base * tone * (0.86 + 0.14 * rounded) * (0.9 + 0.14 * vnoise(p * 5.0));
-            col = mix(base * vec3<f32>(0.34, 0.31, 0.27), col, smoothstep(0.02, 0.08, c.x));
+            col = mix(base * vec3<f32>(0.34, 0.31, 0.27), col, aa_step(0.02, 0.08, c.x, px * 6.0));
             let between = (1.0 - smoothstep(0.02, 0.1, c.x)) * smoothstep(0.55, 0.7, vnoise(p * 0.3));
             s.color = mix(col, moss_color(world), between * 0.7);
             s.spec = 0.06 * rounded;
@@ -676,14 +700,91 @@ fn bump(n: vec3<f32>, p: vec3<f32>, h: f32) -> vec3<f32> {
     return select(n, normalize(b), dot(b, b) > 1e-12);
 }
 
+struct Mark {
+    cover: f32,
+    material: u32,
+    color: vec3<f32>,
+};
+
+fn lin(r: f32, g: f32, b: f32) -> vec3<f32> {
+    return pow(vec3<f32>(r, g, b) / 255.0, vec3<f32>(2.2));
+}
+
+/// How much of a ground mark (road, path, plaza, yard) covers this point, and what it is made of. `f` is the
+/// mark's frame interpolated from the terrain's vertices (see worldgen::marks), `aa` its change per pixel.
+fn ground_mark(f: vec4<f32>, world: vec3<f32>, aa: f32) -> Mark {
+    var o: Mark;
+    o.cover = 0.0;
+    o.material = 0u;
+    o.color = vec3<f32>(0.0);
+    let kind = floor(f.w / 16.0 + 0.001);
+    if (kind < 0.5) {
+        return o;
+    }
+    let hw = f.w - kind * 16.0;
+    var d: f32;
+    if (f.z < 0.0) {
+        d = f.x;
+    } else {
+        // Square ends that reach a half width past each end, so the pieces of a bending road overlap.
+        d = max(abs(f.x) - hw, max(-f.y, f.y - f.z) - hw);
+    }
+    let k = u32(kind);
+    var rough = 0.0;
+    switch k {
+        case 1u: { o.color = lin(138.0, 130.0, 118.0); o.material = 19u; rough = 0.06; }
+        case 2u: { o.color = lin(138.0, 115.0, 80.0); o.material = 2u; rough = 0.5; }
+        case 3u: { o.color = lin(110.0, 90.0, 68.0); o.material = 2u; rough = 0.7; }
+        case 4u: { o.color = lin(207.0, 201.0, 186.0); o.material = 19u; rough = 0.04; }
+        case 5u: { o.color = lin(74.0, 66.0, 50.0); o.material = 2u; rough = 0.6; }
+        default: { o.color = lin(140.0, 118.0, 84.0); o.material = 2u; rough = 0.22; }
+    }
+    let edge = (vnoise(world.xz * 1.1) - 0.5) * rough + (vnoise(world.xz * 3.7) - 0.5) * rough * 0.45;
+    let w = max(aa, 0.025);
+    o.cover = 1.0 - smoothstep(-w, w, d + edge);
+    if (k == 2u && f.z >= 0.0) {
+        // Dirt roads: two worn wheel ruts and a grassy hump between them.
+        let x = abs(f.x) / max(hw, 0.1);
+        let rut = 1.0 - smoothstep(0.07, 0.15, abs(x - 0.45));
+        o.color *= 1.0 - 0.2 * rut;
+        let hump = (1.0 - smoothstep(0.1, 0.2, x)) * (0.5 + 0.5 * vnoise(world.xz * 2.3));
+        o.color = mix(o.color, lin(96.0, 112.0, 62.0), hump * 0.45);
+    }
+    if ((k == 1u || k == 4u) && f.z >= 0.0) {
+        // Paved streets: a border of darker setts along each side.
+        let border = smoothstep(-0.45, -0.3, d) * (1.0 - smoothstep(-0.05, 0.0, d));
+        o.color *= 1.0 - 0.22 * border;
+    }
+    if (k == 5u) {
+        o.color *= 0.9 + 0.2 * vnoise(world.xz * 0.7);
+    }
+    return o;
+}
+
 @fragment
 fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     let flat_n = normalize(i.normal);
     let world = i.rel + g.camera.xyz;
     let m = u32(i.material + 0.5);
     let dist = length(i.rel);
-    var surf = surface(m & 31u, i.color, world, i.local, flat_n, normalize(i.lnormal), smoothstep(12.0, 60.0, dist));
+    // Derivatives must be taken before any branching.
+    let aa1 = fwidth(i.mark.x) + fwidth(i.mark.y);
+    let px = max(length(fwidth(world)), 1e-4);
+    let aa2 = fwidth(i.mark2.x) + fwidth(i.mark2.y);
+    var surf = surface(m & 31u, i.color, world, i.local, flat_n, normalize(i.lnormal), smoothstep(12.0, 60.0, dist), px);
     surf = overlays(surf, m >> 5u, world, flat_n);
+    // Roads, paths, plazas and yards painted onto the ground: the two nearest, the stronger one on top.
+    var mk = ground_mark(i.mark, world, aa1);
+    let mk2 = ground_mark(i.mark2, world, aa2);
+    if (mk2.cover > mk.cover) {
+        mk = mk2;
+    }
+    if (mk.cover > 0.001) {
+        let ms = surface(mk.material, mk.color, world, i.local, flat_n, normalize(i.lnormal), smoothstep(12.0, 60.0, dist), px);
+        surf.color = mix(surf.color, ms.color, mk.cover);
+        surf.spec = mix(surf.spec, ms.spec, mk.cover);
+        surf.h = mix(surf.h, ms.h, mk.cover);
+    }
     // Relief fades out with distance, where it would only shimmer.
     let relief = surf.h * (1.0 - smoothstep(30.0, 75.0, dist));
     let n = bump(flat_n, i.rel, relief);
@@ -695,7 +796,10 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
         sun = max(dot(n, g.sun_dir.xyz), 0.0) * sun_visibility(i.rel, flat_n);
     }
     let hemi = mix(mix(g.ground.rgb, g.horizon.rgb, smoothstep(-1.0, 0.0, n.y)), g.zenith.rgb, smoothstep(0.0, 1.0, n.y));
-    let ambient = hemi * g.fog.y * mix(0.3, 1.0, i.light);
+    // Sky light in the shade, toned halfway to grey: at full saturation it paints the shaded tops of ledges and
+    // stones bright blue, which reads as dark blue streaks from a distance.
+    let soft_hemi = mix(vec3<f32>(luma(hemi)), hemi, 0.5);
+    let ambient = soft_hemi * g.fog.y * mix(0.3, 1.0, i.light);
     var c = surf.color * (g.sun_color.rgb * sun + ambient + point_lights(i.rel, n, indoor));
     if (surf.spec > 0.0) {
         let v = normalize(-i.rel);

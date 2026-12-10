@@ -40,6 +40,8 @@ pub enum Step {
     Press(usize),
     Release(usize),
     Inventory(bool),
+    /// A drag and drop in the inventory, as the host receives it.
+    Move(net::Place, Option<net::Place>),
     InventoryTab(usize),
     Map(bool),
     Shot(&'static str),
@@ -72,6 +74,8 @@ impl Script {
                 perf_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("talk") {
                 talk_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("inventory") {
+                inventory_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("characters") {
                 character_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("bestiary") {
@@ -84,6 +88,8 @@ impl Script {
                 city_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("hold") {
                 hold_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("seams") {
+                seams_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("town") {
                 town_steps()
             } else if std::env::var_os("LUNGJA_GALLERY").is_some() {
@@ -164,6 +170,34 @@ fn talk_steps() -> Vec<Step> {
 
 /// Art review: every row of the gallery, then places in the world by day and the town by night.
 /// Character review: the gallery's row of rigged characters, a closer look, then skeletons in the crypt.
+/// The equipment screen as a new character sees it, then after a few drags: the hood taken off into the pack, the
+/// sword put into the last weapon set too, the spear into the fifth, a pack item moved; then the character tab.
+fn inventory_steps() -> Vec<Step> {
+    use Step::*;
+    use net::Place;
+    let hand = |set: u8, hand: u8| Some(Place::Hand { set, hand });
+    vec![
+        NewGame,
+        Wait(0.3),
+        Begin,
+        WaitForWorld,
+        Wait(3.0),
+        Inventory(true),
+        Wait(0.5),
+        Shot("i_equipment"),
+        Move(Place::Worn(0), Some(Place::Bag(17))),
+        Move(Place::Bag(1), hand(5, 1)),
+        Move(Place::Bag(5), Some(Place::Bag(12))),
+        Move(Place::Hand { set: 3, hand: 1 }, None),
+        Wait(0.6),
+        Shot("i_equipment_moved"),
+        InventoryTab(1),
+        Wait(0.4),
+        Shot("i_character"),
+        Quit,
+    ]
+}
+
 fn character_steps() -> Vec<Step> {
     use Step::*;
     let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(5.0)];
@@ -329,6 +363,37 @@ fn hold_steps() -> Vec<Step> {
     v
 }
 
+/// Where built things meet the ground: streets and paths, the plaza, walls, gates, a bridge, an elven city, an orc
+/// camp and a goblin cove, near and far. For checking gaps, flickering edges and dark lines.
+fn seams_steps() -> Vec<Step> {
+    use crate::gallery::{CampSpot, CitySpot, CoveSpot, Spot};
+    use Step::*;
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(5.0)];
+    let only = std::env::var("LUNGJA_ONLY").ok();
+    let spots = [
+        (Spot::Street, "s_street"),
+        (Spot::Market, "s_plaza"),
+        (Spot::Gate, "s_gate"),
+        (Spot::WallTop, "s_walltop"),
+        (Spot::Bridge, "s_bridge"),
+        (Spot::TownFar, "s_town_far"),
+        (Spot::City(CitySpot::Plaza), "s_city_plaza"),
+        (Spot::City(CitySpot::Gate), "s_city_gate"),
+        (Spot::Camp(CampSpot::Fire), "s_camp_fire"),
+        (Spot::Camp(CampSpot::Gate), "s_camp_gate"),
+        (Spot::Camp(CampSpot::Wall), "s_camp_wall"),
+        (Spot::Cove(CoveSpot::Causeway), "s_cove_causeway"),
+        (Spot::Cove(CoveSpot::Walks), "s_cove_walks"),
+    ];
+    for (spot, name) in spots {
+        if only.as_deref().is_none_or(|o| name.contains(o)) {
+            v.extend([Spot(spot), Wait(4.0), Shot(name)]);
+        }
+    }
+    v.push(Quit);
+    v
+}
+
 /// Town art review: the new gallery rows, then the town's buildings, rooms and what is built around it.
 fn town_steps() -> Vec<Step> {
     use crate::gallery::Spot;
@@ -479,11 +544,8 @@ fn steps() -> Vec<Step> {
         Inventory(true),
         InventoryTab(0),
         Wait(0.5),
-        Shot("12_inventory_weapons"),
+        Shot("12_inventory_equipment"),
         InventoryTab(1),
-        Wait(0.3),
-        Shot("13_inventory_armor"),
-        InventoryTab(2),
         Wait(0.3),
         Shot("14_inventory_character"),
         Inventory(false),

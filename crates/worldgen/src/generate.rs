@@ -45,6 +45,7 @@ pub fn generate(cfg: WorldConfig, progress: ProgressFn) -> WorldMap {
         cities: Vec::new(),
         warcamps: Vec::new(),
         coves: Vec::new(),
+        marks: Default::default(),
         society: Default::default(),
     };
     map.spawn = find_spawn(&map);
@@ -62,6 +63,7 @@ pub fn generate(cfg: WorldConfig, progress: ProgressFn) -> WorldMap {
     crate::warcamp::generate(&mut map);
     progress("Flooding goblin coves", 0.9999);
     crate::cove::generate(&mut map);
+    map.marks = crate::marks::build(&map);
     progress("Done", 1.0);
     map
 }

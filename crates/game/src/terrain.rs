@@ -3,7 +3,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use engine::camera::Camera;
-use engine::glam::{DVec3, Quat, Vec3, Vec4};
+use engine::glam::{DVec2, DVec3, Quat, Vec3, Vec4};
 use engine::mesh::{MeshData, material as mat};
 use engine::render::{MeshId, Renderer};
 use worldgen::rng::{hash3, unit};
@@ -628,6 +628,8 @@ fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, Mes
     let mut water = MeshData::default();
 
     let holes = world.hole_distance(ox + size / 2.0, oz + size / 2.0) < size as f32;
+    // Color and material of the cells along the node's edge, for its skirts.
+    let mut edge_style: HashMap<(usize, usize), (Vec3, f32)> = HashMap::new();
     for j in 0..cells {
         for i in 0..cells {
             if holes {
@@ -647,6 +649,10 @@ fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, Mes
                 let from = m.vertices.len();
                 m.tri(tri[0], tri[1], tri[2], color);
                 m.set_material_from(from, material);
+                set_marks(world, &mut m, from, ox, oz, step);
+                if i == 0 || j == 0 || i == cells - 1 || j == cells - 1 {
+                    edge_style.insert((i, j), (color, material));
+                }
             }
 
             let corners = [(i, j + 1), (i + 1, j + 1), (i + 1, j), (i, j)];
@@ -684,7 +690,7 @@ fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, Mes
         }
     }
 
-    add_skirts(&mut m, &local, step as f32, cells);
+    add_skirts(world, &mut m, &local, step as f32, cells, ox, oz, &edge_style);
 
     if key.level <= LOW_VEG_LEVEL {
         add_vegetation(world, protos, key, &mut m);
@@ -692,18 +698,46 @@ fn build_node(world: &WorldMap, protos: &Protos, key: NodeKey) -> (MeshData, Mes
     (m, water)
 }
 
-fn add_skirts(m: &mut MeshData, local: &dyn Fn(usize, usize) -> Vec3, step: f32, cells: usize) {
+/// Paints the ground marks (roads, paths, plazas) near the last triangle into its vertices: the frames of the two
+/// marks nearest its middle. The shader turns them into road per pixel.
+fn set_marks(world: &WorldMap, m: &mut MeshData, from: usize, ox: f64, oz: f64, step: f64) {
+    let world_xz = |v: &engine::mesh::Vertex| DVec2::new(ox + v.pos[0] as f64, oz + v.pos[2] as f64);
+    let c = m.vertices[from..].iter().map(world_xz).fold(DVec2::ZERO, |a, b| a + b) / (m.vertices.len() - from) as f64;
+    let [a, b] = world.marks.two_nearest(c, step * 1.2 + 1.0);
+    if a.is_none() {
+        return;
+    }
+    for v in &mut m.vertices[from..] {
+        let p = world_xz(v);
+        v.mark = a.map_or([0.0; 4], |g| g.frame(p));
+        v.mark2 = b.map_or([0.0; 4], |g| g.frame(p));
+    }
+}
+
+/// Curtains hanging down from the node's edges, hiding the cracks between nodes of different detail. They take the
+/// color, material and marks of the ground they hang from and are lit as if they were flat ground, so where a crack
+/// shows them they pass for more of the same ground rather than a dark line.
+#[allow(clippy::too_many_arguments)]
+fn add_skirts(world: &WorldMap, m: &mut MeshData, local: &dyn Fn(usize, usize) -> Vec3, step: f32, cells: usize, ox: f64, oz: f64, style: &HashMap<(usize, usize), (Vec3, f32)>) {
     let depth = Vec3::Y * step * 1.5;
-    let color = rgb(0x6a6052);
-    let mut edge = |p: Vec3, q: Vec3| {
+    let fallback = (rgb(0x6a6052), mat::DIRT);
+    let mut edge = |p: Vec3, q: Vec3, cell: (usize, usize)| {
+        let (color, material) = style.get(&cell).copied().unwrap_or(fallback);
+        let from = m.vertices.len();
         m.quad(p, q, q - depth, p - depth, color);
         m.quad(q, p, p - depth, q - depth, color);
+        m.set_material_from(from, material);
+        for v in &mut m.vertices[from..] {
+            v.normal = [0.0, 1.0, 0.0];
+        }
+        set_marks(world, m, from, ox, oz, step as f64);
     };
+    let last = cells - 1;
     for k in 0..cells {
-        edge(local(k, 0), local(k + 1, 0));
-        edge(local(k, cells), local(k + 1, cells));
-        edge(local(0, k), local(0, k + 1));
-        edge(local(cells, k), local(cells, k + 1));
+        edge(local(k, 0), local(k + 1, 0), (k, 0));
+        edge(local(k, cells), local(k + 1, cells), (k, last));
+        edge(local(0, k), local(0, k + 1), (0, k));
+        edge(local(cells, k), local(cells, k + 1), (last, k));
     }
 }
 

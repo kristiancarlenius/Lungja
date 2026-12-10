@@ -77,7 +77,8 @@ pub(crate) struct Fighter {
     pub dead: Option<f32>,
     pub level: u32,
     pub xp: u32,
-    pub inventory: Vec<ItemId>,
+    /// Pack slots; see `pack`.
+    pub bag: crate::pack::Bag,
     pub worn: Worn,
     pub attr: Attributes,
     pub skills: Skills,
@@ -126,7 +127,7 @@ impl Fighter {
             dead: None,
             level: 1,
             xp: 0,
-            inventory: items::starting_inventory(),
+            bag: crate::pack::starting_bag(&items::starting_loadouts()),
             worn: items::starting_worn(),
             attr: Attributes::default(),
             skills: Skills::default(),
@@ -206,7 +207,7 @@ impl Fighter {
             xp: self.xp,
             xp_next: xp_next(self.level),
             armor: self.armor(),
-            inventory: self.inventory.clone(),
+            bag: self.bag.clone(),
             worn: self.worn,
             health_regen: self.attr.health_regen,
             stamina_regen: self.attr.stamina_regen,
@@ -235,7 +236,17 @@ impl Fighter {
     }
 
     pub fn owns(&self, id: ItemId) -> bool {
-        self.inventory.contains(&id)
+        crate::pack::owns(&self.bag, &self.worn, id)
+    }
+
+    /// Applies a drag and drop in the inventory; see `pack::Gear::apply`.
+    pub fn move_item(&mut self, from: net::Place, to: Option<net::Place>) {
+        let (skills, level) = (&self.skills, self.level);
+        let can_use = |d: &items::ItemDef| stats::can_use(d, skills, level);
+        let changed = crate::pack::Gear { bag: &mut self.bag, worn: &mut self.worn, loadouts: &mut self.loadouts }.apply(from, to, can_use);
+        if changed {
+            self.hands = Default::default();
+        }
     }
 
     pub fn dodge(&mut self) {
@@ -571,7 +582,7 @@ impl Sim {
                     active: f.active,
                     level: f.level,
                     xp: f.xp,
-                    inventory: std::mem::take(&mut f.inventory),
+                    bag: std::mem::take(&mut f.bag),
                     worn: f.worn,
                     attr: f.attr,
                     skills: std::mem::take(&mut f.skills),

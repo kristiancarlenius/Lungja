@@ -78,8 +78,8 @@ Edit these to change what worlds contain; no code changes needed. `cargo test -p
 | Space | Jump (swim up in water) |
 | Left mouse | Use the item in your left hand (block with a shield, cast, attack) |
 | Right mouse | Use the item in your right hand |
-| Mouse wheel or 1-5 | Switch between the five weapon sets |
-| Tab | Inventory: put items in the left or right hand of a weapon set |
+| Mouse wheel or 1-6 | Switch between the six weapon sets |
+| Tab | Inventory: drag armor onto the body, weapons into the left or right hand of a weapon set; double click for a quick equip |
 | E | Use (open and close doors), talk to a person (type and press Enter to speak, Esc to leave) |
 | F | Toggle flying (Space/Ctrl up and down, scroll for speed) |
 | M | World map with territories (hover for biome, region, realm and place, click to teleport) |
@@ -97,6 +97,8 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `cargo run -p tools --release -- worldgen --seed 1 --town --out maps` writes a plan view of the town.
 - `LUNGJA_GALLERY=1` lays out every prop and material in rows near the spawn. With `LUNGJA_CAPTURE` it becomes an art review: a picture of each row, a river, a swamp, a forest, a mountain, the town by day and night, and a room. `LUNGJA_GALLERY=characters` shows the rigged characters (with `LUNGJA_START_AT=skeletons`, the crypt's skeletons instead). `LUNGJA_GALLERY=bestiary` lines up every kind of enemy near the spawn (they stand still and show their moves) and takes a picture of each beast and monster and of the races' warriors, mages and assassins. `LUNGJA_GALLERY=goblins` reviews the first goblin cove: its props, the gate, the causeway and boardwalks, the boss's shack inside and out, a shack, the pier, workshop and shaman. `LUNGJA_GALLERY=orcs` reviews the first orc stronghold: its props, the gate, the walls, the war fire, the hall and throne, a hut inside and out, the fighting pit, forge and pens. `LUNGJA_GALLERY=city` reviews the first elven city, on the ground, up the trees and across the bridges. `LUNGJA_GALLERY=hold` reviews the first dwarven stronghold, outside and through every hall. `LUNGJA_GALLERY=town` instead reviews the town: house styles, castle pieces and props in rows, then the gate, market, each house style, stairs, inn (down and upstairs), shop, forge, bridge and mine. Add `LUNGJA_ONLY=<name>` (for example `mine`) to take only the pictures whose name contains it.
 - `LUNGJA_GALLERY=talk` with `LUNGJA_CAPTURE` walks up to someone in the town, records their greeting and two answers, then leaves. `cargo run -p dialog --release --example converse -- [seed] [people] [--card]` holds the same kind of scripted conversations in the terminal and prints each person's card, answers, timings and the memory they keep (`LUNGJA_LINES="first|second"` sets what the player says).
+- `LUNGJA_GALLERY=inventory` with `LUNGJA_CAPTURE` captures the equipment screen as a new character sees it and after a few drags.
+- `LUNGJA_GALLERY=seams` with `LUNGJA_CAPTURE` checks where built things meet the ground: streets and footpaths, the plaza, the town wall's walkway, the gate, the bridge, the town from afar, an elven city, an orc camp and a goblin cove.
 - `LUNGJA_PERF=1` with `LUNGJA_CAPTURE` measures frame rate and draw counts in the town, a forest, by a river and on a mountain, with culling off and on, and writes them to the log (lines starting with PERF).
 - `LUNGJA_ALL_ITEMS=1` starts you with every item, every skill at 100 and level 25, for trying out gear.
 - `LUNGJA_CAPTURE=maps/capture` runs an automated screenshot pass: the window opens off screen without focus, equips every weapon type, swings, casts, opens each inventory tab and the map, saves a PNG of each into that folder, and quits. The steps are in `crates/game/src/capture.rs`.

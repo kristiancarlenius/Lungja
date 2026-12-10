@@ -200,7 +200,7 @@ impl Sim {
                     fighter.race = character.race.clone();
                     // Developer shortcut: every item, every skill at 100, level 25.
                     if std::env::var_os("LUNGJA_ALL_ITEMS").is_some() {
-                        fighter.inventory = (0..items::ITEMS.len() as items::ItemId).collect();
+                        fighter.bag = crate::pack::everything(&fighter.worn);
                         for s in items::Skill::ALL {
                             fighter.skills.set(s, crate::stats::MAX_SKILL);
                         }
@@ -254,21 +254,20 @@ impl Sim {
                     }
                 }
                 ClientMsg::Wear { slot, item } => {
-                    if let Some(mut f) = self.fighter(c)
-                        && (slot as usize) < items::ArmorSlot::COUNT
-                    {
+                    if let Some(mut f) = self.fighter(c) {
                         match item {
-                            None => f.worn[slot as usize] = None,
+                            None => f.move_item(net::Place::Worn(slot), None),
                             Some(i) => {
-                                if let Some((s, _)) = items::get(i).and_then(|d| d.armor())
-                                    && s as usize == slot as usize
-                                    && f.owns(i)
-                                    && items::get(i).is_some_and(|d| f.can_use(d))
-                                {
-                                    f.worn[slot as usize] = Some(i);
+                                if let Some(at) = f.bag.iter().position(|s| *s == Some(i)) {
+                                    f.move_item(net::Place::Bag(at as u8), Some(net::Place::Worn(slot)));
                                 }
                             }
                         }
+                    }
+                }
+                ClientMsg::Move { from, to } => {
+                    if let Some(mut f) = self.fighter(c) {
+                        f.move_item(from, to);
                     }
                 }
                 ClientMsg::Dodge => {
@@ -293,8 +292,11 @@ impl Sim {
             }
         }
         let mut found = Vec::new();
+        let mut taken = Vec::new();
+        let mut left = Vec::new();
         for (id, t, chest) in self.world.query_mut::<(&NetId, &Transform, &mut Chest)>() {
-            if id.0 == target && t.pos.distance(from) <= INTERACT_RANGE && !chest.open {
+            // A chest stays open to looting while things are left in it (the pack was full).
+            if id.0 == target && t.pos.distance(from) <= INTERACT_RANGE && (!chest.open || !chest.loot.is_empty()) {
                 chest.open = true;
                 found = std::mem::take(&mut chest.loot);
             }
@@ -303,12 +305,28 @@ impl Sim {
             && let Ok(mut f) = self.world.get::<&mut Fighter>(player)
         {
             for &i in &found {
-                if !f.inventory.contains(&i) {
-                    f.inventory.push(i);
+                if f.owns(i) {
+                    continue;
+                }
+                if crate::pack::stow(&mut f.bag, i) {
+                    taken.push(i);
+                } else {
+                    left.push(i);
                 }
             }
-            drop(f);
-            self.outbox.push((client, ServerMsg::Event(GameEvent::Loot { items: found })));
+        }
+        {
+            if !left.is_empty() {
+                for (id, chest) in self.world.query_mut::<(&NetId, &mut Chest)>() {
+                    if id.0 == target {
+                        chest.loot = left.clone();
+                    }
+                }
+                self.outbox.push((client, ServerMsg::Event(GameEvent::PackFull { left })));
+            }
+            if !taken.is_empty() {
+                self.outbox.push((client, ServerMsg::Event(GameEvent::Loot { items: taken })));
+            }
         }
     }
 

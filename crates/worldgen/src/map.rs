@@ -49,6 +49,8 @@ pub struct WorldMap {
     /// Orc strongholds, one at each orc warband's seat.
     pub warcamps: Vec<crate::warcamp::Warcamp>,
     /// Goblin swamp coves, one at each goblin gang's seat.
+    /// Roads, paths, plazas and yards painted into the terrain. See `marks`.
+    pub marks: crate::marks::Marks,
     pub coves: Vec<crate::cove::GoblinCove>,
     /// Factions, organizations, characters, camps, relations and history. See `society`.
     pub society: Society,
@@ -151,6 +153,7 @@ impl WorldMap {
         self.settlements.iter().any(|s| s.keeps_clear(x, z)) || self.strongholds.iter().any(|h| h.keeps_clear(x, z)) || self.cities.iter().any(|c| c.keeps_clear(x, z))
             || self.warcamps.iter().any(|w| w.keeps_clear(x, z))
             || self.coves.iter().any(|c| c.keeps_clear(x, z))
+            || self.marks.covers(x, z, 1.2)
     }
 
     pub fn town_at(&self, x: f64, z: f64, margin: f64) -> Option<&Settlement> {

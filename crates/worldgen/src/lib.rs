@@ -7,6 +7,7 @@ pub mod hold;
 pub mod warcamp;
 mod generate;
 pub mod map;
+pub mod marks;
 mod names;
 pub mod noise;
 mod outskirts;

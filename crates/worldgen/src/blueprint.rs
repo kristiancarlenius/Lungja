@@ -1757,17 +1757,37 @@ fn town_wall(length: f32, pieces: &[Option<(f32, f32)>], seed: u64) -> Blueprint
     let piece = length / pieces.len().max(1) as f32;
     let outer = Face { o: Vec3::Z * t, u: Vec3::X, n: Vec3::Z };
     let inner = Face { o: Vec3::Z * -t, u: Vec3::X, n: Vec3::NEG_Z };
+    let top_of = |mean: f32| ((mean + WALL_HEIGHT) * 2.0).round() / 2.0;
+    // The wall body, walkway and parapet run unbroken over neighbouring pieces at the same height, so a level
+    // stretch has no seams across its walkway or faces; it only steps where the ground makes it.
+    let mut runs: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for (j, p) in pieces.iter().enumerate() {
+        let Some((low, mean)) = *p else { continue };
+        let (x0, x1, top) = (j as f32 * piece, (j + 1) as f32 * piece, top_of(mean));
+        match runs.last_mut() {
+            Some(r) if (r.1 - x0).abs() < 1e-3 && r.2 == top => {
+                r.1 = x1;
+                r.3 = r.3.min(low);
+            }
+            _ => runs.push((x0, x1, top, low)),
+        }
+    }
+    let n_runs = runs.len();
+    for (k, &(x0, x1, top, low)) in runs.iter().enumerate() {
+        // Overlap the next run a little, so a step has no crack.
+        let x1 = if k + 1 < n_runs { x1 + 0.02 } else { x1 };
+        bp.cube(Vec3::new(x0, low - 1.5, -t), Vec3::new(x1, top, t), STONE_WALL, true, ext);
+        bp.cube(Vec3::new(x0, top - 0.25, t), Vec3::new(x1, top, t + 0.12), STONE, false, ext);
+        bp.cube(Vec3::new(x0, top, t - 0.5), Vec3::new(x1, top + 1.1, t), STONE_WALL, true, ext);
+        bp.cube(Vec3::new(x0, top, -t), Vec3::new(x1, top + 0.45, -t + 0.35), STONE_WALL, true, ext);
+    }
     for (j, p) in pieces.iter().enumerate() {
         let Some((low, mean)) = *p else { continue };
         let (x0, x1) = (j as f32 * piece, (j + 1) as f32 * piece + 0.02);
         let mid = (x0 + x1) / 2.0;
-        let top = ((mean + WALL_HEIGHT) * 2.0).round() / 2.0;
+        let top = top_of(mean);
         let bottom = low - 1.5;
         bp.cube(Vec3::new(x0, bottom, -t - 0.35), Vec3::new(x1, low + 1.0, t + 0.35), STONE, true, ext);
-        bp.cube(Vec3::new(x0, bottom, -t), Vec3::new(x1, top, t), STONE_WALL, true, ext);
-        bp.cube(Vec3::new(x0, top - 0.25, t), Vec3::new(x1, top, t + 0.12), STONE, false, ext);
-        bp.cube(Vec3::new(x0, top, t - 0.5), Vec3::new(x1, top + 1.1, t), STONE_WALL, true, ext);
-        bp.cube(Vec3::new(x0, top, -t), Vec3::new(x1, top + 0.45, -t + 0.35), STONE_WALL, true, ext);
         // Sloped weathering over the battered foot.
         for s in [1.0f32, -1.0] {
             bp.add(Shape::Box(Vec3::new((x1 - x0) / 2.0, 0.07, 0.22)), Vec3::new(mid, low + 1.08, s * (t + 0.16)), Quat::from_rotation_x(s * 0.5), STONE, false, ext);

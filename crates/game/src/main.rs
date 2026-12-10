@@ -6,6 +6,8 @@ mod creatures;
 mod beasts;
 mod character;
 mod eye;
+mod icons;
+mod pack_ui;
 mod gallery;
 mod game;
 mod hud;

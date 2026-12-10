@@ -434,6 +434,3 @@ impl Viewmodel {
     }
 }
 
-pub fn slot_label(id: Option<ItemId>) -> String {
-    id.and_then(items::get).map_or_else(|| "-".to_string(), |d| d.name.clone())
-}

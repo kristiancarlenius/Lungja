@@ -3,6 +3,7 @@ mod combat;
 mod folk;
 mod host;
 pub mod items;
+pub mod pack;
 pub mod moves;
 pub mod physics;
 pub mod stats;

@@ -356,7 +356,7 @@ impl Renderer {
         });
         let (joints_buf, joints_bg) = Self::make_joints(&device, &joints_layout, JOINTS_START);
 
-        let vertex_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 9 => Float32];
+        let vertex_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 9 => Float32, 12 => Float32x4, 13 => Float32x4];
         let instance_attrs = wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4];
         let buffers = vertex_layouts(&vertex_attrs, &instance_attrs);
         let multisample = wgpu::MultisampleState { count: msaa, ..Default::default() };
