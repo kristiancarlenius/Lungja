@@ -6,7 +6,7 @@ use std::path::Path;
 use dialog::talk::{self, Act, Meeting};
 use dialog::{Brain, Message, Reply, Request, Role, Status};
 use engine::egui::{self, Color32, RichText};
-use net::{ClientMsg, TalkAct, TalkEvent};
+use net::{ClientMsg, QuestInfo, TalkAct, TalkEvent};
 use worldgen::society::{Attitude, NpcId, Society};
 
 use crate::client::Client;
@@ -28,6 +28,9 @@ pub struct Convo {
     partial: String,
     /// Set once the conversation is over, with why.
     over: Option<String>,
+    /// Quests they offer, and which of them the player took.
+    offers: Vec<QuestInfo>,
+    taken: Vec<u32>,
 }
 
 pub struct Talker {
@@ -39,6 +42,8 @@ pub struct Talker {
     notes: Vec<(u64, u64)>,
     /// Why the last attempt to talk failed, for a toast.
     pub refused: Option<String>,
+    /// Quests the player took in the dialog box, for the host.
+    pub accepted: Vec<u32>,
 }
 
 fn act(a: Act) -> TalkAct {
@@ -69,7 +74,7 @@ impl Talker {
             Some(m) => log::info!("dialog model: {}", m.display()),
             None => log::warn!("no dialog model in models/: people cannot talk"),
         }
-        Self { brain: Brain::start(model), convo: None, waiting: None, notes: Vec::new(), refused: None }
+        Self { brain: Brain::start(model), convo: None, waiting: None, notes: Vec::new(), refused: None, accepted: Vec::new() }
     }
 
     /// True while a conversation is open or about to open: the keyboard belongs to the dialog box.
@@ -97,7 +102,7 @@ impl Talker {
 
     pub fn event(&mut self, ev: TalkEvent, society: &Society, client: &mut Client, player: &str, race: &str, time_of_day: f32) {
         match ev {
-            TalkEvent::Opened { entity, npc, opinion, memories } => {
+            TalkEvent::Opened { entity, npc, opinion, memories, offers, news } => {
                 if self.waiting != Some(entity) {
                     client.send(ClientMsg::TalkEnd { entity, memory: None });
                     return;
@@ -105,7 +110,8 @@ impl Talker {
                 self.waiting = None;
                 let id = NpcId(npc);
                 let n = society.npc(id);
-                let m = Meeting { player, race, opinion, memories: &memories, time_of_day };
+                let tasks: Vec<String> = offers.iter().map(|q| format!("{}: {}", q.title, q.story)).collect();
+                let m = Meeting { player, race, opinion, memories: &memories, time_of_day, tasks: &tasks, news: &news };
                 let messages = vec![Message::new(Role::System, talk::card(society, id, &m)), Message::new(Role::User, talk::opening(&m))];
                 self.convo = Some(Convo {
                     entity,
@@ -119,6 +125,8 @@ impl Talker {
                     pending: None,
                     partial: String::new(),
                     over: None,
+                    offers,
+                    taken: Vec::new(),
                 });
                 self.ask();
             }
@@ -230,6 +238,18 @@ impl Talker {
         }
     }
 
+    /// For scripted test runs: take every quest on offer.
+    pub fn accept_all(&mut self) {
+        if let Some(c) = &mut self.convo {
+            for q in &c.offers {
+                if !c.taken.contains(&q.id) {
+                    c.taken.push(q.id);
+                    self.accepted.push(q.id);
+                }
+            }
+        }
+    }
+
     /// For scripted test runs: say something as the player.
     pub fn script_say(&mut self, text: &str) {
         if let Some(c) = &mut self.convo {
@@ -281,6 +301,27 @@ impl Talker {
                             ui.label(RichText::new(why).italics().color(TEXT.gamma_multiply(0.6)));
                         }
                     });
+                    for q in &c.offers {
+                        ui.add_space(6.0);
+                        let taken = c.taken.contains(&q.id);
+                        egui::Frame::new().fill(Color32::from_rgba_unmultiplied(40, 32, 14, 140)).stroke(egui::Stroke::new(1.0, crate::journal::kind_color(q.kind).gamma_multiply(0.7))).corner_radius(4.0).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("{}:", q.kind.name())).font(heading_font(15.0)).color(crate::journal::kind_color(q.kind)));
+                                ui.label(RichText::new(&q.title).font(heading_font(17.0)).color(crate::journal::GOLD));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if taken {
+                                        ui.label(RichText::new("In your journal").italics().color(TEAL));
+                                    } else if ui.button(RichText::new("Accept").size(15.0)).clicked() {
+                                        c.taken.push(q.id);
+                                        self.accepted.push(q.id);
+                                    }
+                                });
+                            });
+                            ui.label(RichText::new(&q.story).size(15.0).color(TEXT.gamma_multiply(0.9)));
+                            ui.label(RichText::new(format!("Danger: {}    Reward: {}", crate::journal::danger(q.danger).name(), q.reward)).size(13.0).color(TEXT.gamma_multiply(0.6)));
+                        });
+                    }
                     ui.add_space(8.0);
                     if c.over.is_none() {
                         let edit = egui::TextEdit::singleline(&mut c.input).hint_text("Say something...").desired_width(f32::INFINITY).font(egui::FontId::proportional(18.0));

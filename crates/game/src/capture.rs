@@ -47,6 +47,15 @@ pub enum Step {
     Shot(&'static str),
     /// Walk up to the nearest person in town and start talking.
     TalkNearest,
+    /// Talk to the n-th nearest person (0 is the nearest).
+    TalkNth(usize),
+    /// Take every quest offered in the open conversation.
+    AcceptOffers,
+    /// Save the world (F5).
+    Save,
+    /// Continue the newest save, as the main menu's Continue does.
+    LoadLatest,
+    Journal(bool),
     /// Say something in the open conversation.
     Say(&'static str),
     /// End the conversation.
@@ -72,6 +81,12 @@ impl Script {
             dir,
             steps: if std::env::var_os("LUNGJA_PERF").is_some() {
                 perf_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("save") {
+                save_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("load") {
+                load_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("quests") {
+                quest_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("talk") {
                 talk_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("inventory") {
@@ -137,6 +152,57 @@ fn perf_steps() -> Vec<Step> {
     }
     v.push(Quit);
     v
+}
+
+/// Saving: a new game, a quest taken, a save, and quit (which saves again). Run `load` after it.
+fn save_steps() -> Vec<Step> {
+    use crate::gallery::Spot;
+    use Step::*;
+    let mut steps = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(4.0), Spot(Spot::Town), Wait(3.0)];
+    for k in 0..4 {
+        steps.extend([TalkNth(k), Wait(1.5), AcceptOffers, Wait(0.6), Leave, Wait(0.4)]);
+    }
+    steps.extend([Save, Wait(2.0), Shot("s_saved"), Quit]);
+    steps
+}
+
+/// Loading: continue the newest save, as the main menu's Continue does, and look at the journal.
+fn load_steps() -> Vec<Step> {
+    use Step::*;
+    vec![Wait(0.5), LoadLatest, WaitForWorld, Wait(4.0), Shot("l_loaded"), Journal(true), Wait(0.6), Shot("l_journal"), Quit]
+}
+
+/// Quests: ask around town and take what people offer, then the journal, the map with the followed quest, and
+/// the compass marker.
+fn quest_steps() -> Vec<Step> {
+    use crate::gallery::Spot;
+    use Step::*;
+    let mut steps = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(4.0), Spot(Spot::Town), Wait(3.0)];
+    for k in 0..8 {
+        steps.extend([TalkNth(k), Wait(1.5)]);
+        if k == 0 {
+            steps.push(Shot("q_offer"));
+        }
+        steps.extend([AcceptOffers, Wait(0.6)]);
+        if k == 0 {
+            steps.push(Shot("q_accepted"));
+        }
+        steps.extend([Leave, Wait(0.4)]);
+    }
+    steps.extend([
+        Wait(1.0),
+        Shot("q_hud"),
+        Journal(true),
+        Wait(0.6),
+        Shot("q_journal"),
+        Journal(false),
+        Map(true),
+        Wait(0.6),
+        Shot("q_map"),
+        Map(false),
+        Quit,
+    ]);
+    steps
 }
 
 /// Dialog: walk up to someone in town, hear their greeting, ask two things, leave, and talk to someone else.

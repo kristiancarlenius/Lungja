@@ -20,6 +20,12 @@ pub enum EventKind {
     Raid,
     Succession,
     Discovery,
+    /// A player's deed: a quest done.
+    Deed,
+    /// A war ended.
+    Peace,
+    /// A camp emptied of its people.
+    Cleared,
 }
 
 /// One entry in the world's chronicle. The dialog system pulls these in as facts.

@@ -71,6 +71,7 @@ struct Session {
     show_map: bool,
     show_inventory: bool,
     inventory_tab: usize,
+    journal: crate::journal::Journal,
     joined_at: Instant,
     target: Option<Target>,
     entities: Vec<RenderEntity>,
@@ -106,6 +107,8 @@ pub struct GameApp {
     art: Option<hud::Art>,
     /// Who the player made at character creation.
     character: net::Character,
+    /// The save to continue, when loading.
+    resume: Option<std::path::PathBuf>,
     /// Seconds since start, for menu animation.
     clock: f32,
 }
@@ -140,6 +143,7 @@ impl GameApp {
             script: crate::capture::Script::from_env(),
             art: None,
             character: net::Character::default(),
+            resume: None,
             clock: 0.0,
         }
     }
@@ -147,6 +151,26 @@ impl GameApp {
     /// Leaves character creation: generates the world in the background, then joins it.
     fn begin(&mut self, character: net::Character) {
         log::info!("new game as a {:.2} m {}", character.height, character.race);
+        self.resume = None;
+        self.generate(character);
+    }
+
+    /// Continues a saved world: builds it again from its seed, then the host loads what changed.
+    fn load(&mut self, path: std::path::PathBuf, meta: sim::save::SaveMeta) {
+        log::info!("loading {} ({}, seed {})", path.display(), meta.world, meta.seed);
+        self.cfg.seed = meta.seed;
+        if meta.size > 0.0 {
+            self.cfg.world_size = meta.size as f32;
+        }
+        if !meta.player.is_empty() {
+            self.cfg.player_name = meta.player.clone();
+        }
+        self.resume = Some(path);
+        let character = if meta.race.is_empty() { net::Character::default() } else { net::Character { race: meta.race, height: meta.height } };
+        self.generate(character);
+    }
+
+    fn generate(&mut self, character: net::Character) {
         self.character = character;
         let progress: Progress = Arc::new(Mutex::new(("Starting".into(), 0.0)));
         let (tx, rx) = channel();
@@ -189,6 +213,10 @@ impl GameApp {
                 }
             }
             Step::Quit => eng.quit(),
+            Step::LoadLatest => match sim::save::list(Path::new(crate::menu::SAVES)).into_iter().next() {
+                Some((path, meta)) => self.load(path, meta),
+                None => log::warn!("no save to load"),
+            },
             Step::Time(t) => self.time_override = Some(t),
             Step::Vsync(on) => eng.renderer.set_vsync(on),
             Step::Culling(on) => eng.renderer.culling = on,
@@ -217,7 +245,15 @@ impl GameApp {
     fn start_session(&mut self, eng: &mut Engine, map: WorldMap) {
         let map = Arc::new(map);
         let (server_t, client_t) = net::local::pair();
-        let host = sim::spawn_host(SimConfig::default(), map.clone(), Box::new(server_t));
+        // Automated capture runs leave no saves behind, except the one about saving.
+        let capture = std::env::var_os("LUNGJA_CAPTURE").is_some() && !matches!(std::env::var("LUNGJA_GALLERY").as_deref(), Ok("save" | "load"));
+        let save_path = match self.resume.clone() {
+            _ if capture => None,
+            Some(p) => Some(p),
+            None => Some(sim::save::new_path(Path::new(crate::menu::SAVES), &map.society.lore.world_name)),
+        };
+        let cfg = SimConfig { save_path, resume: self.resume.is_some(), world_name: map.society.lore.world_name.clone(), ..SimConfig::default() };
+        let host = sim::spawn_host(cfg, map.clone(), Box::new(server_t));
         let client = Client::connect(Box::new(client_t), &self.cfg.player_name, self.character.clone());
         let terrain = Terrain::new(map.clone(), &mut eng.renderer);
         let towns = Towns::new(&map, &mut eng.renderer);
@@ -282,6 +318,7 @@ impl GameApp {
             show_map: false,
             show_inventory: false,
             inventory_tab: 0,
+            journal: Default::default(),
             joined_at: Instant::now(),
             target: None,
             entities: Vec::new(),
@@ -525,14 +562,12 @@ impl Session {
                 self.client.send(ClientMsg::Hand { hand: hand as u8, down: false });
                 self.view.release(hand);
             }
-            Step::TalkNearest => {
+            Step::TalkNearest | Step::TalkNth(_) => {
                 let me = self.player.feet;
-                let near = self
-                    .entities
-                    .iter()
-                    .filter(|e| matches!(e.kind, EntityKind::Person(_)))
-                    .min_by(|a, b| a.pos.distance(me).total_cmp(&b.pos.distance(me)))
-                    .map(|e| (e.id, e.pos, e.rot));
+                let nth = if let Step::TalkNth(k) = step { *k } else { 0 };
+                let mut people: Vec<_> = self.entities.iter().filter(|e| matches!(e.kind, EntityKind::Person(_))).map(|e| (e.id, e.pos, e.rot)).collect();
+                people.sort_by(|a, b| a.1.distance(me).total_cmp(&b.1.distance(me)));
+                let near = people.get(nth).copied();
                 match near {
                     Some((id, pos, rot)) => {
                         let front = pos + (rot * Vec3::Z).as_dvec3() * 2.3;
@@ -550,6 +585,9 @@ impl Session {
             Step::Move(from, to) => self.client.send(ClientMsg::Move { from, to }),
             Step::InventoryTab(tab) => self.inventory_tab = tab,
             Step::Map(open) => self.show_map = open,
+            Step::Journal(open) => self.journal.open = open,
+            Step::AcceptOffers => self.talker.accept_all(),
+            Step::Save => self.client.send(ClientMsg::Save),
             Step::Gallery(row) => {
                 if let Some(&(feet, yaw, pitch)) = self.gallery.as_ref().and_then(|g| g.views.get(row)) {
                     self.look_from(eng, feet, yaw, pitch);
@@ -565,7 +603,7 @@ impl Session {
 
     fn combat_input(&mut self, eng: &mut Engine, was_captured: bool) {
         let status = self.status();
-        if !was_captured || self.dead() || self.show_inventory || self.show_map || self.talker.busy() {
+        if !was_captured || self.dead() || self.show_inventory || self.show_map || self.journal.open || self.talker.busy() {
             return;
         }
         let input = &eng.input;
@@ -650,6 +688,15 @@ impl Session {
                     let names: Vec<&str> = left.iter().filter_map(|&i| sim::items::get(i)).map(|d| d.name.as_str()).collect();
                     self.toast(format!("Your pack is full: left {}", names.join(", ")), egui::Color32::from_rgb(230, 140, 90));
                 }
+                GameEvent::Quest { title, news } => self.toast(format!("{title}: {news}"), crate::journal::GOLD),
+                GameEvent::Tidings { text } => self.banner = Some((text, 5.0)),
+                GameEvent::Saved { ok } => {
+                    if ok {
+                        self.toast("Game saved".into(), egui::Color32::from_rgb(150, 220, 160));
+                    } else {
+                        self.toast("Could not save the game".into(), egui::Color32::from_rgb(230, 120, 100));
+                    }
+                }
                 GameEvent::Loot { items } => {
                     for id in items {
                         if let Some(d) = sim::items::get(id) {
@@ -720,6 +767,12 @@ impl Session {
             self.talker.event(ev, &self.map.society, &mut self.client, &self.player_name, &self.race, time_of_day);
         }
         self.talker.update(&mut self.client);
+        for id in std::mem::take(&mut self.talker.accepted) {
+            self.client.send(ClientMsg::AcceptQuest(id));
+        }
+        if let Some((quests, story)) = self.client.journal.take() {
+            self.journal.set(quests, story);
+        }
         if let Some(why) = self.talker.refused.take() {
             self.toast(why, egui::Color32::from_rgb(230, 190, 150));
         }
@@ -759,6 +812,13 @@ impl Session {
         if eng.input.pressed(KeyCode::Tab) && !busy {
             self.show_inventory = !self.show_inventory;
             eng.set_mouse_captured(!self.show_inventory);
+        }
+        if eng.input.pressed(KeyCode::F5) && !busy {
+            self.client.send(ClientMsg::Save);
+        }
+        if eng.input.pressed(KeyCode::KeyJ) && !busy {
+            self.journal.open = !self.journal.open;
+            eng.set_mouse_captured(!self.journal.open);
         }
         self.combat_input(eng, was_captured);
         let status = self.status();
@@ -871,6 +931,11 @@ impl Session {
             hud::rolodex(ctx, &status, self.roll, &art);
         }
         self.radar(ctx, eng);
+        if let Some(q) = self.journal.tracked() {
+            let me = self.player.feet;
+            let far = q.target.map(|t| worldgen::glam::DVec2::new(t[0] - me.x, t[1] - me.z).length());
+            crate::journal::tracker(ctx, q, far, hud::radar_bottom(ctx) + 6.0);
+        }
         hud::enemies(ctx, &self.enemies, status.level);
         hud::toasts(ctx, &self.toasts);
         if let Some((text, t)) = &self.banner {
@@ -904,6 +969,15 @@ impl Session {
             });
         }
 
+        if self.journal.open {
+            match self.journal.ui(ctx) {
+                Some(crate::journal::JournalAction::Abandon(id)) => self.client.send(ClientMsg::AbandonQuest(id)),
+                None => {}
+            }
+            if !self.journal.open {
+                eng.set_mouse_captured(true);
+            }
+        }
         if self.show_inventory {
             let mut open = true;
             match hud::inventory(ctx, &status, &mut self.inventory_tab, &mut open) {
@@ -918,7 +992,7 @@ impl Session {
 
         if !eng.mouse_captured() && self.joined_at.elapsed().as_secs_f32() < 15.0 && !self.show_inventory {
             egui::Area::new(egui::Id::unique("hint")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -130.0]).show(ctx, |ui| {
-                ui.label(egui::RichText::new("Click to play   Mouse: left/right hand   Wheel or 1-6: weapon set   Ctrl: dodge   Tab: inventory").size(18.0));
+                ui.label(egui::RichText::new("Click to play   Mouse: left/right hand   Wheel or 1-6: weapon set   Ctrl: dodge   Tab: inventory   J: journal   M: map   F5: save").size(18.0));
             });
         }
     }
@@ -962,7 +1036,15 @@ impl Session {
         let f = eng.camera.forward();
         hud::radar(
             ctx,
-            &hud::Radar { texture, world_size: self.map.size() as f64, pos: me, forward: (f.x as f64, f.z as f64), dots: &dots, places: &places },
+            &hud::Radar {
+                texture,
+                world_size: self.map.size() as f64,
+                pos: me,
+                forward: (f.x as f64, f.z as f64),
+                dots: &dots,
+                places: &places,
+                quest: self.journal.tracked().and_then(|q| q.target).map(|t| worldgen::glam::DVec2::new(t[0], t[1])),
+            },
             &art,
         );
     }
@@ -1021,6 +1103,16 @@ impl Session {
                 if e.kind == EntityKind::Creature(CreatureKind::Wolf) && e.state & FLAG_DEAD == 0 {
                     painter.circle_filled(to_screen(e.pos.x, e.pos.z), 2.0, egui::Color32::from_rgb(90, 90, 90));
                 }
+            }
+            // The followed quest: a gold pin where it leads, pulsing.
+            if let Some(q) = self.journal.tracked()
+                && let Some(t) = q.target
+            {
+                let at = to_screen(t[0], t[1]);
+                let pulse = (self.time * 3.0).sin() * 0.5 + 0.5;
+                painter.circle_stroke(at, 9.0 + pulse * 6.0, egui::Stroke::new(2.0, crate::journal::GOLD.gamma_multiply(0.7 - pulse * 0.5)));
+                crate::journal::pin(&painter, at - egui::vec2(0.0, 14.0), 7.0);
+                painter.text(at + egui::vec2(0.0, 6.0), egui::Align2::CENTER_TOP, &q.title, egui::FontId::proportional(14.0), crate::journal::GOLD);
             }
             painter.line_segment([me, me + egui::vec2(f.x, f.z).normalized() * 14.0], egui::Stroke::new(2.0, egui::Color32::WHITE));
             painter.circle_filled(me, 5.0, egui::Color32::from_rgb(220, 40, 40));
@@ -1131,6 +1223,7 @@ impl Game for GameApp {
         }
         match action {
             crate::menu::Action::Begin(character) => self.begin(character),
+            crate::menu::Action::Load(path, meta) => self.load(path, meta),
             crate::menu::Action::Quit => eng.quit(),
             crate::menu::Action::None => {}
         }

@@ -326,6 +326,14 @@ impl Controller {
         let mut boxes = Vec::new();
         let mut roofs = Vec::new();
         statics.near(self.feet, &mut boxes, &mut roofs);
+        if !statics.underground(self.feet + DVec3::Y * 0.5) {
+            for g in worldgen::flora::near(map, self.feet.x, self.feet.z, 2.5) {
+                if let Some(o) = worldgen::flora::obstacle(&g) {
+                    let [x, y, z] = o.center;
+                    boxes.push(Obb::from_rot(DVec3::new(x, y, z), Vec3::from(o.half), Quat::from_rotation_y(o.yaw)));
+                }
+            }
+        }
         boxes.extend(dynamic.iter().filter(|b| b.center.distance(self.feet) < 6.0));
 
         if input.jump && (self.on_ground || self.swimming) {

@@ -1,7 +1,61 @@
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 11;
+
+/// The four kinds of quest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QuestKind {
+    /// Bring back something lost or stolen.
+    Retrieve,
+    /// Kill a foe or clear an enemy camp, stronghold or crypt.
+    Slay,
+    /// Carry a letter to someone in another town.
+    Deliver,
+    /// Fight in a battle between two factions at war, for the side you stand with.
+    War,
+}
+
+impl QuestKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            QuestKind::Retrieve => "Retrieve",
+            QuestKind::Slay => "Slay",
+            QuestKind::Deliver => "Deliver",
+            QuestKind::War => "War",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QuestStage {
+    /// Offered in a conversation, not taken yet.
+    Offered,
+    Active,
+    /// The deed is done: go back to whoever gave the quest.
+    Return,
+    Done,
+}
+
+/// A quest as the player sees it in a conversation and in the journal.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuestInfo {
+    pub id: u32,
+    pub kind: QuestKind,
+    pub stage: QuestStage,
+    pub title: String,
+    /// Who gave it, and for whom: "Mira Ashford, smith in Oakvale, for the Iron Guild".
+    pub giver: String,
+    /// Why it matters: the people, places and history behind it.
+    pub story: String,
+    /// What to do now: "Clear Grimtooth Hideout (3 of 7 left)".
+    pub objective: String,
+    /// Where to go now, on the ground (x, z), if anywhere.
+    pub target: Option<[f64; 2]>,
+    /// "Danger: Veteran", the tier of what you face.
+    pub danger: u8,
+    pub reward: String,
+}
 
 /// Weapon sets: the bottom row of the inventory grid, one split tile (left hand, right hand) per column.
 pub const SETS: usize = 6;
@@ -43,6 +97,12 @@ pub enum ClientMsg {
     /// Mouse button for a hand went down or up. Hand 0 is left, 1 is right.
     Hand { hand: u8, down: bool },
     SelectSlot(u8),
+    /// Take a quest offered in the current conversation.
+    AcceptQuest(u32),
+    /// Give up an active quest.
+    AbandonQuest(u32),
+    /// Save the world now.
+    Save,
     Equip { slot: u8, hand: u8, item: Option<u16> },
     /// Put on an armor piece, or take off whatever is worn in that armor slot.
     Wear { slot: u8, item: Option<u16> },
@@ -72,7 +132,9 @@ pub enum TalkAct {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum TalkEvent {
     /// The person will talk: their opinion of the player and what they remember of earlier talks.
-    Opened { entity: u64, npc: u32, opinion: i16, memories: Vec<String> },
+    /// `offers` are quests they have for the player; `news` are quest matters just settled with them (a letter
+    /// handed over, a deed reported), for the dialog model to react to.
+    Opened { entity: u64, npc: u32, opinion: i16, memories: Vec<String>, offers: Vec<QuestInfo>, news: Vec<String> },
     Refused { entity: u64, reason: String },
     /// The host ended it: the player walked off, or the person fled or attacked.
     Closed { entity: u64 },
@@ -90,6 +152,8 @@ pub enum ServerMsg {
     Impulse(Vec3),
     Event(GameEvent),
     Talk(TalkEvent),
+    /// The player's quests and the story of their deeds, oldest first. Sent when anything changes.
+    Journal { quests: Vec<QuestInfo>, story: Vec<String> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,6 +171,12 @@ pub enum GameEvent {
     Loot { items: Vec<u16> },
     /// Some loot did not fit in the pack and was left where it was.
     PackFull { left: Vec<u16> },
+    /// A quest moved on: taken, a step done, finished.
+    Quest { title: String, news: String },
+    /// Something happened in the world that everyone hears of (a war declared).
+    Tidings { text: String },
+    /// The world was saved (or saving failed).
+    Saved { ok: bool },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

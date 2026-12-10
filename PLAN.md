@@ -157,6 +157,45 @@ All levels live in the same graph of entities, facts and events in the world DB,
 
 A story director ticks the world at coarse resolution (daily in game time). Factions advance their plans whether or not the player helps, and outcomes are resolved off screen. Players change outcomes by acting, and dialog can resolve quests too (persuasion, lies, information).
 
+### 5.1 Quests (built, `crates/sim/src/quest.rs`)
+
+Four kinds, more can be added as `Task` variants: **retrieve**, **slay** (a foe, a camp, an orc stronghold, a goblin cove, a crypt), **deliver** and **war**. Every quest comes from a person you talk to, on their own behalf, their organization's or their faction's, and is built from the society graph so it is part of their story:
+
+- Personal (one concern per person, weighted; the same one every time until it is dealt with):
+  - raids on their town in the chronicle: the raiders hunted down, or what they stole brought back from the camp;
+  - revenge on someone who now lives in a camp;
+  - letters: an offer of peace between feuding families, a debt repaid, a secret letter to a lover, an apology to an estranged relative, news for family in another town;
+  - a Seraph relic, for knowledge, fame or money;
+  - whatever camp troubles the town;
+  - a family sword lost in a dragon's or troll's hoard.
+- Duty (at most one):
+  - organizations' goals: destroy a camp, a relic sought since the chronicle's discovery event;
+  - soldiers and lawmen want orc strongholds and goblin coves cleared, the faithful want cult lairs and crypts cleansed;
+  - traders send ledgers to members elsewhere;
+  - rulers write to allied rulers and want rival factions' hired bandits gone;
+  - **war**: from level 8, a faction at war calls on players it counts as its own (its opinion of them at least 15).
+
+Doing a quest changes the world:
+- Opinions ripple through families, organizations and factions (`Society::affect`).
+- Letters change what the two people think of each other: peace can end a feud, and payment ends a debt.
+- A camp with nobody left is gone: it is no longer hostile, its leader is dead, and the chronicle records it.
+- Battles weaken the losing faction, and after three, or once it is half as strong, it sues for peace.
+- Each deed is written into the chronicle with the player as an actor, and these entries are the player's **story** (journal, Story tab).
+- From level 8, every five minutes, the two nearby factions that hate each other most may declare war, and everyone hears of it.
+
+Rules:
+- Creatures belong to a `Group` (camp, stronghold, cove, crypt or army). Kills count toward slay quests whoever makes them.
+- Camps, strongholds and coves no longer respawn; crypts still refill.
+- A war battle spawns when the player reaches the field. It has two armies: allied soldiers fight the enemy army and never the player, and players cannot hit them.
+- Retrieve quests put a chest at the place that only that player can open.
+- Letters are handed over, and deeds reported, simply by talking to the person.
+- Offers appear in the dialog box with an Accept button. The dialog model is told about the person's tasks and what was just settled, so they can talk about it.
+- The journal (J) lists quests in hand. Selecting one follows it:
+  - a gold pin on the map;
+  - a marker on the compass, or an arrow on its rim when far;
+  - the objective and distance under the compass.
+- Quests live on the host per player name. There is no save yet.
+
 ---
 
 ## 6. Milestones
@@ -215,6 +254,7 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
 
 - Clean seams where built things meet the ground (2026-12-10). Roads, streets, the plaza, door footpaths, elven paths, orc yards and goblin mud are no longer separate meshes draped over the terrain (they had gaps, terrain poking through, flicker in the distance and wedges at bends). `worldgen::marks` collects them as segments and discs with a grid index, and each terrain vertex carries the frame of the two nearest marks: signed distance across and along a straight segment, which interpolates exactly across a triangle of any size. The shader paints them per pixel with antialiased edges (ragged for dirt, wheel ruts and a grassy hump on roads, darker border setts on paved streets), so they stay sharp at every level of detail. Terrain skirts take the color, material and marks of the ground they hang from and point their normals up, so cracks between detail levels no longer show as dark lines. Every blueprint part grows by its own 1 to 8 mm, so coplanar faces of different parts never fight and touching parts overlap. Town walls build their body, walkway and parapet as unbroken runs over pieces of equal height. The shader's thin lines (cracks, mortar, joints, seams, veins) are drawn with `aa_step`, never thinner than a pixel and fading as they shrink below it, which removes the dotted lines up close and crawling streaks far away. Sky light in the shade is toned halfway to grey so shaded ledges no longer paint blue stripes. LUNGJA_GALLERY=seams reviews streets, plaza, wall top, gate, bridge, a far view, an elven city, an orc camp and a goblin cove.
 
+- Quests and journal (2026-12-10), see 5.1. LUNGJA_GALLERY=quests asks around town, takes what is offered and captures the dialog, journal, map and compass.
 - Inventory with drag and drop (2026-12-10). The equipment tab shows a paper doll with armor slots on the head, torso, hands, legs and feet (each body part takes on the color of what is worn), beside a 6 x 4 grid: three rows of pack slots (18) and a bottom row of six weapon sets drawn as split tiles, left hand | right hand. Items move by drag and drop; the host checks every move (`sim::pack`, unit tested). Armor is in the pack or on the body; weapons and spells always stay in the pack and a set's hands only point at them, so one weapon can be in several sets. Dragging a weapon out of a set (anywhere off the grid) empties that hand; a two handed weapon spans both halves of its set. Double click is a quick equip. Items that need more skill or level show a red tint and cannot be equipped. Icons are drawn as vector shapes for every weapon type, school of magic and armor piece, tinted by material, with a tier stripe; hovering shows name, tier, stats, requirements and which sets use the item. Loot that does not fit stays in the chest (a toast says the pack is full). A new character now starts with only the weapons in their six sets and the cloth outfit. Weapon sets went from five to six (keys 1-6). LUNGJA_GALLERY=inventory captures the screen before and after a few moves.
 
 ---

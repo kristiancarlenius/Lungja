@@ -61,6 +61,7 @@ pub fn spawn_host(cfg: SimConfig, map: Arc<WorldMap>, mut transport: Box<dyn Ser
                     next = now;
                 }
             }
+            sim.save(true);
             log::info!("host stopped at tick {}", sim.tick);
         })
         .expect("failed to spawn host thread");

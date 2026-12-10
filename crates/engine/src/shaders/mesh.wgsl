@@ -62,10 +62,35 @@ fn light_of(vertex_light: f32, m0w: f32) -> f32 {
     return vertex_light;
 }
 
+/// Things that move on their own: grass bends in gusts of wind, flames lick upwards and waver.
+fn animate(v: VsIn, world: vec4<f32>) -> vec4<f32> {
+    let m = u32(v.material + 0.5) % 32u;
+    let t = g.params.x;
+    var p = world;
+    if (m == 26u) {
+        let w = v.mark.x;
+        let ph = dot(world.xz, vec2<f32>(0.21, 0.17));
+        // Gusts roll across the field as slow waves.
+        let gust = 0.55 + 0.45 * sin(t * 0.8 - world.x * 0.045 - world.z * 0.03);
+        p.x += w * gust * (0.22 * sin(t * 1.9 + ph) + 0.06 * sin(t * 4.3 + ph * 2.7) + 0.12);
+        p.z += w * gust * (0.12 * cos(t * 1.6 + ph * 1.3) + 0.05 * sin(t * 3.7 + ph) + 0.06);
+        p.y -= w * gust * 0.08;
+    } else if (m == 27u) {
+        let up = v.mark.x;
+        let ph = v.mark.y * 6.2832;
+        let size = v.mark.z;
+        let k = up * up * size;
+        p.x += k * (0.16 * sin(t * 8.3 + ph) + 0.09 * sin(t * 13.1 + ph * 1.7));
+        p.z += k * (0.16 * cos(t * 7.1 + ph * 1.3) + 0.09 * sin(t * 11.9 + ph));
+        p.y += up * size * (0.22 * sin(t * 9.7 + ph * 2.1) + 0.1 * sin(t * 17.3 + ph));
+    }
+    return p;
+}
+
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
     let model = model_of(v);
-    let world = model * vec4<f32>(v.pos, 1.0);
+    let world = animate(v, model * vec4<f32>(v.pos, 1.0));
     var o: VsOut;
     o.clip = g.view_proj * world;
     o.rel = world.xyz;
@@ -810,7 +835,13 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     c = apply_fog(c, i.rel);
     // Glowing parts (flames, lantern glass) skip all of the above.
     if (i.light > 1.5) {
-        c = apply_fog(i.color * 1.4, i.rel);
+        var bright = 1.4;
+        if (u32(i.material + 0.5) % 32u == 27u) {
+            let t = g.params.x;
+            let ph = i.mark.y * 40.0;
+            bright *= 0.82 + 0.14 * sin(t * 15.0 + ph) + 0.1 * sin(t * 23.0 + ph * 1.7) + 0.12 * i.mark.x;
+        }
+        c = apply_fog(i.color * bright, i.rel);
     }
     return vec4<f32>(c, 1.0);
 }

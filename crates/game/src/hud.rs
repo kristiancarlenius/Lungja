@@ -274,6 +274,14 @@ pub struct Radar<'a> {
     pub dots: &'a [(engine::glam::DVec3, Color32)],
     /// Named places to mark.
     pub places: &'a [(engine::glam::DVec2, &'a str)],
+    /// Where the followed quest leads, on the ground.
+    pub quest: Option<engine::glam::DVec2>,
+}
+
+/// The bottom of the compass, for what goes under it.
+pub fn radar_bottom(ctx: &egui::Context) -> f32 {
+    use uiart::layout::*;
+    4.0 + COMPASS * hud_scale(ctx) * 0.82
 }
 
 /// Meters from the center to the edge of the radar.
@@ -328,6 +336,20 @@ pub fn radar(ctx: &egui::Context, r: &Radar, art: &Art) {
         if let Some(at) = to_screen(pos.x, pos.z, 0.95) {
             p.circle_filled(at, 4.5, color.gamma_multiply(0.25));
             p.circle_filled(at, 2.6, *color);
+        }
+    }
+    if let Some(q) = r.quest {
+        let (dx, dz) = (q.x - r.pos.x, q.y - r.pos.z);
+        let (lx, ly) = ((dx * rx + dz * rz) / RADAR_RANGE, -(dx * fx + dz * fz) / RADAR_RANGE);
+        let d = (lx * lx + ly * ly).sqrt();
+        if d <= 0.9 {
+            crate::journal::pin(&p, c + Vec2::new(lx as f32, ly as f32) * radius - Vec2::new(0.0, 7.0), 4.5);
+        } else {
+            // On the rim, pointing the way.
+            let dir = Vec2::new((lx / d) as f32, (ly / d) as f32);
+            let at = c + dir * radius * 0.9;
+            let side = Vec2::new(-dir.y, dir.x);
+            p.add(egui::Shape::convex_polygon(vec![at + dir * 8.0, at - dir * 4.0 + side * 6.0, at - dir * 4.0 - side * 6.0], crate::journal::GOLD, Stroke::new(1.2, Color32::from_rgb(60, 40, 10))));
         }
     }
     p.add(egui::Shape::convex_polygon(

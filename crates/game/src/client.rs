@@ -35,6 +35,8 @@ pub struct Client {
     pub impulse: Vec3,
     pub events: Vec<GameEvent>,
     pub talk: Vec<net::TalkEvent>,
+    /// The latest journal from the host, not yet taken by the game.
+    pub journal: Option<(Vec<net::QuestInfo>, Vec<String>)>,
 }
 
 impl Client {
@@ -52,6 +54,7 @@ impl Client {
             impulse: Vec3::ZERO,
             events: Vec::new(),
             talk: Vec::new(),
+            journal: None,
         }
     }
 
@@ -70,6 +73,7 @@ impl Client {
                 ServerMsg::Impulse(v) => self.impulse += v,
                 ServerMsg::Event(e) => self.events.push(e),
                 ServerMsg::Talk(t) => self.talk.push(t),
+                ServerMsg::Journal { quests, story } => self.journal = Some((quests, story)),
                 ServerMsg::Snapshot(s) => {
                     if self.snapshots.back().is_none_or(|b| s.tick > b.tick) {
                         self.snapshots.push_back(s);

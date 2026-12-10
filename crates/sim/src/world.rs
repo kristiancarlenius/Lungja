@@ -16,11 +16,15 @@ pub struct SimConfig {
     pub world_name: String,
     pub tick_rate: u32,
     pub day_length_secs: f32,
+    /// Where the world is saved (on quit, every few minutes and when asked), if anywhere.
+    pub save_path: Option<std::path::PathBuf>,
+    /// Load the save at `save_path` when starting.
+    pub resume: bool,
 }
 
 impl Default for SimConfig {
     fn default() -> Self {
-        Self { world_name: "Testland".into(), tick_rate: 30, day_length_secs: 48.0 * 60.0 }
+        Self { world_name: "Testland".into(), tick_rate: 30, day_length_secs: 48.0 * 60.0, save_path: None, resume: false }
     }
 }
 
@@ -41,9 +45,11 @@ struct Door {
     open: bool,
     angle: f32,
 }
-struct Chest {
-    open: bool,
-    loot: Vec<ItemId>,
+pub(crate) struct Chest {
+    pub open: bool,
+    pub loot: Vec<ItemId>,
+    /// Holds what a quest is after: only its player (by name) can open it.
+    pub quest: Option<(String, u32)>,
 }
 
 const DOOR_SPEED: f32 = 3.0;
@@ -65,6 +71,12 @@ pub struct Sim {
     /// The world's people and their opinions, changed by play.
     pub(crate) society: worldgen::society::Society,
     pub(crate) talks: crate::folk::Talks,
+    pub(crate) quests: crate::quest::Quests,
+    /// Players who are not here now, as they were when they left or when the world was loaded.
+    pub(crate) saved_players: HashMap<String, crate::save::PlayerSave>,
+    /// Play time before this session, from the save.
+    pub(crate) played: f64,
+    autosave: f32,
     next_id: u64,
     pub(crate) spawn: DVec3,
     pub(crate) spawn_dir: DVec3,
@@ -95,6 +107,10 @@ impl Sim {
             names: HashMap::new(),
             society,
             talks: Default::default(),
+            quests: Default::default(),
+            saved_players: HashMap::new(),
+            played: 0.0,
+            autosave: crate::save::AUTOSAVE,
             next_id: 1,
             spawn,
             spawn_dir,
@@ -106,6 +122,12 @@ impl Sim {
         sim.spawn_chests();
         sim.spawn_creatures();
         sim.spawn_folk();
+        if sim.cfg.resume
+            && let Some(path) = sim.cfg.save_path.clone()
+            && let Err(e) = sim.load(&path)
+        {
+            log::warn!("could not load the save: {e}");
+        }
         sim
     }
 
@@ -147,7 +169,7 @@ impl Sim {
         for d in &map.dungeons {
             let (pos, yaw) = d.chest;
             let e = self.spawn_entity(EntityKind::Chest, d.to_world(pos), Quat::from_rotation_y(yaw + d.yaw));
-            let _ = self.world.insert_one(e, Chest { open: false, loot: loot.clone() });
+            let _ = self.world.insert_one(e, Chest { open: false, loot: loot.clone(), quest: None });
         }
     }
 
@@ -177,6 +199,7 @@ impl Sim {
         match event {
             ServerEvent::Connected(c) => log::info!("client {c} connected"),
             ServerEvent::Disconnected(c) => {
+                self.remember_player(c);
                 if let Some(e) = self.players.remove(&c) {
                     let _ = self.world.despawn(e);
                 }
@@ -215,6 +238,8 @@ impl Sim {
                     let id = self.world.get::<&NetId>(e).unwrap().0;
                     log::info!("{name} ({}, {:.2} m) joined as entity {id}", character.race, character.height);
                     out.send(c, ServerMsg::Welcome { player: id, tick_rate: self.cfg.tick_rate, world: self.world_info() });
+                    self.restore_player(c, e);
+                    self.send_journal(c);
                 }
                 ClientMsg::PlayerState { pos, yaw, pitch, sprint, view_tick } => {
                     let tick = self.tick as f64;
@@ -270,6 +295,12 @@ impl Sim {
                         f.move_item(from, to);
                     }
                 }
+                ClientMsg::AcceptQuest(id) => self.accept_quest(c, id),
+                ClientMsg::Save => {
+                    let ok = self.save(false);
+                    self.outbox.push((c, ServerMsg::Event(GameEvent::Saved { ok })));
+                }
+                ClientMsg::AbandonQuest(id) => self.abandon_quest(c, id),
                 ClientMsg::Dodge => {
                     if let Some(mut f) = self.fighter(c) {
                         f.dodge();
@@ -294,9 +325,21 @@ impl Sim {
         let mut found = Vec::new();
         let mut taken = Vec::new();
         let mut left = Vec::new();
+        let name = self.names.get(&client).cloned().unwrap_or_default();
+        let mut quest_found = None;
         for (id, t, chest) in self.world.query_mut::<(&NetId, &Transform, &mut Chest)>() {
+            if id.0 != target || t.pos.distance(from) > INTERACT_RANGE {
+                continue;
+            }
+            if let Some((owner, q)) = &chest.quest {
+                if *owner == name && !chest.open {
+                    chest.open = true;
+                    quest_found = Some(*q);
+                }
+                continue;
+            }
             // A chest stays open to looting while things are left in it (the pack was full).
-            if id.0 == target && t.pos.distance(from) <= INTERACT_RANGE && (!chest.open || !chest.loot.is_empty()) {
+            if !chest.open || !chest.loot.is_empty() {
                 chest.open = true;
                 found = std::mem::take(&mut chest.loot);
             }
@@ -328,6 +371,16 @@ impl Sim {
                 self.outbox.push((client, ServerMsg::Event(GameEvent::Loot { items: taken })));
             }
         }
+        if let Some(q) = quest_found {
+            self.quest_chest_opened(client, q);
+        }
+    }
+
+    /// A chest holding what a quest is after, which only that player can open. Returns its net id.
+    pub(crate) fn spawn_quest_chest(&mut self, pos: DVec3, owner: &str, quest: u32) -> u64 {
+        let e = self.spawn_entity(EntityKind::Chest, pos, Quat::IDENTITY);
+        let _ = self.world.insert_one(e, Chest { open: false, loot: Vec::new(), quest: Some((owner.to_string(), quest)) });
+        self.world.get::<&NetId>(e).map(|n| n.0).unwrap_or(0)
     }
 
     pub fn step(&mut self) {
@@ -352,6 +405,14 @@ impl Sim {
         }
         self.step_combat(dt);
         self.step_folk(dt);
+        self.step_quests(dt);
+        self.autosave -= dt;
+        if self.autosave <= 0.0 {
+            self.autosave = crate::save::AUTOSAVE;
+            if !self.players.is_empty() {
+                self.save(false);
+            }
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {

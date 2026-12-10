@@ -13,6 +13,8 @@ use crate::world::{Sim, Transform};
 const CORPSE_SECS: f32 = 25.0;
 const WOLF_RESPAWN: f32 = 90.0;
 const DUNGEON_RESPAWN: f32 = 300.0;
+/// How long a cleared camp, orc stronghold or goblin cove stays empty.
+pub(crate) const CAMP_RESPAWN: f32 = 1500.0;
 const ARROW_SPEED: f64 = 42.0;
 /// Creatures further than this from every player stand still, to save time.
 const ACTIVE_RANGE: f64 = 260.0;
@@ -177,11 +179,43 @@ pub(crate) struct Spawn {
     pub tame: bool,
     /// A named person who was talked into a fight: never respawns.
     pub person: Option<u32>,
+    /// The camp, stronghold, crypt or army it belongs to, so quests can count it.
+    pub group: Option<Group>,
+    /// A soldier fighting on the player's side in a battle: attacks the other army, never players.
+    pub ally: bool,
+}
+
+/// What a creature belongs to. Camps, strongholds and coves are taken over again long after they are cleared
+/// (`CAMP_RESPAWN`), crypts refill sooner, battles are fought once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Group {
+    /// Index into `Society::camps`.
+    Camp(u32),
+    /// Index into `WorldMap::warcamps` (orc strongholds).
+    Warcamp(u32),
+    /// Index into `WorldMap::coves` (goblin coves).
+    Cove(u32),
+    /// Index into `WorldMap::dungeons`.
+    Dungeon(u32),
+    /// Both sides of a battle, by quest id.
+    Army(u32),
+}
+
+impl Group {
+    /// Battles are fought once; everything else is taken over again in time.
+    pub fn respawns(self) -> bool {
+        !matches!(self, Group::Army(_))
+    }
+
+    /// Camps, strongholds and coves come back as a whole, long after they were cleared.
+    pub fn is_lair(self) -> bool {
+        matches!(self, Group::Camp(_) | Group::Warcamp(_) | Group::Cove(_))
+    }
 }
 
 impl Spawn {
     pub fn new(kind: CreatureKind, pos: DVec3, yaw: f32) -> Self {
-        Self { kind, pos, yaw, dungeon: None, tier: 0, body: false, tame: false, person: None }
+        Self { kind, pos, yaw, dungeon: None, tier: 0, body: false, tame: false, person: None, group: None, ally: false }
     }
 }
 
@@ -212,6 +246,8 @@ pub(crate) struct Creature {
     pub moving: bool,
     pub burrowed: bool,
     pub stats: Stats,
+    /// Its death has been counted for quests.
+    pub fallen: bool,
 }
 
 impl Creature {
@@ -243,6 +279,7 @@ impl Creature {
             moving: false,
             burrowed: spawn.kind == CreatureKind::Serpent,
             stats: s,
+            fallen: false,
         }
     }
 
@@ -386,6 +423,7 @@ struct Strike {
     heavy: bool,
 }
 
+#[derive(Clone, Copy)]
 struct Seen {
     entity: Entity,
     pos: DVec3,
@@ -573,7 +611,8 @@ impl Sim {
                     let spread = 4.0 + kind.extent() * 1.5;
                     let (x, z) = (camp.pos.x + rng.range(-1.0, 1.0) as f64 * spread, camp.pos.y + rng.range(-1.0, 1.0) as f64 * spread);
                     if map.in_bounds(x, z) && map.water_at(x, z).is_none() {
-                        self.spawn_creature(Spawn { tier, ..Spawn::new(kind, self.ground(x, z), rng.range(0.0, std::f32::consts::TAU)) });
+                        let group = Some(Group::Camp(camp.id.0));
+                        self.spawn_creature(Spawn { tier, group, ..Spawn::new(kind, self.ground(x, z), rng.range(0.0, std::f32::consts::TAU)) });
                         placed += 1;
                     }
                 }
@@ -581,18 +620,18 @@ impl Sim {
         }
 
         // Orcs in their strongholds, goblins in their coves; on their feet, so walls and decks hold them.
-        for camp in &map.warcamps {
+        for (wi, camp) in map.warcamps.iter().enumerate() {
             let tier = area(camp.center);
             for _ in 0..rng.int(8, 13) {
                 let class = *rng.pick(&[Class::Warrior, Class::Warrior, Class::Warrior, Class::Assassin, Class::Mage]);
                 let a = rng.range(0.0, std::f32::consts::TAU) as f64;
                 let r = rng.range(9.0, camp.radius as f32 - 8.0) as f64;
                 let p = self.ground(camp.center.x + a.cos() * r, camp.center.z + a.sin() * r);
-                self.spawn_creature(Spawn { tier, body: true, ..Spawn::new(CreatureKind::Fighter(Race::Orc, class), p + DVec3::Y * 0.5, rng.range(0.0, std::f32::consts::TAU)) });
+                self.spawn_creature(Spawn { tier, body: true, group: Some(Group::Warcamp(wi as u32)), ..Spawn::new(CreatureKind::Fighter(Race::Orc, class), p + DVec3::Y * 0.5, rng.range(0.0, std::f32::consts::TAU)) });
                 placed += 1;
             }
         }
-        for cove in &map.coves {
+        for (ci, cove) in map.coves.iter().enumerate() {
             let tier = area(cove.center);
             let spots: Vec<DVec3> = cove
                 .pieces
@@ -608,7 +647,7 @@ impl Sim {
                 let at = spots[k % spots.len()];
                 let yaw = rng.range(0.0, std::f32::consts::TAU);
                 let p = at + DVec3::new((yaw as f64).sin() * 2.2, 0.6, (yaw as f64).cos() * 2.2);
-                self.spawn_creature(Spawn { tier, body: true, ..Spawn::new(CreatureKind::Fighter(Race::Goblin, class), p, yaw) });
+                self.spawn_creature(Spawn { tier, body: true, group: Some(Group::Cove(ci as u32)), ..Spawn::new(CreatureKind::Fighter(Race::Goblin, class), p, yaw) });
                 placed += 1;
             }
         }
@@ -617,13 +656,13 @@ impl Sim {
         // Crypts: their own skeletons, plus rats in the corridors and one giant rat.
         for (k, d) in map.dungeons.iter().enumerate() {
             for f in &d.foes {
-                self.spawn_creature(Spawn { dungeon: Some(k), ..Spawn::new(foe_kind(f.foe), d.to_world(f.pos), f.yaw + d.yaw) });
+                self.spawn_creature(Spawn { dungeon: Some(k), group: Some(Group::Dungeon(k as u32)), ..Spawn::new(foe_kind(f.foe), d.to_world(f.pos), f.yaw + d.yaw) });
             }
             for (i, f) in d.foes.iter().enumerate() {
                 let off = glam::Vec3::new(rng.range(-1.2, 1.2), 0.0, rng.range(-1.2, 1.2));
                 // Away from the entrance: none in with the first few foes.
                 let kind = if i + 1 == d.foes.len() { CreatureKind::GiantRat } else if i >= 3 && i % 3 == 2 { CreatureKind::Rat } else { continue };
-                self.spawn_creature(Spawn { dungeon: Some(k), ..Spawn::new(kind, d.to_world(f.pos + off), f.yaw + d.yaw) });
+                self.spawn_creature(Spawn { dungeon: Some(k), group: Some(Group::Dungeon(k as u32)), ..Spawn::new(kind, d.to_world(f.pos + off), f.yaw + d.yaw) });
             }
             log::info!("{}: {} foes", d.name, d.foes.len());
         }
@@ -632,6 +671,23 @@ impl Sim {
     pub(crate) fn spawn_creature(&mut self, spawn: Spawn) {
         let e = self.spawn_entity(EntityKind::Creature(spawn.kind), spawn.pos, Quat::from_rotation_y(spawn.yaw));
         let _ = self.world.insert_one(e, Creature::new(spawn));
+    }
+
+    /// A soldier's blow landing on a soldier of the other army.
+    fn soldier_strike(&mut self, s: &Strike) {
+        let Ok((t, c)) = self.world.query_one_mut::<(&Transform, &mut Creature)>(s.target) else { return };
+        let to = t.pos - s.from;
+        let flat = to.with_y(0.0);
+        if c.dead.is_some() || flat.length() > s.reach + 0.6 || to.y.abs() > 2.0 || s.facing.dot(flat.normalize_or_zero()) < 0.3 {
+            return;
+        }
+        let st = c.stats();
+        let dmg = s.raw * level_factor(s.level, st.level) * crate::combat::armor_factor(st.armor);
+        c.damage(dmg, dmg * 0.6, false);
+        if c.target.is_none() {
+            c.target = Some(s.attacker);
+        }
+        c.awake = true;
     }
 
     /// Wakes idle creatures near a fight.
@@ -652,6 +708,21 @@ impl Sim {
             .filter(|(_, _, f)| f.dead.is_none())
             .map(|(e, t, f)| Seen { entity: e, pos: t.pos, vel: f.vel })
             .collect();
+        // Battles: each side's soldiers look for the other side; the enemy army also goes for players.
+        let mut armies: std::collections::HashMap<u32, (Vec<Seen>, Vec<Seen>)> = std::collections::HashMap::new();
+        for (e, t, c) in self.world.query_mut::<(Entity, &Transform, &Creature)>() {
+            if let Some(Group::Army(q)) = c.spawn.group
+                && c.dead.is_none()
+            {
+                let sides = armies.entry(q).or_insert_with(|| (Vec::new(), players.clone()));
+                let seen = Seen { entity: e, pos: t.pos, vel: DVec3::ZERO };
+                if c.spawn.ally {
+                    sides.1.push(seen)
+                } else {
+                    sides.0.push(seen)
+                }
+            }
+        }
         let map = self.map.clone();
         let colliders = self.colliders.clone();
         let towns: Vec<(glam::DVec2, f64)> = map.settlements.iter().map(|s| (s.center, s.radius + 8.0)).collect();
@@ -661,10 +732,11 @@ impl Sim {
         let mut shots: Vec<Shot> = Vec::new();
         let mut despawn: Vec<(Entity, Spawn)> = Vec::new();
         let mut alerts: Vec<(DVec3, Entity)> = Vec::new();
+        let mut fallen: Vec<(Group, bool)> = Vec::new();
         let rng = &mut self.rng;
 
         for (e, t, c) in self.world.query_mut::<(Entity, &mut Transform, &mut Creature)>() {
-            if !c.spawn.tame && c.target.is_none() && !players.iter().any(|p| p.pos.distance(t.pos) < ACTIVE_RANGE) {
+            if !c.spawn.tame && c.target.is_none() && c.dead.is_none() && !players.iter().any(|p| p.pos.distance(t.pos) < ACTIVE_RANGE) {
                 continue;
             }
             c.hurt = (c.hurt - dt).max(0.0);
@@ -679,6 +751,12 @@ impl Sim {
                 c.poise = (c.poise + st.poise * 0.25 * dt).min(st.poise);
             }
             if let Some(timer) = &mut c.dead {
+                if !c.fallen {
+                    c.fallen = true;
+                    if let Some(g) = c.spawn.group {
+                        fallen.push((g, c.spawn.ally));
+                    }
+                }
                 *timer += dt;
                 if c.body.is_none() {
                     t.rot = Quat::from_rotation_y(c.yaw) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
@@ -709,32 +787,41 @@ impl Sim {
             let dungeon = c.spawn.dungeon.and_then(|k| map.dungeons.get(k));
             let eye = t.pos + DVec3::Y * 1.5;
 
+            let soldier = match c.spawn.group {
+                Some(Group::Army(q)) => armies.get(&q).map(|sides| if c.spawn.ally { &sides.0 } else { &sides.1 }),
+                _ => None,
+            };
+            let pool: &[Seen] = soldier.map_or(&players[..], |v| &v[..]);
+            let wake = if soldier.is_some() { 90.0 } else { st.wake };
             let valid = |p: &Seen| match dungeon {
+                _ if soldier.is_some() => p.pos.distance(c.spawn.pos) < 140.0,
                 Some(d) => d.tile_at(p.pos).is_some() && p.pos.distance(t.pos) < 55.0,
                 None if c.spawn.person.is_some() => p.pos.distance(t.pos) < 40.0,
                 None => !in_town(p.pos) && p.pos.distance(c.spawn.pos) < 70.0,
             };
-            if c.target.is_some_and(|te| !players.iter().any(|p| p.entity == te && valid(p))) {
+            if c.target.is_some_and(|te| !pool.iter().any(|p| p.entity == te && valid(p))) {
                 c.target = None;
                 c.ai = Ai::Chase;
             }
             if c.target.is_none() {
-                let found = players
+                let found = pool
                     .iter()
-                    .filter(|p| valid(p) && p.pos.distance(t.pos) < st.wake && (dungeon.is_none() || sees(eye, p.pos + DVec3::Y * 1.5)))
+                    .filter(|p| valid(p) && p.pos.distance(t.pos) < wake && (dungeon.is_none() || sees(eye, p.pos + DVec3::Y * 1.5)))
                     .min_by(|a, b| a.pos.distance(t.pos).total_cmp(&b.pos.distance(t.pos)));
                 if let Some(p) = found {
                     c.target = Some(p.entity);
                     c.awake = true;
                     c.ai = Ai::Chase;
                     c.cooldown = 0.4;
-                    alerts.push((t.pos, p.entity));
+                    if soldier.is_none() {
+                        alerts.push((t.pos, p.entity));
+                    }
                 }
             }
             if c.target.is_none() && c.since_hit > 6.0 {
                 c.health = (c.health + st.health * 0.1 * dt).min(st.health);
             }
-            let target = c.target.and_then(|te| players.iter().find(|p| p.entity == te));
+            let target = c.target.and_then(|te| pool.iter().find(|p| p.entity == te));
 
             let speed_mul = if c.slowed > 0.0 { 0.45 } else { 1.0 };
             let mut wish = DVec3::ZERO;
@@ -967,7 +1054,10 @@ impl Sim {
             self.alert(at, who);
         }
         for s in strikes {
-            let Some((pos, level)) = self.world.query_one_mut::<(&Transform, &Fighter)>(s.target).ok().map(|(t, f)| (t.pos, f.level)) else { continue };
+            let Some((pos, level)) = self.world.query_one_mut::<(&Transform, &Fighter)>(s.target).ok().map(|(t, f)| (t.pos, f.level)) else {
+                self.soldier_strike(&s);
+                continue;
+            };
             let to = pos - s.from;
             let flat = to.with_y(0.0);
             if flat.length() > s.reach + 0.45 || to.y.abs() > 2.0 || s.facing.dot(flat.normalize_or_zero()) < 0.35 {
@@ -978,13 +1068,25 @@ impl Sim {
         for s in shots {
             self.spawn_shot(s);
         }
+        for (g, ally) in fallen {
+            self.fallen(g, ally);
+        }
         for (e, spawn) in despawn {
             let _ = self.world.despawn(e);
             if let Some(n) = spawn.person {
                 self.society.npcs[n as usize].alive = false;
                 continue;
             }
-            let wait = if spawn.dungeon.is_some() { DUNGEON_RESPAWN } else { WOLF_RESPAWN };
+            if spawn.group.is_some_and(|g| !g.respawns()) {
+                continue;
+            }
+            let wait = if spawn.dungeon.is_some() {
+                DUNGEON_RESPAWN
+            } else if spawn.group.is_some_and(|g| g.is_lair()) {
+                CAMP_RESPAWN
+            } else {
+                WOLF_RESPAWN
+            };
             self.respawns.push((wait, spawn));
         }
     }

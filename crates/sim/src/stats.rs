@@ -10,7 +10,7 @@ pub const START_SKILL: u8 = 15;
 pub const MAX_SKILL: u8 = 100;
 
 /// Health, magic and stamina pools and their regeneration per second, before level bonuses.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Attributes {
     pub health: f32,
     pub health_regen: f32,
@@ -27,7 +27,7 @@ impl Default for Attributes {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Skills {
     level: [u8; Skill::COUNT],
     xp: [f32; Skill::COUNT],

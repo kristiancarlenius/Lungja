@@ -1,11 +1,13 @@
 //! Main menu, character creation, load and settings screens, and the loading screen.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use engine::Engine;
 use engine::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
 use uiart::layout::{MENU, MENU_SCREEN};
 use worldgen::society::data::{self, RaceDef};
+
+use sim::save::SaveMeta;
 
 use crate::config::Config;
 use crate::hud::{self, Art};
@@ -14,7 +16,8 @@ use crate::theme::{self, BRONZE, BRONZE_DARK, TEAL, TEAL_DIM, TEXT};
 pub enum Screen {
     Main,
     Character(Draft),
-    Load,
+    /// The saves on disk, newest first.
+    Load(Vec<(PathBuf, SaveMeta)>),
     Settings,
 }
 
@@ -62,7 +65,29 @@ pub fn playable() -> Vec<usize> {
 pub enum Action {
     None,
     Begin(net::Character),
+    /// Continue a saved world.
+    Load(PathBuf, SaveMeta),
     Quit,
+}
+
+pub const SAVES: &str = "saves";
+
+/// "5 minutes ago", "3 days ago".
+fn ago(secs: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let d = now.saturating_sub(secs);
+    let (n, unit) = match d {
+        0..60 => return "just now".into(),
+        60..3600 => (d / 60, "minute"),
+        3600..86400 => (d / 3600, "hour"),
+        _ => (d / 86400, "day"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
+fn played(secs: f64) -> String {
+    let m = (secs / 60.0) as u64;
+    if m >= 60 { format!("{}h {:02}m played", m / 60, m % 60) } else { format!("{m}m played") }
 }
 
 fn scale(ctx: &egui::Context) -> f32 {
@@ -201,11 +226,17 @@ pub fn ui(ctx: &egui::Context, screen: &mut Screen, art: &Art, cfg: &mut Config,
     match screen {
         Screen::Main => panel(ctx, art, origin, k, "menu-main", |ui| {
             ui.add_space(10.0 * k);
+            let saves = sim::save::list(Path::new(SAVES));
+            if let Some((path, meta)) = saves.first()
+                && entry(ui, "Continue", true, k)
+            {
+                action = Action::Load(path.clone(), meta.clone());
+            }
             if entry(ui, "New game", true, k) {
                 next = Some(Screen::Character(Draft::default()));
             }
-            if entry(ui, "Load", true, k) {
-                next = Some(Screen::Load);
+            if entry(ui, "Load", !saves.is_empty(), k) {
+                next = Some(Screen::Load(saves));
             }
             if entry(ui, "Settings", true, k) {
                 next = Some(Screen::Settings);
@@ -215,12 +246,38 @@ pub fn ui(ctx: &egui::Context, screen: &mut Screen, art: &Art, cfg: &mut Config,
                 action = Action::Quit;
             }
         }),
-        Screen::Load => panel(ctx, art, origin, k, "menu-load", |ui| {
+        Screen::Load(saves) => panel(ctx, art, origin, k, "menu-load", |ui| {
             ui.label(egui::RichText::new("LOAD").font(theme::heading_font(24.0 * k)).color(BRONZE));
             ui.add_space(8.0 * k);
-            ui.label("No saved worlds yet.");
-            ui.label(egui::RichText::new("Saving comes with the save system. Every new game builds a new world from your seed.").color(TEAL_DIM));
-            ui.add_space(16.0 * k);
+            if saves.is_empty() {
+                ui.label("No saved worlds yet.");
+            }
+            let mut gone = None;
+            egui::ScrollArea::vertical().max_height(330.0 * k).show(ui, |ui| {
+                for (i, (path, m)) in saves.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new(&m.world).font(theme::heading_font(18.0 * k)).color(TEXT));
+                            ui.label(egui::RichText::new(format!("{}, level {} {}", m.player, m.level, m.race)).color(TEAL));
+                            ui.label(egui::RichText::new(format!("{}, {}", ago(m.saved_at), played(m.play_secs))).small().color(TEAL_DIM));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Delete").on_hover_text("Delete this save for good").clicked() {
+                                gone = Some(i);
+                            }
+                            if small_button(ui, "Load", k) {
+                                action = Action::Load(path.clone(), m.clone());
+                            }
+                        });
+                    });
+                    ui.separator();
+                }
+            });
+            if let Some(i) = gone {
+                sim::save::delete(&saves[i].0);
+                saves.remove(i);
+            }
+            ui.add_space(10.0 * k);
             if small_button(ui, "Back", k) {
                 next = Some(Screen::Main);
             }

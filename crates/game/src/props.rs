@@ -2265,10 +2265,15 @@ pub fn torch() -> MeshData {
     m
 }
 
-/// A flickering-looking flame: nested glowing cones.
+/// A flame: nested glowing cones that lick and flicker (the shader moves them, see `material::FLAME`).
 pub fn flame(m: &mut MeshData, at: Vec3, size: f32) {
+    let phase = ((at.x * 12.9898 + at.y * 4.1414 + at.z * 78.233).sin() * 43758.547).fract().abs();
     for (r, h, c, turn) in [(0.07, 0.26, 0xff6a1a, 0.0), (0.05, 0.2, 0xffa53a, 0.4), (0.03, 0.13, 0xfff0a0, 0.9)] {
-        let cone = MeshData::frustum(5, r * size, 0.0, h * size, rgb(c)).glowing();
+        let mut cone = MeshData::frustum(5, r * size, 0.0, h * size, rgb(c)).glowing();
+        for v in &mut cone.vertices {
+            v.material = mat::FLAME;
+            v.mark = [v.pos[1] / (h * size), phase, 0.26 * size, 0.0];
+        }
         m.append_transformed(&cone, Quat::from_rotation_y(turn), 1.0, at, Vec3::ONE);
     }
 }

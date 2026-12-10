@@ -7,6 +7,7 @@ mod beasts;
 mod character;
 mod eye;
 mod icons;
+mod journal;
 mod pack_ui;
 mod gallery;
 mod game;

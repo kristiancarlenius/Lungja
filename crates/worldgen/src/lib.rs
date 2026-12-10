@@ -2,6 +2,7 @@ pub mod biome;
 pub mod blueprint;
 pub mod cove;
 pub mod dungeon;
+pub mod flora;
 pub mod grove;
 pub mod hold;
 pub mod warcamp;

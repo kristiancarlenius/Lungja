@@ -16,8 +16,8 @@ const BASE_SIZE: f64 = 128.0;
 const CELLS: usize = 32;
 const ROOT_LEVEL: u8 = 4;
 const SPLIT_FACTOR: f64 = 1.7;
-const VEG_SPACING: f64 = 6.0;
-const FULL_VEG_LEVEL: u8 = 1;
+/// Nodes at this level and finer get full trees, bushes and logs; coarser ones low trees and rocks only.
+const FULL_VEG_LEVEL: u8 = 0;
 const LOW_VEG_LEVEL: u8 = 2;
 const UPLOADS_PER_FRAME: usize = 6;
 const EVICT_AFTER_FRAMES: u64 = 900;
@@ -83,18 +83,18 @@ struct Protos {
 }
 
 /// How many variants of each tree and rock are made.
-const VARIANTS: usize = 4;
+const VARIANTS: usize = worldgen::flora::VARIANTS;
 
 impl Protos {
     fn new() -> Self {
         let trees = Tree::ALL.iter().map(|&t| (t, (0..VARIANTS).map(|v| props::tree(t, v as u64 * 7919 + 3)).collect())).collect();
-        let rocks: Vec<MeshData> = (0..VARIANTS).map(|v| props::rock(1.0 + v as f32 * 0.35, v as u64 + 11)).collect();
+        let rocks: Vec<MeshData> = (0..VARIANTS).map(|v| props::rock(worldgen::flora::rock_size(v), v as u64 + 11)).collect();
         Self {
             trees,
             mossy_rocks: rocks.iter().map(|r| r.clone().with_overlay(mat::MOSS)).collect(),
             snowy_rocks: rocks.iter().map(|r| r.clone().with_overlay(mat::SNOW)).collect(),
             rocks,
-            logs: (0..2).map(|v| props::log(3.2 + v as f32, v + 5).with_overlay(mat::MOSS)).collect(),
+            logs: (0..2).map(|v| props::log(worldgen::flora::log_length(v as usize), v + 5).with_overlay(mat::MOSS)).collect(),
             pine_low: assets::pine_low().with_material(mat::LEAVES),
             snowy_pine_low: assets::pine_low().with_material(mat::LEAVES + mat::SNOW),
             oak_low: assets::oak_low().with_material(mat::LEAVES),
@@ -397,7 +397,7 @@ fn ground_surface(world: &WorldMap, pal: &[Vec3], x: f64, z: f64, y: f32, normal
 }
 
 const GRASS_CHUNK: f64 = 16.0;
-const GRASS_RADIUS: f64 = 42.0;
+const GRASS_RADIUS: f64 = 52.0;
 
 /// Tufts of grass over a chunk, wherever the ground is grassy and nothing is built: a few blades each, colored like
 /// the ground under them, lit as if they were the ground (their normals point up). Sparser when `far`.
@@ -438,19 +438,33 @@ fn grass_chunk(world: &WorldMap, pal: &[Vec3], key: (i32, i32), far: bool) -> Me
                 continue;
             }
             let at = Vec3::new((x - ox) as f32, y, (z - oz) as f32);
-            let tall = 0.22 + unit(h.rotate_left(29)) * 0.3;
-            let blades = 3 + (h % 3) as usize;
-            let dry = unit(h.rotate_left(41));
+            // Open plains grow tall grass; under trees and up high it stays short.
+            let plain = match world.biome_at(x, z) {
+                Biome::Grassland => 1.0,
+                Biome::Steppe => 0.7,
+                _ => 0.0,
+            } * (0.6 + 0.4 * patch);
+            let tall = (0.22 + unit(h.rotate_left(29)) * 0.3) * (1.0 + plain * 1.6);
+            let blades = 3 + (h % 3) as usize + (plain * 3.0) as usize;
+            let width = 0.025 + 0.012 * plain;
+            let dry = unit(h.rotate_left(41)) * (1.0 + plain * 0.4);
             for b in 0..blades {
                 let a = (b as f32 / blades as f32 + unit(h.rotate_left(3 + b as u32 * 5)) * 0.3) * std::f32::consts::TAU;
                 let dir = Vec3::new(a.cos(), 0.0, a.sin());
-                let side = Vec3::new(-dir.z, 0.0, dir.x) * 0.025;
+                let side = Vec3::new(-dir.z, 0.0, dir.x) * width;
                 let lean = dir * tall * (0.25 + 0.3 * unit(h.rotate_left(13 + b as u32)));
                 let top = at + Vec3::Y * tall * (0.75 + 0.25 * unit(h.rotate_left(23 + b as u32))) + lean;
                 let base = at + dir * 0.03;
                 let tone = ground * (1.05 + 0.25 * dry) * Vec3::new(1.0 + 0.15 * dry, 1.0, 1.0 - 0.2 * dry);
+                let from = m.vertices.len();
                 m.tri(base - side, base + side, top, tone);
                 m.tri(base + side, base - side, top, tone);
+                for (k, v) in m.vertices[from..].iter_mut().enumerate() {
+                    v.material = mat::SWAY;
+                    if k % 3 == 2 {
+                        v.mark[0] = tall;
+                    }
+                }
             }
         }
     }
@@ -742,86 +756,42 @@ fn add_skirts(world: &WorldMap, m: &mut MeshData, local: &dyn Fn(usize, usize) -
 }
 
 fn add_vegetation(world: &WorldMap, protos: &Protos, key: NodeKey, m: &mut MeshData) {
+    use worldgen::flora::{self, Plant, RockKind, TreeKind};
     let (ox, oz) = key.origin();
     let size = key.size();
-    let seed = world.cfg.seed ^ 0x7EE5;
     let full = key.level <= FULL_VEG_LEVEL;
-    let (g0x, g0z) = ((ox / VEG_SPACING).floor() as i64, (oz / VEG_SPACING).floor() as i64);
-    let count = (size / VEG_SPACING).ceil() as i64;
-    let [sx, _, sz] = world.spawn;
-    let (sx, sz) = (sx as f64, sz as f64);
-
+    let (g0x, g0z) = ((ox / flora::SPACING).floor() as i64, (oz / flora::SPACING).floor() as i64);
+    let count = (size / flora::SPACING).ceil() as i64;
     for gz in g0z..g0z + count {
         for gx in g0x..g0x + count {
-            let h = hash3(seed, gx, gz);
-            let jx = unit(h.rotate_left(13)) as f64;
-            let jz = unit(h.rotate_left(29)) as f64;
-            let (x, z) = ((gx as f64 + jx) * VEG_SPACING, (gz as f64 + jz) * VEG_SPACING);
-            if x < ox || z < oz || x >= ox + size || z >= oz + size || !world.in_bounds(x, z) {
+            let Some(g) = flora::at_cell(world, gx, gz) else { continue };
+            if g.x < ox || g.z < oz || g.x >= ox + size || g.z >= oz + size {
                 continue;
             }
-            if (x - sx).powi(2) + (z - sz).powi(2) < 45.0 * 45.0 || world.keeps_clear(x, z) || world.dungeons.iter().any(|d| d.plinth_distance(x, z) < 8.0) {
-                continue;
-            }
-            let biome = world.biome_at(x, z);
-            let info = biome.info();
-            let roll = unit(h);
-            let y = world.height_at(x, z);
-            if y < 0.5 || world.water_at(x, z).is_some_and(|w| w > y - 0.5) {
-                continue;
-            }
-            let slope = ((world.height_at(x + 1.0, z) - world.height_at(x - 1.0, z)).abs()
-                + (world.height_at(x, z + 1.0) - world.height_at(x, z - 1.0)).abs())
-                * 0.5;
-
-            let pick = |salt: u32| unit(h.rotate_left(salt));
-            let variant = (h % VARIANTS as u64) as usize;
-            let cold = matches!(biome, Biome::Snow | Biome::Tundra | Biome::Alpine) || (biome == Biome::Taiga && y > world.cfg.max_height * 0.35);
-            let proto = if roll < info.tree_density {
-                if slope > 0.9 {
-                    continue;
-                }
-                let kind = match biome {
-                    Biome::Swamp => if pick(41) < 0.55 { Tree::Willow } else { Tree::Dead },
-                    Biome::Badlands | Biome::Steppe => if pick(41) < 0.6 { Tree::Dead } else { Tree::Bush },
-                    Biome::Tundra => if pick(41) < 0.3 { Tree::Dead } else { Tree::SnowyPine },
-                    _ if cold => Tree::SnowyPine,
-                    _ if pick(41) < info.pine_share => Tree::Pine,
-                    Biome::Forest | Biome::Grassland => if pick(43) < 0.3 { Tree::Birch } else { Tree::Oak },
-                    _ => Tree::Oak,
-                };
-                if full {
-                    &protos.trees[&kind][variant]
-                } else {
-                    match kind {
-                        Tree::Pine => &protos.pine_low,
-                        Tree::SnowyPine => &protos.snowy_pine_low,
-                        Tree::Dead | Tree::Bush => continue,
-                        _ => &protos.oak_low,
-                    }
-                }
-            } else if full && roll < info.tree_density * 1.12 && matches!(biome, Biome::Forest | Biome::Taiga) {
-                &protos.logs[variant % protos.logs.len()]
-            } else if roll < info.tree_density + info.rock_density {
-                let rocks = if cold {
-                    &protos.snowy_rocks
-                } else if matches!(biome, Biome::Forest | Biome::Taiga | Biome::Swamp) || pick(47) < 0.25 {
-                    &protos.mossy_rocks
-                } else {
-                    &protos.rocks
-                };
-                &rocks[variant]
-            } else if full && roll < info.tree_density + info.rock_density + info.bush_density {
-                &protos.trees[&Tree::Bush][variant]
-            } else {
-                continue;
+            let tree = |k: TreeKind| match k {
+                TreeKind::Oak => Tree::Oak,
+                TreeKind::Pine => Tree::Pine,
+                TreeKind::SnowyPine => Tree::SnowyPine,
+                TreeKind::Birch => Tree::Birch,
+                TreeKind::Willow => Tree::Willow,
+                TreeKind::Dead => Tree::Dead,
             };
-
-            let scale = 0.7 + unit(h.rotate_left(7)) * 0.7;
-            let rot = Quat::from_rotation_y(unit(h.rotate_left(53)) * std::f32::consts::TAU);
-            let tint = Vec3::splat(0.85 + unit(h.rotate_left(19)) * 0.3);
-            let offset = Vec3::new((x - ox) as f32, y - 0.15, (z - oz) as f32);
-            m.append_transformed(proto, rot, scale, offset, tint);
+            let proto = match g.plant {
+                Plant::Tree(k) if full => &protos.trees[&tree(k)][g.variant],
+                Plant::Tree(TreeKind::Pine) => &protos.pine_low,
+                Plant::Tree(TreeKind::SnowyPine) => &protos.snowy_pine_low,
+                Plant::Tree(TreeKind::Dead) => continue,
+                Plant::Tree(_) => &protos.oak_low,
+                Plant::Bush if full => &protos.trees[&Tree::Bush][g.variant],
+                Plant::Log if full => &protos.logs[g.variant % protos.logs.len()],
+                Plant::Bush | Plant::Log => continue,
+                Plant::Rock(RockKind::Bare) => &protos.rocks[g.variant],
+                Plant::Rock(RockKind::Mossy) => &protos.mossy_rocks[g.variant],
+                Plant::Rock(RockKind::Snowy) => &protos.snowy_rocks[g.variant],
+            };
+            let rot = Quat::from_rotation_y(g.yaw);
+            let offset = Vec3::new((g.x - ox) as f32, g.y - 0.15, (g.z - oz) as f32);
+            m.append_transformed(proto, rot, g.scale, offset, Vec3::splat(g.tint));
         }
     }
 }

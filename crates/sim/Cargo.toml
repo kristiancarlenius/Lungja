@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-glam = "0.34.3"
+glam = { version = "0.34.3", features = ["serde"] }
 hecs = "0.11.2"
 log = "0.4.35"
 net = { version = "0.1.0", path = "../net" }

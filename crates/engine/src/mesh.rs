@@ -53,6 +53,10 @@ pub mod material {
     pub const LOGS: f32 = 24.0;
     /// Tin and iron eaten by rust.
     pub const RUST: f32 = 25.0;
+    /// Bends in the wind (grass blades): `mark[0]` is how far it moves, 0 at the root.
+    pub const SWAY: f32 = 26.0;
+    /// A flame: licks and flickers. `mark` is (how far up the flame, a phase 0 to 1, the flame's height in meters).
+    pub const FLAME: f32 = 27.0;
     /// Overlay: moss on top of the base material.
     pub const MOSS: f32 = 32.0;
     /// Overlay: snow on top of the base material.

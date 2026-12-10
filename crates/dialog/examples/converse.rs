@@ -60,7 +60,7 @@ fn main() {
         let n = s.npc(id);
         let opinion = s.opinion(worldgen::society::Actor::Npc(id), worldgen::society::Actor::Player(worldgen::society::PlayerId(0)));
         println!("\n=== {} ({}, {}), opinion {opinion} ===", n.display_name(), n.occupation, n.personality.traits().join(", "));
-        let m = Meeting { player: "Wanderer", race: "human", opinion, memories: &[], time_of_day: 0.45 };
+        let m = Meeting { player: "Wanderer", race: "human", opinion, memories: &[], time_of_day: 0.45, tasks: &[], news: &[] };
         let card = talk::card(s, id, &m);
         if show_card {
             println!("{card}\n---");

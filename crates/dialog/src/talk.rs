@@ -61,6 +61,10 @@ pub struct Meeting<'a> {
     pub memories: &'a [String],
     /// 0 midnight, 0.5 noon.
     pub time_of_day: f32,
+    /// Tasks the character has for the player (the game shows them to the player to accept).
+    pub tasks: &'a [String],
+    /// Quest matters just settled with the player: a letter handed over, a deed reported.
+    pub news: &'a [String],
 }
 
 /// The speech part of an answer that is still coming in.
@@ -356,13 +360,26 @@ pub fn card(s: &Society, id: NpcId, m: &Meeting) -> String {
         Attitude::Devoted => "You are devoted to them.",
     };
     let _ = writeln!(o, "{mood}");
+    if !m.news.is_empty() {
+        let _ = writeln!(o, "\nJust now:");
+        for x in m.news {
+            let _ = writeln!(o, "- {x}");
+        }
+        let _ = writeln!(o, "Speak of this first.");
+    }
+    if !m.tasks.is_empty() {
+        let _ = writeln!(o, "\nYou need help with this, and may ask the traveller (they can agree to it themselves; do not explain how):");
+        for x in m.tasks {
+            let _ = writeln!(o, "- {x}");
+        }
+    }
 
     let _ = write!(
         o,
         "\nHow to answer:\n\
          - Say only what {given} says out loud, 1 to 3 short sentences, in your own voice. No narration, no lists, never your own name in front.\n\
          - You only know what is written above and what anyone in your place would know. If asked about anything else, say you do not know, or guess and say it is a guess. Never invent places, people or events as if they were sure.\n\
-         - You cannot give, sell or promise items or quests yet; you can only talk.\n\
+         - You cannot give, sell or promise items; you can only talk. If you need help with something (above), you may bring it up.\n\
          - Then, on a new line, in braces, how their last words made you feel: delighted, pleased, calm, annoyed, offended, furious or afraid.\n\
          \x20 Praise, kindness, respect and good news please you; insults, threats, rudeness and nosiness about private matters annoy or offend you.\n\
          - After the feeling you may add, separated by \"; \", what you do: end (you end the conversation), refuse (you will not talk to them again),\n\
@@ -427,7 +444,7 @@ mod tests {
         let s = &map.society;
         let site = s.sites.iter().find(|x| x.layout.is_some()).expect("a town");
         let id = *site.residents.iter().find(|n| s.npc(**n).is_adult()).unwrap();
-        let m = Meeting { player: "Tester", race: "human", opinion: 30, memories: &["Tester asked about the mine.".into()], time_of_day: 0.4 };
+        let m = Meeting { player: "Tester", race: "human", opinion: 30, memories: &["Tester asked about the mine.".into()], time_of_day: 0.4, tasks: &[], news: &[] };
         let card = card(s, id, &m);
         assert!(card.contains(&s.npc(id).name));
         assert!(card.contains("Tester"));

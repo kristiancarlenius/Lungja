@@ -400,14 +400,21 @@ impl Sim {
             self.outbox.push((client, ServerMsg::Event(GameEvent::SkillUp { skill: skill.index() as u8, level })));
         }
         let mut due = Vec::new();
+        let players: Vec<DVec3> = self.world.query_mut::<(&Transform, &Fighter)>().into_iter().map(|(t, _)| t.pos).collect();
         self.respawns.retain_mut(|r| {
             r.0 -= dt;
+            if r.0 <= 0.0 && r.1.group.is_some_and(|g| g.is_lair()) && players.iter().any(|p| p.distance(r.1.pos) < 140.0) {
+                r.0 = 20.0;
+            }
             if r.0 <= 0.0 {
                 due.push(r.1);
             }
             r.0 > 0.0
         });
         for spawn in due {
+            if let Some(crate::ai::Group::Camp(c)) = spawn.group {
+                self.camp_returns(c);
+            }
             self.spawn_creature(spawn);
         }
         self.record_history();
@@ -612,7 +619,7 @@ impl Sim {
     /// so precise aim is rewarded while near misses still connect with the body.
     fn resolve_swing(&mut self, s: Swing) {
         let targets: Vec<(Entity, CreatureKind)> =
-            self.world.query_mut::<(Entity, &Creature)>().into_iter().filter(|(_, c)| c.dead.is_none()).map(|(e, c)| (e, c.kind)).collect();
+            self.world.query_mut::<(Entity, &Creature)>().into_iter().filter(|(_, c)| c.dead.is_none() && !c.spawn.ally).map(|(e, c)| (e, c.kind)).collect();
         let right = DVec3::new(-s.fwd.z, 0.0, s.fwd.x).normalize_or_zero();
         let up = right.cross(s.fwd);
         let mut rays = vec![(s.fwd, 0.06, true)];
@@ -731,7 +738,7 @@ impl Sim {
             .world
             .query_mut::<(Entity, &Transform, &Creature)>()
             .into_iter()
-            .filter(|(_, _, c)| c.dead.is_none())
+            .filter(|(_, _, c)| c.dead.is_none() && !c.spawn.ally)
             .map(|(e, t, c)| (e, t.pos, t.rot, c.kind))
             .collect();
         let players: Vec<(Entity, DVec3, f32)> = self

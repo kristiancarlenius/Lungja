@@ -67,9 +67,9 @@ impl Folk {
 /// Host side memory of conversations, per person and player name.
 #[derive(Default)]
 pub(crate) struct Talks {
-    memories: HashMap<(u32, String), Vec<String>>,
+    pub memories: HashMap<(u32, String), Vec<String>>,
     /// Stable ids for player names, for the society's opinion graph.
-    ids: HashMap<String, u32>,
+    pub ids: HashMap<String, u32>,
     /// Conversations whose memory note has not arrived yet.
     pending: HashMap<(ClientId, u64), u32>,
 }
@@ -186,7 +186,7 @@ impl Sim {
         Some((e, t.pos))
     }
 
-    fn player_actor(&mut self, client: ClientId) -> Actor {
+    pub(crate) fn player_actor(&mut self, client: ClientId) -> Actor {
         let name = self.names.get(&client).cloned().unwrap_or_default();
         let next = self.talks.ids.len() as u32;
         Actor::Player(PlayerId(*self.talks.ids.entry(name).or_insert(next)))
@@ -220,10 +220,13 @@ impl Sim {
         f.shift = 0;
         f.goal = None;
         let npc = f.npc;
+        // Letters for them are handed over and finished deeds reported first, so their mood reflects it.
+        let news = self.quest_meeting(client, NpcId(npc));
+        let offers = self.quest_offers(client, NpcId(npc));
         let opinion = self.society.opinion(Actor::Npc(NpcId(npc)), player);
         let memories = self.talks.memories.get(&(npc, name)).cloned().unwrap_or_default();
         self.talks.pending.insert((client, entity), npc);
-        self.outbox.push((client, ServerMsg::Talk(TalkEvent::Opened { entity, npc, opinion, memories })));
+        self.outbox.push((client, ServerMsg::Talk(TalkEvent::Opened { entity, npc, opinion, memories, offers, news })));
     }
 
     pub(crate) fn said(&mut self, client: ClientId, entity: u64, acts: Vec<TalkAct>) {
