@@ -109,6 +109,9 @@ struct Session {
     banner: Option<(String, f32)>,
     time: f32,
     talker: crate::talk::Talker,
+    /// The Escape menu, while it is open.
+    pause: Option<crate::menu::Pause>,
+    pause_requested: bool,
     player_name: String,
     race: String,
 }
@@ -336,6 +339,8 @@ impl GameApp {
             art: None,
             show_map: false,
             show_inventory: false,
+            pause: None,
+            pause_requested: false,
             inventory_tab: 0,
             journal: Default::default(),
             joined_at: Instant::now(),
@@ -495,6 +500,36 @@ impl Session {
         eng.camera.pos = self.player.feet.with_y(eye_y) + DVec3::Y * (height - 0.02 + bob) + shake;
     }
 
+    /// Escape closes whatever window is open, or else opens the menu.
+    fn escape(&mut self, eng: &mut Engine) {
+        if let Some(screen) = &self.pause {
+            if matches!(screen, crate::menu::Pause::Main) {
+                self.resume(eng);
+            }
+        } else if self.talker.busy() {
+            // The dialog box ends the talk itself.
+        } else if self.show_inventory || self.show_map || self.journal.open {
+            self.show_inventory = false;
+            self.show_map = false;
+            self.journal.open = false;
+            eng.set_mouse_captured(true);
+        } else {
+            self.pause_requested = true;
+        }
+    }
+
+    fn resume(&mut self, eng: &mut Engine) {
+        self.pause = None;
+        eng.set_mouse_captured(true);
+    }
+
+    fn leave(&mut self) {
+        self.client.send(ClientMsg::Goodbye);
+        if let Some(mut host) = self.host.take() {
+            host.stop();
+        }
+    }
+
     fn end_talk(&mut self, eng: &mut Engine) {
         self.talker.close(&mut self.client, &self.map.society, &self.player_name);
         eng.set_mouse_captured(true);
@@ -614,6 +649,12 @@ impl Session {
                 }
             }
             Step::Journal(open) => self.journal.open = open,
+            Step::Pause(open) => {
+                self.pause_requested = open;
+                if !open {
+                    self.pause = None;
+                }
+            }
             Step::AcceptOffers => self.talker.accept_all(),
             Step::Save => self.client.send(ClientMsg::Save),
             Step::Gallery(row) => {
@@ -1022,7 +1063,7 @@ impl Session {
 
         if !eng.mouse_captured() && self.joined_at.elapsed().as_secs_f32() < 15.0 && !self.show_inventory {
             egui::Area::new(egui::Id::unique("hint")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -130.0]).show(ctx, |ui| {
-                ui.label(egui::RichText::new("Click to play   Mouse: left/right hand   Wheel or 1-6: weapon set   Ctrl: dodge   Tab: inventory   J: journal   M: map   F5: save").size(18.0));
+                ui.label(egui::RichText::new("Click to play   Mouse: left/right hand   Wheel or 1-6: weapon set   Ctrl: dodge   Tab: inventory   J: journal   M: map   F5: save   Esc: menu").size(18.0));
             });
         }
     }
@@ -1234,8 +1275,19 @@ impl Game for GameApp {
         let was_captured = eng.mouse_captured();
         if eng.input.pressed(KeyCode::Escape) {
             eng.set_mouse_captured(false);
+            if let Phase::Playing(s) = &mut self.phase {
+                s.escape(eng);
+            }
         }
-        let ui_open = matches!(&self.phase, Phase::Playing(s) if s.show_inventory || s.talker.busy());
+        if let Phase::Playing(s) = &self.phase
+            && s.pause.is_some()
+        {
+            eng.input.swallow();
+        }
+        let ui_open = match &self.phase {
+            Phase::Playing(s) => s.show_inventory || s.talker.busy() || s.pause.is_some(),
+            _ => true,
+        };
         if eng.input.button_pressed(MouseButton::Left) && !eng.mouse_captured() && !eng.egui_wants_pointer && !ui_open {
             eng.set_mouse_captured(true);
         }
@@ -1272,6 +1324,7 @@ impl Game for GameApp {
         }
         let art = self.art.get_or_insert_with(|| hud::Art::load(ctx)).clone();
         let mut action = crate::menu::Action::None;
+        let mut main_menu = false;
         match &mut self.phase {
             Phase::Menu(screen) => action = crate::menu::ui(ctx, screen, &art, &mut self.cfg, eng, self.clock),
             Phase::Generating { progress, .. } => {
@@ -1280,11 +1333,31 @@ impl Game for GameApp {
             }
             Phase::Playing(session) => {
                 session.art.get_or_insert_with(|| art.clone());
-                session.hud(ctx, eng);
-                if session.show_map {
-                    session.map_window(ctx, eng);
+                if let Some(screen) = &mut session.pause {
+                    match crate::menu::pause(ctx, screen, &art, &mut self.cfg, eng) {
+                        crate::menu::PauseAction::None => {}
+                        crate::menu::PauseAction::Resume => session.resume(eng),
+                        crate::menu::PauseAction::Save => {
+                            session.client.send(ClientMsg::Save);
+                            session.resume(eng);
+                        }
+                        crate::menu::PauseAction::MainMenu => main_menu = true,
+                        crate::menu::PauseAction::Quit => eng.quit(),
+                    }
+                } else {
+                    session.hud(ctx, eng);
+                    if session.show_map {
+                        session.map_window(ctx, eng);
+                    }
+                    if session.pause_requested {
+                        session.pause_requested = false;
+                        session.pause = Some(crate::menu::Pause::open(ctx));
+                    }
                 }
             }
+        }
+        if main_menu {
+            self.leave_world(eng);
         }
         if self.show_debug {
             self.debug_window(ctx, eng);
@@ -1299,10 +1372,7 @@ impl Game for GameApp {
 
     fn exiting(&mut self, eng: &mut Engine) {
         if let Phase::Playing(session) = &mut self.phase {
-            session.client.send(ClientMsg::Goodbye);
-            if let Some(mut host) = session.host.take() {
-                host.stop();
-            }
+            session.leave();
         }
         self.cfg.graphics = eng.settings.clone();
         self.cfg.save(Path::new("settings.ron"));
@@ -1310,6 +1380,15 @@ impl Game for GameApp {
 }
 
 impl GameApp {
+    /// Back to the main menu: the host saves the world as it stops.
+    fn leave_world(&mut self, eng: &mut Engine) {
+        if let Phase::Playing(session) = &mut self.phase {
+            session.leave();
+        }
+        eng.set_mouse_captured(false);
+        self.phase = Phase::Menu(crate::menu::Screen::Main);
+    }
+
     fn debug_window(&mut self, ctx: &egui::Context, eng: &mut Engine) {
         let session = match &self.phase {
             Phase::Playing(s) => Some(s),

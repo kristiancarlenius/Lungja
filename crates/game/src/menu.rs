@@ -185,11 +185,68 @@ fn panel<R>(ctx: &egui::Context, art: &Art, origin: Pos2, k: f32, id: &str, add:
         .inner
 }
 
-/// A big menu entry: grows a teal arrow and glow when hovered.
-fn entry(ui: &mut egui::Ui, text: &str, enabled: bool, k: f32) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0 * k), if enabled { Sense::click() } else { Sense::hover() });
+/// Keyboard choice among a screen's big entries: arrows or W and S move, Enter or Space picks.
+struct Nav {
+    id: egui::Id,
+    at: usize,
+    pick: bool,
+    open: Vec<bool>,
+}
+
+impl Nav {
+    fn new(ctx: &egui::Context, name: &str) -> Self {
+        let id = egui::Id::unique(("nav", name));
+        let at = ctx.data(|d| d.get_temp(id)).unwrap_or(0);
+        let pick = ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space));
+        Nav { id, at, pick, open: Vec::new() }
+    }
+
+    fn reset(ctx: &egui::Context, name: &str) {
+        ctx.data_mut(|d| d.remove::<usize>(egui::Id::unique(("nav", name))));
+    }
+
+    /// A big menu entry: grows a teal arrow and glow when hovered or chosen with the keys.
+    fn entry(&mut self, ui: &mut egui::Ui, text: &str, enabled: bool, k: f32) -> bool {
+        let n = self.open.len();
+        self.open.push(enabled);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0 * k), if enabled { Sense::click() } else { Sense::hover() });
+        if enabled && resp.hovered() && ui.input(|i| i.pointer.is_moving()) {
+            self.at = n;
+        }
+        let hot = enabled && self.at == n;
+        draw_entry(ui, rect, text, enabled, hot, k);
+        resp.clicked() || (hot && self.pick)
+    }
+
+    /// Moves the choice for the next frame, stepping over entries that cannot be picked.
+    fn finish(self, ctx: &egui::Context) {
+        let n = self.open.len();
+        if n == 0 {
+            return;
+        }
+        let (down, up) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::S),
+                i.key_pressed(egui::Key::ArrowUp) || i.key_pressed(egui::Key::W),
+            )
+        });
+        let dir = if up && !down { n - 1 } else { 1 };
+        let mut at = self.at.min(n - 1);
+        if up != down {
+            at = (at + dir) % n;
+        }
+        for _ in 0..n {
+            if self.open[at] {
+                break;
+            }
+            at = (at + dir) % n;
+        }
+        ctx.data_mut(|d| d.insert_temp(self.id, at));
+    }
+}
+
+fn draw_entry(ui: &egui::Ui, rect: Rect, text: &str, enabled: bool, hot: bool, k: f32) {
     let p = ui.painter();
-    let hot = enabled && resp.hovered();
     if hot {
         p.rect_filled(rect.shrink2(Vec2::new(0.0, 5.0 * k)), CornerRadius::same(3), Color32::from_rgba_unmultiplied(40, 240, 230, 16));
         let tip = Pos2::new(rect.left() + 16.0 * k, rect.center().y);
@@ -203,7 +260,6 @@ fn entry(ui: &mut egui::Ui, text: &str, enabled: bool, k: f32) -> bool {
         TEXT
     };
     p.text(Pos2::new(rect.left() + 28.0 * k, rect.center().y), Align2::LEFT_CENTER, text, theme::heading_font(25.0 * k), color);
-    resp.clicked()
 }
 
 fn small_button(ui: &mut egui::Ui, text: &str, k: f32) -> bool {
@@ -223,29 +279,34 @@ pub fn ui(ctx: &egui::Context, screen: &mut Screen, art: &Art, cfg: &mut Config,
     }
     let mut action = Action::None;
     let mut next: Option<Screen> = None;
+    let back = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     match screen {
-        Screen::Main => panel(ctx, art, origin, k, "menu-main", |ui| {
-            ui.add_space(10.0 * k);
-            let saves = sim::save::list(Path::new(SAVES));
-            if let Some((path, meta)) = saves.first()
-                && entry(ui, "Continue", true, k)
-            {
-                action = Action::Load(path.clone(), meta.clone());
-            }
-            if entry(ui, "New game", true, k) {
-                next = Some(Screen::Character(Draft::default()));
-            }
-            if entry(ui, "Load", !saves.is_empty(), k) {
-                next = Some(Screen::Load(saves));
-            }
-            if entry(ui, "Settings", true, k) {
-                next = Some(Screen::Settings);
-            }
-            ui.add_space(20.0 * k);
-            if entry(ui, "Quit", true, k) {
-                action = Action::Quit;
-            }
-        }),
+        Screen::Main => {
+            let mut nav = Nav::new(ctx, "main");
+            panel(ctx, art, origin, k, "menu-main", |ui| {
+                ui.add_space(10.0 * k);
+                let saves = sim::save::list(Path::new(SAVES));
+                if let Some((path, meta)) = saves.first()
+                    && nav.entry(ui, "Continue", true, k)
+                {
+                    action = Action::Load(path.clone(), meta.clone());
+                }
+                if nav.entry(ui, "New game", true, k) {
+                    next = Some(Screen::Character(Draft::default()));
+                }
+                if nav.entry(ui, "Load", !saves.is_empty(), k) {
+                    next = Some(Screen::Load(saves));
+                }
+                if nav.entry(ui, "Settings", true, k) {
+                    next = Some(Screen::Settings);
+                }
+                ui.add_space(20.0 * k);
+                if nav.entry(ui, "Quit", true, k) {
+                    action = Action::Quit;
+                }
+            });
+            nav.finish(ctx);
+        }
         Screen::Load(saves) => panel(ctx, art, origin, k, "menu-load", |ui| {
             ui.label(egui::RichText::new("LOAD").font(theme::heading_font(24.0 * k)).color(BRONZE));
             ui.add_space(8.0 * k);
@@ -278,54 +339,12 @@ pub fn ui(ctx: &egui::Context, screen: &mut Screen, art: &Art, cfg: &mut Config,
                 saves.remove(i);
             }
             ui.add_space(10.0 * k);
-            if small_button(ui, "Back", k) {
+            if small_button(ui, "Back", k) || back {
                 next = Some(Screen::Main);
             }
         }),
         Screen::Settings => panel(ctx, art, origin, k, "menu-settings", |ui| {
-            ui.label(egui::RichText::new("SETTINGS").font(theme::heading_font(24.0 * k)).color(BRONZE));
-            ui.add_space(4.0 * k);
-            egui::Grid::new("settings").num_columns(2).spacing(Vec2::new(10.0, 8.0) * k).show(ui, |ui| {
-                ui.label("Name");
-                ui.add(egui::TextEdit::singleline(&mut cfg.player_name).desired_width(140.0 * k));
-                ui.end_row();
-                ui.label("Field of view");
-                if ui.add(egui::Slider::new(&mut eng.settings.fov_degrees, 60.0..=110.0).suffix("°")).changed() {
-                    eng.camera.fov_y = eng.settings.fov_degrees.to_radians();
-                }
-                ui.end_row();
-                ui.label("Mouse");
-                ui.add(egui::Slider::new(&mut eng.settings.mouse_sensitivity, 0.02..=0.5));
-                ui.end_row();
-                ui.label("View distance");
-                ui.add(egui::Slider::new(&mut eng.settings.view_distance, 1000.0..=8000.0).suffix(" m"));
-                ui.end_row();
-                ui.label("Vsync");
-                if ui.checkbox(&mut eng.settings.vsync, "").changed() {
-                    eng.renderer.set_vsync(eng.settings.vsync);
-                }
-                ui.end_row();
-                ui.label("Fullscreen");
-                let mut full = eng.settings.fullscreen;
-                if ui.checkbox(&mut full, "").changed() {
-                    eng.toggle_fullscreen();
-                }
-                ui.end_row();
-                ui.label("World seed");
-                ui.add(egui::DragValue::new(&mut cfg.seed));
-                ui.end_row();
-                ui.label("World size");
-                egui::ComboBox::from_id_salt("world-size").selected_text(format!("{:.0} km", cfg.world_size / 1000.0)).show_ui(ui, |ui| {
-                    for (size, name) in [(4096.0, "Small, 4 km"), (8192.0, "Medium, 8 km"), (16384.0, "Large, 16 km")] {
-                        ui.selectable_value(&mut cfg.world_size, size, name);
-                    }
-                });
-                ui.end_row();
-            });
-            ui.add_space(10.0 * k);
-            if small_button(ui, "Back", k) {
-                cfg.graphics = eng.settings.clone();
-                cfg.save(Path::new("settings.ron"));
+            if settings(ui, cfg, eng, k, true) {
                 next = Some(Screen::Main);
             }
         }),
@@ -350,7 +369,7 @@ pub fn ui(ctx: &egui::Context, screen: &mut Screen, art: &Art, cfg: &mut Config,
                 ui.add(egui::Slider::new(&mut draft.height, def.height.0..=def.height.1).suffix(" m").fixed_decimals(2).step_by(0.01));
                 ui.add_space(10.0 * k);
                 ui.horizontal(|ui| {
-                    if small_button(ui, "Back", k) {
+                    if small_button(ui, "Back", k) || back {
                         next = Some(Screen::Main);
                     }
                     ui.add_space(ui.available_width() - 100.0 * k);
@@ -478,4 +497,121 @@ pub fn loading(ctx: &egui::Context, art: &Art, time: f32, stage: &str, progress:
     p.rect_filled(bar.expand(2.0), CornerRadius::same(3), Color32::from_rgb(6, 10, 12));
     p.rect_stroke(bar.expand(2.0), CornerRadius::same(3), Stroke::new(1.0, BRONZE_DARK), egui::StrokeKind::Outside);
     p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * progress.clamp(0.0, 1.0), bar.height())), CornerRadius::same(2), TEAL);
+}
+
+/// The settings grid and its Back button: true when Back is pressed, after saving. World seed and size only
+/// matter before a world is made.
+fn settings(ui: &mut egui::Ui, cfg: &mut Config, eng: &mut Engine, k: f32, world: bool) -> bool {
+    ui.label(egui::RichText::new("SETTINGS").font(theme::heading_font(24.0 * k)).color(BRONZE));
+    ui.add_space(4.0 * k);
+    egui::Grid::new("settings").num_columns(2).spacing(Vec2::new(10.0, 8.0) * k).show(ui, |ui| {
+        if world {
+            ui.label("Name");
+            ui.add(egui::TextEdit::singleline(&mut cfg.player_name).desired_width(140.0 * k));
+            ui.end_row();
+        }
+        ui.label("Field of view");
+        if ui.add(egui::Slider::new(&mut eng.settings.fov_degrees, 60.0..=110.0).suffix("°")).changed() {
+            eng.camera.fov_y = eng.settings.fov_degrees.to_radians();
+        }
+        ui.end_row();
+        ui.label("Mouse");
+        ui.add(egui::Slider::new(&mut eng.settings.mouse_sensitivity, 0.02..=0.5));
+        ui.end_row();
+        ui.label("View distance");
+        ui.add(egui::Slider::new(&mut eng.settings.view_distance, 1000.0..=8000.0).suffix(" m"));
+        ui.end_row();
+        ui.label("Vsync");
+        if ui.checkbox(&mut eng.settings.vsync, "").changed() {
+            eng.renderer.set_vsync(eng.settings.vsync);
+        }
+        ui.end_row();
+        ui.label("Fullscreen");
+        let mut full = eng.settings.fullscreen;
+        if ui.checkbox(&mut full, "").changed() {
+            eng.toggle_fullscreen();
+        }
+        ui.end_row();
+        if world {
+            ui.label("World seed");
+            ui.add(egui::DragValue::new(&mut cfg.seed));
+            ui.end_row();
+            ui.label("World size");
+            egui::ComboBox::from_id_salt("world-size").selected_text(format!("{:.0} km", cfg.world_size / 1000.0)).show_ui(ui, |ui| {
+                for (size, name) in [(4096.0, "Small, 4 km"), (8192.0, "Medium, 8 km"), (16384.0, "Large, 16 km")] {
+                    ui.selectable_value(&mut cfg.world_size, size, name);
+                }
+            });
+            ui.end_row();
+        }
+    });
+    ui.add_space(10.0 * k);
+    let back = small_button(ui, "Back", k) || ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if back {
+        cfg.graphics = eng.settings.clone();
+        cfg.save(Path::new("settings.ron"));
+    }
+    back
+}
+
+/// The menu over a world in play, opened with Escape.
+pub enum Pause {
+    Main,
+    Settings,
+}
+
+pub enum PauseAction {
+    None,
+    Resume,
+    Save,
+    MainMenu,
+    Quit,
+}
+
+impl Pause {
+    /// Opens the menu with Resume chosen.
+    pub fn open(ctx: &egui::Context) -> Self {
+        Nav::reset(ctx, "pause");
+        Pause::Main
+    }
+}
+
+/// The pause menu: the bronze panel in the middle of a dimmed screen.
+pub fn pause(ctx: &egui::Context, screen: &mut Pause, art: &Art, cfg: &mut Config, eng: &mut Engine) -> PauseAction {
+    let r = ctx.content_rect();
+    let k = scale(ctx);
+    ctx.layer_painter(egui::LayerId::background()).rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(150));
+    let origin = r.center() - Vec2::new(MENU.0, MENU.1) * k / 2.0;
+    let mut action = PauseAction::None;
+    match screen {
+        Pause::Main => {
+            let mut nav = Nav::new(ctx, "pause");
+            panel(ctx, art, origin, k, "pause-main", |ui| {
+                ui.add_space(10.0 * k);
+                if nav.entry(ui, "Resume", true, k) {
+                    action = PauseAction::Resume;
+                }
+                if nav.entry(ui, "Save", true, k) {
+                    action = PauseAction::Save;
+                }
+                if nav.entry(ui, "Settings", true, k) {
+                    *screen = Pause::Settings;
+                }
+                if nav.entry(ui, "Main menu", true, k) {
+                    action = PauseAction::MainMenu;
+                }
+                ui.add_space(20.0 * k);
+                if nav.entry(ui, "Quit", true, k) {
+                    action = PauseAction::Quit;
+                }
+            });
+            nav.finish(ctx);
+        }
+        Pause::Settings => {
+            if panel(ctx, art, origin, k, "pause-settings", |ui| settings(ui, cfg, eng, k, false)) {
+                *screen = Pause::Main;
+            }
+        }
+    }
+    action
 }

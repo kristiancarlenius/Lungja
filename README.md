@@ -72,7 +72,7 @@ Edit these to change what worlds contain; no code changes needed. `cargo test -p
 | Key | Action |
 |---|---|
 | Left click | Capture mouse (when released) |
-| Esc | Release mouse |
+| Esc | Close the open window, or open the menu (Resume, Save, Settings, Main menu, Quit). Arrows or W/S and Enter pick an entry, here and on the main menu |
 | WASD | Walk |
 | Shift | Sprint (uses stamina) |
 | Space | Jump (swim up in water) |
@@ -103,6 +103,7 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `LUNGJA_GALLERY=nature` captures thick forest, tall grass plains and a camp fire, each twice a moment apart (wind and flames move).
 - `LUNGJA_GALLERY=save`, then `LUNGJA_GALLERY=load`: a new game that takes quests and saves, then Continue from the menu and the journal after loading. Other capture runs write no saves.
 - `LUNGJA_GALLERY=quests` with `LUNGJA_CAPTURE` talks to people in town, takes the quests they offer, and captures the dialog box, the journal, the map pin and the compass marker.
+- `LUNGJA_GALLERY=pause` with `LUNGJA_CAPTURE` captures the Escape menu over the world.
 - `LUNGJA_GALLERY=inventory` with `LUNGJA_CAPTURE` captures the equipment screen as a new character sees it and after a few drags.
 - `LUNGJA_GALLERY=seams` with `LUNGJA_CAPTURE` checks where built things meet the ground: streets and footpaths, the plaza, the town wall's walkway, the gate, the bridge, the town from afar, an elven city, an orc camp and a goblin cove.
 - `LUNGJA_PERF=1` with `LUNGJA_CAPTURE` measures frame rate and draw counts in the town, a forest, by a river and on a mountain, with culling off and on, and writes them to the log (lines starting with PERF).

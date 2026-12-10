@@ -69,6 +69,12 @@ impl Input {
         self.buttons_released.extend(self.buttons_held.drain());
     }
 
+    /// Drops every key and button of this frame and lets go of held ones, while a menu has the keyboard.
+    pub fn swallow(&mut self) {
+        self.release_all();
+        self.end_frame();
+    }
+
     pub(crate) fn end_frame(&mut self) {
         self.pressed.clear();
         self.buttons_pressed.clear();

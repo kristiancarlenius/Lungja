@@ -58,6 +58,8 @@ pub enum Step {
     /// Continue the newest save, as the main menu's Continue does.
     LoadLatest,
     Journal(bool),
+    /// Open or close the Escape menu.
+    Pause(bool),
     /// Say something in the open conversation.
     Say(&'static str),
     /// End the conversation.
@@ -95,6 +97,8 @@ impl Script {
                 quest_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("talk") {
                 talk_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("pause") {
+                pause_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("inventory") {
                 inventory_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("characters") {
@@ -269,6 +273,12 @@ fn talk_steps() -> Vec<Step> {
 /// Character review: the gallery's row of rigged characters, a closer look, then skeletons in the crypt.
 /// The equipment screen as a new character sees it, then after a few drags: the hood taken off into the pack, the
 /// sword put into the last weapon set too, the spear into the fifth, a pack item moved; then the character tab.
+/// The Escape menu over the world, and its settings page.
+fn pause_steps() -> Vec<Step> {
+    use Step::*;
+    vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(3.0), Pause(true), Wait(0.5), Shot("p_pause"), Pause(false), Wait(0.5), Shot("p_resumed"), Quit]
+}
+
 fn inventory_steps() -> Vec<Step> {
     use Step::*;
     use net::Place;
