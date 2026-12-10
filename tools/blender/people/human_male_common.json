@@ -1,0 +1,107 @@
+{
+ "name": "human_male_common",
+ "height_m": 1.78,
+ "phenotype": {
+  "gender": 1,
+  "age": 0.5,
+  "muscle": 0.55,
+  "weight": 0.55,
+  "height": 0.55,
+  "proportions": 0.6,
+  "cupsize": 0.5,
+  "firmness": 0.5,
+  "race": {
+   "caucasian": 0.9,
+   "african": 0.05,
+   "asian": 0.05
+  }
+ },
+ "targets": [
+  {
+   "target": "chin-height-decr",
+   "value": 0.3
+  },
+  {
+   "target": "nose-scale-vert-decr",
+   "value": 0.17
+  },
+  {
+   "target": "head-fat-decr",
+   "value": 0.18
+  },
+  {
+   "target": "nose-scale-depth-decr",
+   "value": 0.11
+  },
+  {
+   "target": "forehead-scale-vert-decr",
+   "value": 0.27
+  },
+  {
+   "target": "nose-scale-horiz-decr",
+   "value": 0.32
+  },
+  {
+   "target": "l-cheek-bones-incr",
+   "value": 0.04
+  },
+  {
+   "target": "r-cheek-bones-incr",
+   "value": 0.04
+  },
+  {
+   "target": "head-oval",
+   "value": 0.39
+  }
+ ],
+ "skin": "young_caucasian_male/young_caucasian_male.mhmat",
+ "eyes": "blue",
+ "hair": "short02/short02.mhclo",
+ "eyebrows": "eyebrow001/eyebrow001.mhclo",
+ "hair_color": [
+  0.3,
+  0.2,
+  0.12
+ ],
+ "clothes": [
+  "rehmanpolanski_viking_tunic/rehmanpolanski_viking_tunic.mhclo",
+  "rehmanpolanski_viking_pants/rehmanpolanski_viking_pants.mhclo",
+  "rehmanpolanski_viking_boots/rehmanpolanski_viking_boots.mhclo"
+ ],
+ "textures": {
+  "rehmanpolanski_viking_tunic": [
+   {
+    "op": "fill",
+    "rects": [
+     [
+      0.059,
+      0.156,
+      0.39,
+      0.464
+     ],
+     [
+      0.518,
+      0.156,
+      0.859,
+      0.464
+     ]
+    ],
+    "rows": [
+     0.469,
+     0.635
+    ]
+   },
+   {
+    "op": "recolor",
+    "color": [
+     0.3,
+     0.34,
+     0.22
+    ],
+    "amount": 0.7,
+    "contrast": 0.7
+   }
+  ],
+  "rehmanpolanski_viking_pants": []
+ }
+}

@@ -1,0 +1,214 @@
+{
+ "name": "goblin_female_robe",
+ "height_m": 1.0,
+ "phenotype": {
+  "gender": 0,
+  "age": 0.8,
+  "muscle": 0.35,
+  "weight": 0.1,
+  "height": 0.0,
+  "proportions": 0.2,
+  "cupsize": 0.3,
+  "firmness": 0.5,
+  "race": {
+   "caucasian": 0.5,
+   "african": 0.2,
+   "asian": 0.3
+  }
+ },
+ "targets": [
+  {
+   "target": "nose-scale-depth-incr",
+   "value": 2.6
+  },
+  {
+   "target": "nose-scale-vert-incr",
+   "value": 1.7
+  },
+  {
+   "target": "nose-hump-incr",
+   "value": 0.8
+  },
+  {
+   "target": "nose-point-width-decr",
+   "value": 0.6
+  },
+  {
+   "target": "nose-trans-down",
+   "value": 0.7
+  },
+  {
+   "target": "nose-point-down",
+   "value": 0.6
+  },
+  {
+   "target": "chin-prominent-incr",
+   "value": 0.6
+  },
+  {
+   "target": "chin-width-decr",
+   "value": 0.4
+  },
+  {
+   "target": "head-scale-horiz-incr",
+   "value": 1.0
+  },
+  {
+   "target": "head-scale-vert-incr",
+   "value": 0.8
+  },
+  {
+   "target": "head-scale-depth-incr",
+   "value": 0.8
+  },
+  {
+   "target": "head-triangular",
+   "value": 0.4
+  },
+  {
+   "target": "neck-scale-horiz-decr",
+   "value": 0.6
+  },
+  {
+   "target": "mouth-scale-horiz-incr",
+   "value": 0.6
+  },
+  {
+   "target": "mouth-upperlip-volume-decr",
+   "value": 0.6
+  },
+  {
+   "target": "eyebrows-trans-down",
+   "value": 0.4
+  },
+  {
+   "target": "l-ear-shape-pointed",
+   "value": 1.0
+  },
+  {
+   "target": "r-ear-shape-pointed",
+   "value": 1.0
+  },
+  {
+   "target": "l-ear-scale-incr",
+   "value": 1.6
+  },
+  {
+   "target": "r-ear-scale-incr",
+   "value": 1.6
+  },
+  {
+   "target": "l-ear-wing-incr",
+   "value": 1.2
+  },
+  {
+   "target": "r-ear-wing-incr",
+   "value": 1.2
+  },
+  {
+   "target": "l-ear-scale-vert-incr",
+   "value": 0.8
+  },
+  {
+   "target": "r-ear-scale-vert-incr",
+   "value": 0.8
+  },
+  {
+   "target": "l-ear-rot-backward",
+   "value": 0.6
+  },
+  {
+   "target": "r-ear-rot-backward",
+   "value": 0.6
+  },
+  {
+   "target": "l-hand-scale-incr",
+   "value": 0.8
+  },
+  {
+   "target": "r-hand-scale-incr",
+   "value": 0.8
+  },
+  {
+   "target": "l-foot-scale-incr",
+   "value": 0.7
+  },
+  {
+   "target": "r-foot-scale-incr",
+   "value": 0.7
+  },
+  {
+   "target": "l-hand-fingers-length-incr",
+   "value": 0.8
+  },
+  {
+   "target": "r-hand-fingers-length-incr",
+   "value": 0.8
+  },
+  {
+   "target": "l-cheek-bones-incr",
+   "value": 0.7
+  },
+  {
+   "target": "r-cheek-bones-incr",
+   "value": 0.7
+  },
+  {
+   "target": "l-cheek-volume-decr",
+   "value": 0.6
+  },
+  {
+   "target": "r-cheek-volume-decr",
+   "value": 0.6
+  },
+  {
+   "target": "head-fat-decr",
+   "value": 0.15
+  }
+ ],
+ "skin": "old_caucasian_female/old_caucasian_female.mhmat",
+ "eyes": "green",
+ "hair": "long01/long01.mhclo",
+ "eyebrows": "eyebrow002/eyebrow002.mhclo",
+ "hair_color": [
+  0.52,
+  0.5,
+  0.48
+ ],
+ "clothes": [
+  "donitz_monk_robe/donitz_monk_robe.mhclo",
+  "donitz_monk_robe_hood_off/donitz_monk_robe_hood_off.mhclo",
+  "toigo_mj_cloth_shoes/toigo_mj_cloth_shoes.mhclo"
+ ],
+ "textures": {
+  "donitz_monk_robe": [
+   {
+    "op": "recolor",
+    "color": [
+     0.22,
+     0.3,
+     0.2
+    ],
+    "amount": 0.9,
+    "contrast": 0.8
+   }
+  ]
+ },
+ "skin_tint": {
+  "color": [
+   0.4,
+   0.44,
+   0.27
+  ],
+  "amount": 0.88,
+  "contrast": 1.8
+ },
+ "cut": [
+  {
+   "item": "donitz_monk_robe",
+   "z_min": 0.04,
+   "ragged": 0.07,
+   "seed": 9
+  }
+ ]
+}

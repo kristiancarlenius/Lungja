@@ -1,0 +1,188 @@
+{
+ "name": "orc_female_warrior",
+ "height_m": 1.92,
+ "phenotype": {
+  "gender": 0,
+  "age": 0.45,
+  "muscle": 0.95,
+  "weight": 0.55,
+  "height": 1.0,
+  "proportions": 0.5,
+  "cupsize": 0.4,
+  "firmness": 0.5,
+  "race": {
+   "caucasian": 0.5,
+   "african": 0.4,
+   "asian": 0.1
+  }
+ },
+ "targets": [
+  {
+   "target": "chin-width-incr",
+   "value": 0.9
+  },
+  {
+   "target": "chin-prognathism-incr",
+   "value": 0.6
+  },
+  {
+   "target": "chin-jaw-drop-incr",
+   "value": 0.4
+  },
+  {
+   "target": "chin-height-incr",
+   "value": 0.3
+  },
+  {
+   "target": "head-square",
+   "value": 0.7
+  },
+  {
+   "target": "forehead-nubian-incr",
+   "value": 1.0
+  },
+  {
+   "target": "eyebrows-trans-forward",
+   "value": 1.0
+  },
+  {
+   "target": "eyebrows-trans-down",
+   "value": 0.5
+  },
+  {
+   "target": "nose-flaring-incr",
+   "value": 1.0
+  },
+  {
+   "target": "nose-scale-horiz-incr",
+   "value": 0.6
+  },
+  {
+   "target": "nose-point-width-incr",
+   "value": 0.6
+  },
+  {
+   "target": "nose-scale-vert-decr",
+   "value": 0.3
+  },
+  {
+   "target": "nose-greek-decr",
+   "value": 0.5
+  },
+  {
+   "target": "mouth-scale-horiz-incr",
+   "value": 0.5
+  },
+  {
+   "target": "mouth-lowerlip-volume-incr",
+   "value": 0.5
+  },
+  {
+   "target": "neck-scale-horiz-incr",
+   "value": 0.8
+  },
+  {
+   "target": "measure-shoulder-dist-incr",
+   "value": 0.6
+  },
+  {
+   "target": "torso-vshape-incr",
+   "value": 0.6
+  },
+  {
+   "target": "l-ear-shape-pointed",
+   "value": 0.7
+  },
+  {
+   "target": "r-ear-shape-pointed",
+   "value": 0.7
+  },
+  {
+   "target": "l-ear-scale-incr",
+   "value": 0.3
+  },
+  {
+   "target": "r-ear-scale-incr",
+   "value": 0.3
+  },
+  {
+   "target": "l-hand-scale-incr",
+   "value": 0.5
+  },
+  {
+   "target": "r-hand-scale-incr",
+   "value": 0.5
+  },
+  {
+   "target": "l-cheek-bones-incr",
+   "value": 0.6
+  },
+  {
+   "target": "r-cheek-bones-incr",
+   "value": 0.6
+  },
+  {
+   "target": "l-upperarm-muscle-incr",
+   "value": 0.6
+  },
+  {
+   "target": "r-upperarm-muscle-incr",
+   "value": 0.6
+  },
+  {
+   "target": "head-fat-incr",
+   "value": 0.14
+  },
+  {
+   "target": "chin-prominent-decr",
+   "value": 0.33
+  },
+  {
+   "target": "mouth-trans-down",
+   "value": 0.25
+  }
+ ],
+ "skin": "middleage_caucasian_female/middleage_caucasian_female.mhmat",
+ "eyes": "brownlight",
+ "hair": "ponytail01/ponytail01.mhclo",
+ "eyebrows": "eyebrow003/eyebrow003.mhclo",
+ "hair_color": [
+  0.07,
+  0.06,
+  0.055
+ ],
+ "clothes": [
+  "rehmanpolanski_viking_tunic/rehmanpolanski_viking_tunic.mhclo",
+  "rehmanpolanski_viking_pants/rehmanpolanski_viking_pants.mhclo",
+  "rehmanpolanski_viking_boots/rehmanpolanski_viking_boots.mhclo",
+  "toigo_gloves_medium/toigo_gloves_medium.mhclo"
+ ],
+ "textures": {
+  "rehmanpolanski_viking_pants": [
+   {
+    "op": "recolor",
+    "color": [
+     0.18,
+     0.17,
+     0.16
+    ],
+    "amount": 0.75,
+    "contrast": 0.8
+   }
+  ]
+ },
+ "skin_tint": {
+  "color": [
+   0.36,
+   0.42,
+   0.29
+  ],
+  "amount": 0.85
+ },
+ "parts": [
+  {
+   "type": "tusks",
+   "scale": 0.75
+  }
+ ]
+}

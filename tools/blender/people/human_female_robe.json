@@ -1,0 +1,85 @@
+{
+ "name": "human_female_robe",
+ "height_m": 1.64,
+ "phenotype": {
+  "gender": 0,
+  "age": 0.6,
+  "muscle": 0.4,
+  "weight": 0.45,
+  "height": 0.45,
+  "proportions": 0.6,
+  "cupsize": 0.5,
+  "firmness": 0.5,
+  "race": {
+   "caucasian": 0.1,
+   "african": 0.85,
+   "asian": 0.05
+  }
+ },
+ "targets": [
+  {
+   "target": "chin-prominent-decr",
+   "value": 0.24
+  },
+  {
+   "target": "nose-scale-depth-incr",
+   "value": 0.13
+  },
+  {
+   "target": "eyebrows-trans-up",
+   "value": 0.3
+  },
+  {
+   "target": "mouth-trans-down",
+   "value": 0.27
+  },
+  {
+   "target": "nose-point-width-decr",
+   "value": 0.18
+  },
+  {
+   "target": "nose-scale-horiz-decr",
+   "value": 0.3
+  },
+  {
+   "target": "l-cheek-bones-decr",
+   "value": 0.22
+  },
+  {
+   "target": "r-cheek-bones-decr",
+   "value": 0.22
+  },
+  {
+   "target": "head-diamond",
+   "value": 0.53
+  }
+ ],
+ "skin": "middleage_african_female/middleage_african_female.mhmat",
+ "eyes": "brown",
+ "hair": "afro01/afro01.mhclo",
+ "eyebrows": "eyebrow011/eyebrow011.mhclo",
+ "hair_color": [
+  0.07,
+  0.06,
+  0.055
+ ],
+ "clothes": [
+  "donitz_monk_robe/donitz_monk_robe.mhclo",
+  "donitz_monk_robe_hood_off/donitz_monk_robe_hood_off.mhclo",
+  "toigo_mj_cloth_shoes/toigo_mj_cloth_shoes.mhclo"
+ ],
+ "textures": {
+  "donitz_monk_robe": [
+   {
+    "op": "recolor",
+    "color": [
+     0.17,
+     0.21,
+     0.37
+    ],
+    "amount": 0.9,
+    "contrast": 0.8
+   }
+  ]
+ }
+}

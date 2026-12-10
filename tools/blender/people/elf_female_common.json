@@ -1,0 +1,148 @@
+{
+ "name": "elf_female_common",
+ "height_m": 1.78,
+ "phenotype": {
+  "gender": 0,
+  "age": 0.4,
+  "muscle": 0.4,
+  "weight": 0.3,
+  "height": 0.85,
+  "proportions": 1.0,
+  "cupsize": 0.4,
+  "firmness": 0.7,
+  "race": {
+   "caucasian": 0.85,
+   "african": 0.0,
+   "asian": 0.15
+  }
+ },
+ "targets": [
+  {
+   "target": "upperlegs-height-incr",
+   "value": 0.6
+  },
+  {
+   "target": "lowerlegs-height-incr",
+   "value": 0.5
+  },
+  {
+   "target": "neck-scale-vert-incr",
+   "value": 0.4
+  },
+  {
+   "target": "measure-upperarm-length-incr",
+   "value": 0.4
+  },
+  {
+   "target": "measure-lowerarm-length-incr",
+   "value": 0.3
+  },
+  {
+   "target": "nose-scale-horiz-decr",
+   "value": 0.35
+  },
+  {
+   "target": "nose-point-width-decr",
+   "value": 0.4
+  },
+  {
+   "target": "chin-width-decr",
+   "value": 0.3
+  },
+  {
+   "target": "head-oval",
+   "value": 0.5
+  },
+  {
+   "target": "l-ear-shape-pointed",
+   "value": 1.0
+  },
+  {
+   "target": "r-ear-shape-pointed",
+   "value": 1.0
+  },
+  {
+   "target": "l-ear-scale-vert-incr",
+   "value": 0.8
+  },
+  {
+   "target": "r-ear-scale-vert-incr",
+   "value": 0.8
+  },
+  {
+   "target": "l-ear-rot-backward",
+   "value": 0.5
+  },
+  {
+   "target": "r-ear-rot-backward",
+   "value": 0.5
+  },
+  {
+   "target": "l-ear-wing-incr",
+   "value": 0.3
+  },
+  {
+   "target": "r-ear-wing-incr",
+   "value": 0.3
+  },
+  {
+   "target": "l-cheek-bones-incr",
+   "value": 0.4
+  },
+  {
+   "target": "r-cheek-bones-incr",
+   "value": 0.4
+  },
+  {
+   "target": "l-hand-fingers-length-incr",
+   "value": 0.4
+  },
+  {
+   "target": "r-hand-fingers-length-incr",
+   "value": 0.4
+  },
+  {
+   "target": "eyebrows-trans-down",
+   "value": 0.14
+  },
+  {
+   "target": "mouth-upperlip-volume-decr",
+   "value": 0.28
+  },
+  {
+   "target": "mouth-lowerlip-volume-decr",
+   "value": 0.24
+  },
+  {
+   "target": "chin-height-decr",
+   "value": 0.21
+  }
+ ],
+ "skin": "young_caucasian_female/young_caucasian_female.mhmat",
+ "eyes": "green",
+ "hair": "elvs_french_braid_variation/elvs_french_braid_variation.mhclo",
+ "eyebrows": "eyebrow010/eyebrow010.mhclo",
+ "hair_color": [
+  0.76,
+  0.68,
+  0.5
+ ],
+ "clothes": [
+  "donitz_monk_robe/donitz_monk_robe.mhclo",
+  "toigo_mj_cloth_shoes/toigo_mj_cloth_shoes.mhclo"
+ ],
+ "textures": {
+  "donitz_monk_robe": [
+   {
+    "op": "recolor",
+    "color": [
+     0.3,
+     0.34,
+     0.22
+    ],
+    "amount": 0.9,
+    "contrast": 0.7
+   }
+  ]
+ }
+}

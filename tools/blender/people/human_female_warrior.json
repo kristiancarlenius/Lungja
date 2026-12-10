@@ -1,0 +1,86 @@
+{
+ "name": "human_female_warrior",
+ "height_m": 1.72,
+ "phenotype": {
+  "gender": 0,
+  "age": 0.45,
+  "muscle": 0.75,
+  "weight": 0.4,
+  "height": 0.65,
+  "proportions": 0.8,
+  "cupsize": 0.35,
+  "firmness": 0.5,
+  "race": {
+   "caucasian": 0.8,
+   "african": 0.1,
+   "asian": 0.1
+  }
+ },
+ "targets": [
+  {
+   "target": "nose-point-width-decr",
+   "value": 0.21
+  },
+  {
+   "target": "chin-prominent-decr",
+   "value": 0.28
+  },
+  {
+   "target": "nose-scale-horiz-decr",
+   "value": 0.16
+  },
+  {
+   "target": "forehead-scale-vert-decr",
+   "value": 0.13
+  },
+  {
+   "target": "chin-height-decr",
+   "value": 0.33
+  },
+  {
+   "target": "head-fat-incr",
+   "value": 0.18
+  },
+  {
+   "target": "l-cheek-bones-decr",
+   "value": 0.06
+  },
+  {
+   "target": "r-cheek-bones-decr",
+   "value": 0.06
+  },
+  {
+   "target": "head-square",
+   "value": 0.41
+  }
+ ],
+ "skin": "young_caucasian_female2/young_caucasian_female2.mhmat",
+ "eyes": "green",
+ "hair": "elvs_double_mh_braid/elvs_double_mh_braid.mhclo",
+ "eyebrows": "eyebrow007/eyebrow007.mhclo",
+ "hair_color": [
+  0.36,
+  0.17,
+  0.09
+ ],
+ "clothes": [
+  "rehmanpolanski_viking_tunic/rehmanpolanski_viking_tunic.mhclo",
+  "rehmanpolanski_viking_pants/rehmanpolanski_viking_pants.mhclo",
+  "grinsegold_female_pirate_boots/grinsegold_female_pirate_boots.mhclo",
+  "toigo_gloves_medium/toigo_gloves_medium.mhclo"
+ ],
+ "textures": {
+  "rehmanpolanski_viking_pants": [
+   {
+    "op": "recolor",
+    "color": [
+     0.18,
+     0.17,
+     0.16
+    ],
+    "amount": 0.75,
+    "contrast": 0.8
+   }
+  ]
+ }
+}

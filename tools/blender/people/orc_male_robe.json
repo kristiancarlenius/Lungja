@@ -1,0 +1,182 @@
+{
+ "name": "orc_male_robe",
+ "height_m": 1.95,
+ "phenotype": {
+  "gender": 1,
+  "age": 0.85,
+  "muscle": 0.7,
+  "weight": 0.6,
+  "height": 0.9,
+  "proportions": 0.4,
+  "cupsize": 0.5,
+  "firmness": 0.5,
+  "race": {
+   "caucasian": 0.4,
+   "african": 0.4,
+   "asian": 0.2
+  }
+ },
+ "targets": [
+  {
+   "target": "chin-width-incr",
+   "value": 0.9
+  },
+  {
+   "target": "chin-prognathism-incr",
+   "value": 0.6
+  },
+  {
+   "target": "chin-jaw-drop-incr",
+   "value": 0.4
+  },
+  {
+   "target": "chin-height-incr",
+   "value": 0.3
+  },
+  {
+   "target": "head-square",
+   "value": 0.7
+  },
+  {
+   "target": "forehead-nubian-incr",
+   "value": 1.0
+  },
+  {
+   "target": "eyebrows-trans-forward",
+   "value": 1.0
+  },
+  {
+   "target": "eyebrows-trans-down",
+   "value": 0.5
+  },
+  {
+   "target": "nose-flaring-incr",
+   "value": 1.0
+  },
+  {
+   "target": "nose-scale-horiz-incr",
+   "value": 0.6
+  },
+  {
+   "target": "nose-point-width-incr",
+   "value": 0.6
+  },
+  {
+   "target": "nose-scale-vert-decr",
+   "value": 0.3
+  },
+  {
+   "target": "nose-greek-decr",
+   "value": 0.5
+  },
+  {
+   "target": "mouth-scale-horiz-incr",
+   "value": 0.5
+  },
+  {
+   "target": "mouth-lowerlip-volume-incr",
+   "value": 0.5
+  },
+  {
+   "target": "neck-scale-horiz-incr",
+   "value": 0.8
+  },
+  {
+   "target": "measure-shoulder-dist-incr",
+   "value": 0.6
+  },
+  {
+   "target": "torso-vshape-incr",
+   "value": 0.6
+  },
+  {
+   "target": "l-ear-shape-pointed",
+   "value": 0.7
+  },
+  {
+   "target": "r-ear-shape-pointed",
+   "value": 0.7
+  },
+  {
+   "target": "l-ear-scale-incr",
+   "value": 0.3
+  },
+  {
+   "target": "r-ear-scale-incr",
+   "value": 0.3
+  },
+  {
+   "target": "l-hand-scale-incr",
+   "value": 0.5
+  },
+  {
+   "target": "r-hand-scale-incr",
+   "value": 0.5
+  },
+  {
+   "target": "l-cheek-bones-incr",
+   "value": 0.6
+  },
+  {
+   "target": "r-cheek-bones-incr",
+   "value": 0.6
+  },
+  {
+   "target": "l-upperarm-muscle-incr",
+   "value": 0.6
+  },
+  {
+   "target": "r-upperarm-muscle-incr",
+   "value": 0.6
+  },
+  {
+   "target": "head-fat-decr",
+   "value": 0.34
+  },
+  {
+   "target": "nose-scale-depth-incr",
+   "value": 0.11
+  }
+ ],
+ "skin": "old_african_male/old_african_male.mhmat",
+ "eyes": "brown",
+ "hair": "long01/long01.mhclo",
+ "eyebrows": "eyebrow009/eyebrow009.mhclo",
+ "hair_color": [
+  0.52,
+  0.5,
+  0.48
+ ],
+ "clothes": [
+  "donitz_monk_robe/donitz_monk_robe.mhclo",
+  "donitz_monk_robe_hood_off/donitz_monk_robe_hood_off.mhclo",
+  "toigo_mj_cloth_shoes/toigo_mj_cloth_shoes.mhclo"
+ ],
+ "textures": {
+  "donitz_monk_robe": [
+   {
+    "op": "recolor",
+    "color": [
+     0.11,
+     0.11,
+     0.12
+    ],
+    "amount": 0.9,
+    "contrast": 0.8
+   }
+  ]
+ },
+ "skin_tint": {
+  "color": [
+   0.33,
+   0.39,
+   0.27
+  ],
+  "amount": 0.85
+ },
+ "parts": [
+  {
+   "type": "tusks"
+  }
+ ]
+}

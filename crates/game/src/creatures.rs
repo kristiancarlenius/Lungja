@@ -4,7 +4,7 @@ use engine::camera::Camera;
 use engine::glam::{DVec3, Quat, Vec3, Vec4};
 use engine::mesh::MeshData;
 use engine::render::{MeshId, Renderer};
-use net::{Class, CreatureKind, FLAG_ATTACK, FLAG_DASH, FLAG_DEAD, FLAG_DRAW, FLAG_GUARD, FLAG_HURT, FLAG_STAGGER, FLAG_WINDUP, Race};
+use net::{Class, CreatureKind, FLAG_ATTACK, FLAG_DASH, FLAG_DEAD, FLAG_DRAW, FLAG_GUARD, FLAG_HURT, FLAG_STAGGER, FLAG_WINDUP, Race, TrollAge};
 use sim::items::Model;
 
 use crate::assets::rgb;
@@ -367,6 +367,13 @@ impl Creatures {
     /// Draws a person of one of the races as a warrior, mage or assassin.
     fn draw_fighter(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, race: Race, class: Class, dt: f32, light: Option<f32>) -> bool {
         let (model, items, moves) = fighter_look(race, class);
+        let role = match class {
+            Class::Warrior => "warrior",
+            Class::Mage => "robe",
+            _ => "common",
+        };
+        let person = self.library.person(race.name(), e.id % 3 == 1, role);
+        let model = person.as_deref().unwrap_or(model);
         if !self.library.models.contains_key(model) {
             return false;
         }
@@ -390,18 +397,52 @@ impl Creatures {
             "merchant" | "weaver" | "baker" => ("Rogue", &[]),
             _ => (["Barbarian", "Rogue", "Barbarian"][pick % 3], &[]),
         };
+        let race = sim_race(npc.race);
+        let role = match npc.occupation.as_str() {
+            "guard" | "soldier of the Host" | "ruler" | "leader" => "warrior",
+            "priest" | "healer" | "scholar" => "robe",
+            _ => "common",
+        };
+        let person = self.library.person(race.name(), npc.sex == worldgen::society::Sex::Female, role);
+        let model = person.as_deref().unwrap_or(model);
         if !self.library.models.contains_key(model) {
             return false;
         }
         let moves = Moves { idle: if pick % 2 == 0 { "Idle" } else { "Unarmed_Idle" }, walk: "Walking_B", ..MOVES };
         let anim = self.animate_with(e, model, moves, dt).clone();
-        let race = sim_race(npc.race);
         let def = worldgen::society::data::race(npc.race);
         let k = ((pick.wrapping_mul(2654435761) >> 8) % 1000) as f32 / 1000.0;
         let height = def.height.0 + (def.height.1 - def.height.0) * (0.25 + 0.5 * k);
         let (_, width) = race.build();
         let width = width * (0.92 + 0.16 * ((pick * 7919 % 100) as f32 / 100.0));
         self.library.draw_look(r, camera, model, &anim, e.pos, e.rot, Look { race: race.name(), height, width }, Vec4::ONE, items, light)
+    }
+
+    /// Draws a troll or ghoul with its people model (assets/models/people), if there is one. False otherwise.
+    fn draw_brute(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32, light: Option<f32>) -> bool {
+        let (model, items, moves): (&str, &[&str], Moves) = match kind {
+            CreatureKind::Troll(age) => {
+                let model = match age {
+                    TrollAge::Young => "troll_young",
+                    TrollAge::Teen => "troll_teen",
+                    TrollAge::Adult => "troll_adult",
+                    TrollAge::King => "troll_king",
+                };
+                let king = age == TrollAge::King;
+                let moves = if king {
+                    Moves { attack: "2H_Melee_Attack_Chop", idle: "2H_Melee_Idle", walk: "Walking_A", run: "Running_A", ..MOVES }
+                } else {
+                    Moves { attack: "Unarmed_Melee_Attack_Punch_A", idle: "Unarmed_Idle", walk: "Walking_A", run: "Running_A", ..MOVES }
+                };
+                (model, if king { &["2H_Axe"] } else { &[] }, moves)
+            }
+            CreatureKind::Ghoul => ("ghoul", &[], Moves { attack: "Unarmed_Melee_Attack_Punch_B", idle: "Unarmed_Idle", walk: "Walking_C", run: "Running_B", death: "Death_B", ..MOVES }),
+            _ => return false,
+        };
+        let Some(height) = self.library.models.get(model).map(|m| m.height) else { return false };
+        let anim = self.animate_with(e, model, moves, dt).clone();
+        let tint = if e.state & FLAG_HURT != 0 { Vec4::new(1.6, 0.5, 0.45, 1.0) } else { Vec4::ONE };
+        self.library.draw(r, camera, model, &anim, e.pos, e.rot, height, tint, items, light)
     }
 
     /// Draws a skeleton with its rigged model. False if the model is missing (the caller then uses the old one).
@@ -417,7 +458,9 @@ impl Creatures {
 
     /// Draws another player as an adventurer.
     pub fn draw_player(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, dt: f32, light: Option<f32>) -> bool {
-        let model = "Knight";
+        // Snapshots do not carry the player's race yet: a human warrior until they do.
+        let person = self.library.person("Human", false, "warrior");
+        let model = person.as_deref().unwrap_or("Knight");
         if !self.library.models.contains_key(model) {
             return false;
         }
@@ -449,6 +492,9 @@ impl Creatures {
     /// Draws a creature: beasts and monsters as puppets, people and skeletons with their rigged models (skeletons
     /// fall back to simple shapes).
     pub fn draw(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32, light: Option<f32>) -> bool {
+        if self.draw_brute(r, camera, e, kind, dt, light) {
+            return true;
+        }
         if Beasts::handles(kind) {
             self.beasts.draw(r, camera, e, kind, dt, light);
             return true;

@@ -27,6 +27,8 @@ struct HandAnim {
 pub struct Viewmodel {
     /// One mesh per model and material color.
     models: HashMap<(Model, u32), MeshId>,
+    /// Realistic image textured models (assets/models/weapons) where there is one, drawn as rigid skinned meshes.
+    realistic: HashMap<Model, MeshId>,
     arm: MeshId,
     fist: MeshId,
     string: MeshId,
@@ -234,6 +236,7 @@ impl Viewmodel {
         cube(&mut arrow, Vec3::new(0.0, 0.0, -0.75), Vec3::new(0.022, 0.01, 0.04), 0x9aa0a8);
         Self {
             models,
+            realistic: HashMap::new(),
             arm: renderer.upload_mesh(&painted(arm())),
             fist: renderer.upload_mesh(&painted(fist())),
             string: renderer.upload_mesh(&painted(string)),
@@ -248,7 +251,12 @@ impl Viewmodel {
     }
 
     fn mesh(&self, d: &ItemDef) -> MeshId {
-        self.models[&(d.model, tint(d))]
+        self.realistic.get(&d.model).copied().unwrap_or_else(|| self.models[&(d.model, tint(d))])
+    }
+
+    /// Uses the realistic weapons, named after the item models (`Sword`), where they exist.
+    pub fn use_weapons(&mut self, weapons: &HashMap<String, MeshId>) {
+        self.realistic = Model::ALL.iter().filter_map(|&m| weapons.get(&format!("{m:?}")).map(|&id| (m, id))).collect();
     }
 
     fn item(&self, hand: usize) -> Option<&'static ItemDef> {
@@ -352,7 +360,11 @@ impl Viewmodel {
         let mut lights = Vec::new();
         let put = |renderer: &mut Renderer, mesh: MeshId, pos: Vec3, rot: Quat, scale: Vec3| {
             let world = camera.pos + (cam_rot * (pos + base_off)).as_dvec3();
-            renderer.draw_overlay(camera, mesh, world, cam_rot * rot, scale);
+            if self.realistic.values().any(|&m| m == mesh) {
+                renderer.draw_skinned_overlay(camera, mesh, world, cam_rot * rot, scale, &[engine::glam::Mat4::IDENTITY]);
+            } else {
+                renderer.draw_overlay(camera, mesh, world, cam_rot * rot, scale);
+            }
         };
         let block = self.blocking();
 

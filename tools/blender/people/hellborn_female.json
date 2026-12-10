@@ -1,0 +1,107 @@
+{
+ "name": "hellborn_female",
+ "height_m": 1.74,
+ "phenotype": {
+  "gender": 0,
+  "age": 0.45,
+  "muscle": 0.55,
+  "weight": 0.35,
+  "height": 0.7,
+  "proportions": 0.9,
+  "cupsize": 0.5,
+  "firmness": 0.7,
+  "race": {
+   "caucasian": 0.8,
+   "african": 0.1,
+   "asian": 0.1
+  }
+ },
+ "targets": [
+  {
+   "target": "eyebrows-angle-up",
+   "value": 0.6
+  },
+  {
+   "target": "chin-triangle",
+   "value": 0.4
+  },
+  {
+   "target": "chin-prominent-incr",
+   "value": 0.16
+  },
+  {
+   "target": "forehead-scale-vert-incr",
+   "value": 0.28
+  },
+  {
+   "target": "mouth-scale-horiz-incr",
+   "value": 0.25
+  },
+  {
+   "target": "mouth-trans-up",
+   "value": 0.34
+  },
+  {
+   "target": "chin-width-decr",
+   "value": 0.2
+  },
+  {
+   "target": "eyebrows-trans-down",
+   "value": 0.24
+  },
+  {
+   "target": "l-cheek-bones-incr",
+   "value": 0.32
+  },
+  {
+   "target": "r-cheek-bones-incr",
+   "value": 0.32
+  },
+  {
+   "target": "head-diamond",
+   "value": 0.56
+  }
+ ],
+ "skin": "young_caucasian_female/young_caucasian_female.mhmat",
+ "eyes": "brownlight",
+ "hair": "long01/long01.mhclo",
+ "eyebrows": "eyebrow010/eyebrow010.mhclo",
+ "hair_color": [
+  0.07,
+  0.06,
+  0.055
+ ],
+ "clothes": [
+  "donitz_monk_robe/donitz_monk_robe.mhclo",
+  "donitz_monk_robe_hood_off/donitz_monk_robe_hood_off.mhclo",
+  "toigo_mj_cloth_shoes/toigo_mj_cloth_shoes.mhclo"
+ ],
+ "textures": {
+  "donitz_monk_robe": [
+   {
+    "op": "recolor",
+    "color": [
+     0.11,
+     0.11,
+     0.12
+    ],
+    "amount": 0.9,
+    "contrast": 1.0
+   }
+  ]
+ },
+ "skin_tint": {
+  "color": [
+   0.55,
+   0.17,
+   0.13
+  ],
+  "amount": 0.85
+ },
+ "parts": [
+  {
+   "type": "horns",
+   "scale": 0.8
+  }
+ ]
+}

@@ -285,7 +285,8 @@ impl GameApp {
         let colliders = Colliders::for_world(&map);
         let meshes = Meshes::load(&mut eng.renderer);
         let creatures = Creatures::new(&mut eng.renderer);
-        let view = Viewmodel::new(&mut eng.renderer);
+        let mut view = Viewmodel::new(&mut eng.renderer);
+        view.use_weapons(&creatures.library.weapons);
         let [x, y, z] = map.spawn;
         let mut player = Controller::new(DVec3::new(x as f64, y as f64, z as f64)).with_height(self.character.height as f64);
         let mut placed = false;

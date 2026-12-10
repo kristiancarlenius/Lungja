@@ -82,6 +82,9 @@ pub struct SkinVertex {
     /// Indices into the joint palette passed with each draw.
     pub joints: [f32; 4],
     pub weights: [f32; 4],
+    /// Texture coordinates and 1 + the texture layer to read the color from (see
+    /// `Renderer::append_texture_layers`); 0 for none, when the material's photos are used instead.
+    pub uv: [f32; 3],
 }
 
 /// A flat shaded mesh bound to a skeleton (see `Renderer::draw_skinned`).

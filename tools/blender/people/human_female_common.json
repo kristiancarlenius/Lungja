@@ -1,0 +1,84 @@
+{
+ "name": "human_female_common",
+ "height_m": 1.66,
+ "phenotype": {
+  "gender": 0,
+  "age": 0.45,
+  "muscle": 0.45,
+  "weight": 0.5,
+  "height": 0.5,
+  "proportions": 0.6,
+  "cupsize": 0.5,
+  "firmness": 0.5,
+  "race": {
+   "caucasian": 0.9,
+   "african": 0.0,
+   "asian": 0.1
+  }
+ },
+ "targets": [
+  {
+   "target": "head-fat-decr",
+   "value": 0.17
+  },
+  {
+   "target": "chin-prominent-decr",
+   "value": 0.12
+  },
+  {
+   "target": "nose-hump-incr",
+   "value": 0.32
+  },
+  {
+   "target": "nose-scale-depth-decr",
+   "value": 0.23
+  },
+  {
+   "target": "nose-scale-vert-incr",
+   "value": 0.2
+  },
+  {
+   "target": "mouth-lowerlip-volume-incr",
+   "value": 0.2
+  },
+  {
+   "target": "l-cheek-bones-incr",
+   "value": 0.32
+  },
+  {
+   "target": "r-cheek-bones-incr",
+   "value": 0.32
+  },
+  {
+   "target": "head-square",
+   "value": 0.57
+  }
+ ],
+ "skin": "young_caucasian_female/young_caucasian_female.mhmat",
+ "eyes": "bluegreen",
+ "hair": "rehmanpolanski_hair_bun_brown/rehmanpolanski_hair_bun_brown.mhclo",
+ "eyebrows": "eyebrow010/eyebrow010.mhclo",
+ "hair_color": [
+  0.3,
+  0.2,
+  0.12
+ ],
+ "clothes": [
+  "donitz_monk_robe/donitz_monk_robe.mhclo",
+  "toigo_mj_cloth_shoes/toigo_mj_cloth_shoes.mhclo"
+ ],
+ "textures": {
+  "donitz_monk_robe": [
+   {
+    "op": "recolor",
+    "color": [
+     0.42,
+     0.19,
+     0.14
+    ],
+    "amount": 0.9,
+    "contrast": 0.7
+   }
+  ]
+ }
+}

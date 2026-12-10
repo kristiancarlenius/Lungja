@@ -63,6 +63,8 @@ struct VsOut {
     @location(8) mark2: vec4<f32>,
     /// 0 to 1, the same over one placed object: picks its bricks, planks or roof tiles.
     @location(9) @interpolate(flat) seed: f32,
+    /// Texture coordinates and 1 + the layer to read the color from; 0 for none.
+    @location(10) uv: vec3<f32>,
 };
 
 fn model_of(v: VsIn) -> mat4x4<f32> {
@@ -221,6 +223,7 @@ struct SkinIn {
     @location(9) material: f32,
     @location(10) joint: vec4<f32>,
     @location(11) weight: vec4<f32>,
+    @location(12) uv: vec3<f32>,
 };
 
 fn skin_matrix(v: SkinIn) -> mat4x4<f32> {
@@ -241,10 +244,12 @@ fn vs_skin(v: SkinIn) -> VsOut {
     o.normal = (model * (skin * vec4<f32>(v.normal, 0.0))).xyz;
     o.color = v.color * v.tint.rgb;
     o.light = light_of(v.light, v.m0.w);
-    o.local = posed.xyz;
+    // Photos are laid out over the body at rest, so they stay put on a moving limb.
+    o.local = v.pos;
     o.material = v.material;
-    o.lnormal = (skin * vec4<f32>(v.normal, 0.0)).xyz;
+    o.lnormal = v.normal;
     o.seed = object_seed(v.m3.xyz);
+    o.uv = v.uv;
     o.mark = vec4<f32>(0.0);
     o.mark2 = vec4<f32>(0.0);
     return o;
@@ -1150,12 +1155,34 @@ fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     let aa1 = fwidth(i.mark.x) + fwidth(i.mark.y);
     let px = max(length(fwidth(world)), 1e-4);
     let aa2 = fwidth(i.mark2.x) + fwidth(i.mark2.y);
+    let duvx = dpdx(i.uv.xy);
+    let duvy = dpdy(i.uv.xy);
     var d: Grads;
     d.wx = dpdx(world);
     d.wy = dpdy(world);
     d.lx = dpdx(i.local);
     d.ly = dpdy(i.local);
-    var surf = shade(m & 31u, i.color, world, i.local, flat_n, normalize(i.lnormal), smoothstep(12.0, 60.0, dist), px, d, i.seed, dist);
+    var surf: Surf;
+    if (i.uv.z > 0.5) {
+        // An image texture (faces, eyes, hair): its alpha cuts out hair strands and lashes.
+        let layer = i32(i.uv.z - 0.5);
+        var t: vec4<f32>;
+        if (g.params.w > 1.5) {
+            t = textureSampleLevel(mat_tex, pixel_sampler, i.uv.xy, layer, 3.0);
+        } else {
+            t = textureSampleGrad(mat_tex, mat_sampler, i.uv.xy, layer, duvx, duvy);
+        }
+        if (t.a < 0.5) {
+            discard;
+        }
+        surf.color = t.rgb * i.color;
+        let tm = m & 31u;
+        surf.spec = select(select(0.0, 0.12, tm == 31u), 0.5, tm == 13u);
+        surf.glow = vec3<f32>(0.0);
+        surf.h = (luma(t.rgb) - 0.4) * 0.0015;
+    } else {
+        surf = shade(m & 31u, i.color, world, i.local, flat_n, normalize(i.lnormal), smoothstep(12.0, 60.0, dist), px, d, i.seed, dist);
+    }
     surf = overlays(surf, m >> 5u, world, flat_n);
     // Roads, paths, plazas and yards painted onto the ground: the two nearest, the stronger one on top.
     var mk = ground_mark(i.mark, world, aa1);

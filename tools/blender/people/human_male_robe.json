@@ -1,0 +1,87 @@
+{
+ "name": "human_male_robe",
+ "height_m": 1.74,
+ "phenotype": {
+  "gender": 1,
+  "age": 0.85,
+  "muscle": 0.35,
+  "weight": 0.45,
+  "height": 0.45,
+  "proportions": 0.5,
+  "cupsize": 0.5,
+  "firmness": 0.5,
+  "race": {
+   "caucasian": 0.85,
+   "african": 0.0,
+   "asian": 0.15
+  }
+ },
+ "targets": [
+  {
+   "target": "nose-scale-horiz-incr",
+   "value": 0.12
+  },
+  {
+   "target": "mouth-upperlip-volume-decr",
+   "value": 0.27
+  },
+  {
+   "target": "head-fat-incr",
+   "value": 0.35
+  },
+  {
+   "target": "nose-point-width-incr",
+   "value": 0.14
+  },
+  {
+   "target": "eyebrows-trans-up",
+   "value": 0.15
+  },
+  {
+   "target": "mouth-scale-horiz-decr",
+   "value": 0.24
+  },
+  {
+   "target": "l-cheek-bones-incr",
+   "value": 0.1
+  },
+  {
+   "target": "r-cheek-bones-incr",
+   "value": 0.1
+  },
+  {
+   "target": "head-rectangular",
+   "value": 0.37
+  }
+ ],
+ "skin": "old_caucasian_male/old_caucasian_male.mhmat",
+ "eyes": "grey",
+ "hair": "short01/short01.mhclo",
+ "eyebrows": "eyebrow005/eyebrow005.mhclo",
+ "hair_color": [
+  0.78,
+  0.78,
+  0.76
+ ],
+ "clothes": [
+  "donitz_monk_robe/donitz_monk_robe.mhclo",
+  "donitz_monk_robe_hood_off/donitz_monk_robe_hood_off.mhclo",
+  "toigo_mj_cloth_shoes/toigo_mj_cloth_shoes.mhclo",
+  "rehmanpolanski_beard_viking/rehmanpolanski_beard_viking.mhclo",
+  "rehmanpolanski_moustache_viking/rehmanpolanski_moustache_viking.mhclo"
+ ],
+ "textures": {
+  "donitz_monk_robe": [
+   {
+    "op": "recolor",
+    "color": [
+     0.26,
+     0.26,
+     0.27
+    ],
+    "amount": 0.9,
+    "contrast": 0.8
+   }
+  ]
+ }
+}

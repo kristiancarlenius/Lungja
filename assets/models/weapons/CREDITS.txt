@@ -1,0 +1,40 @@
+Held item models, converted by tools/blender/weapons/build_weapons.py (sources: tools/blender/weapons/fetch_sources.sh).
+CC0 is public domain. CC-BY 3.0 needs the attribution below to be shown in the game credits.
+
+Attribution required (CC-BY 3.0):
+    Swords by Clint Bellanger (Sword, Sword_2, Sword_3, Greatsword)
+
+item           source asset                     author                                   license    url
+Sword          Historical Swords set: Arming    Clint Bellanger (textures: Yughues, PD)  CC-BY 3.0  https://opengameart.org/content/historical-swords-set
+Sword_2        Historical Swords set: Bastard   Clint Bellanger (textures: Yughues, PD)  CC-BY 3.0  https://opengameart.org/content/historical-swords-set
+Sword_3        Historical Swords set: Longsword Clint Bellanger (textures: Yughues, PD)  CC-BY 3.0  https://opengameart.org/content/historical-swords-set
+Greatsword     Historical Swords set: Claymore  Clint Bellanger (textures: Yughues, PD)  CC-BY 3.0  https://opengameart.org/content/historical-swords-set
+Greatsword_2   Heavy Greatsword                 Lucian Pavel                             CC0        https://opengameart.org/content/heavy-greatsword
+ShortSword     Short Sword                      Lucian Pavel                             CC0        https://opengameart.org/content/short-sword-0
+Dagger         Ornate Medieval Dagger           Sofia Pahaoja                            CC0        https://polyhaven.com/a/ornate_medieval_dagger
+Axe            Wooden Axe                       Ulan Cabanilla                           CC0        https://polyhaven.com/a/wooden_axe
+Axe_2          Wooden Axe 02                    Ulan Cabanilla                           CC0        https://polyhaven.com/a/wooden_axe_02
+Axe_3          Wooden Axe 03                    Ulan Cabanilla                           CC0        https://polyhaven.com/a/wooden_axe_03
+BattleAxe      Two-Handed Axe                   nisu                                     CC0        https://opengameart.org/content/two-handed-axe
+BattleAxe_2    PBR Battleaxe                    SirDraco65                               CC0        https://opengameart.org/content/pbr-battleaxe
+Mace           Ornate Medieval Mace             Ulan Cabanilla                           CC0        https://polyhaven.com/a/ornate_medieval_mace
+Warhammer      Ornate War Hammer                Ulan Cabanilla, James Ray Cock           CC0        https://polyhaven.com/a/ornate_war_hammer
+Spear          Medieval Spear                   nisu                                     CC0        https://opengameart.org/content/medieval-spear
+Shield         Round Shield 1 (Textures 2)      Lucian Pavel                             CC0        https://opengameart.org/content/round-shield-1
+Shield_2       Round Shield 1 (Textures 1)      Lucian Pavel                             CC0        https://opengameart.org/content/round-shield-1
+Shield_3       Round Shield 2 (Textures 2)      Lucian Pavel                             CC0        https://opengameart.org/content/round-shield-2
+KiteShield     Kite Shield                      Ulan Cabanilla                           CC0        https://polyhaven.com/a/kite_shield
+KiteShield_2   Kite Shield 1 (Textures 1)       Lucian Pavel                             CC0        https://opengameart.org/content/kite-shield-1
+KiteShield_3   Kite Shield 1 (Textures 2)       Lucian Pavel                             CC0        https://opengameart.org/content/kite-shield-1
+
+Modelled for this project (tools/blender/weapons/model_props.py), textured with CC0 photo textures:
+Bow, Arrow, Bolt, Crossbow, Blowpipe, Staff, Mug, Spellbook
+
+texture                     source                     author                                         license  url
+dark_wood                   Poly Haven                 Dario Barresi, Dimitrios Savva, Rico Cilliers  CC0      https://polyhaven.com/a/dark_wood
+european_walnut_veneer_04   Poly Haven                 Jenelle van Heerden                            CC0      https://polyhaven.com/a/european_walnut_veneer_04
+bamboo_veneer               Poly Haven                 Jenelle van Heerden                            CC0      https://polyhaven.com/a/bamboo_veneer
+brown_leather               Poly Haven                 Rob Tuytel                                     CC0      https://polyhaven.com/a/brown_leather
+fine_grained_wood           Poly Haven                 Rob Tuytel                                     CC0      https://polyhaven.com/a/fine_grained_wood
+Paper001                    ambientCG                  ambientCG                                      CC0      https://ambientcg.com/view?id=Paper001
+metal_1/2/3, hide_1, cloth_2, wood_2, ceramic_1   assets/textures (see assets/textures/CREDITS.txt)    CC0

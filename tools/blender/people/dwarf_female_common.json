@@ -1,0 +1,195 @@
+{
+ "name": "dwarf_female_common",
+ "height_m": 1.28,
+ "phenotype": {
+  "gender": 0,
+  "age": 0.5,
+  "muscle": 0.6,
+  "weight": 0.75,
+  "height": 0.0,
+  "proportions": 0.3,
+  "cupsize": 0.6,
+  "firmness": 0.5,
+  "race": {
+   "caucasian": 1,
+   "african": 0,
+   "asian": 0
+  }
+ },
+ "targets": [
+  {
+   "target": "upperlegs-height-decr",
+   "value": 1.0
+  },
+  {
+   "target": "lowerlegs-height-decr",
+   "value": 0.8
+  },
+  {
+   "target": "torso-scale-horiz-incr",
+   "value": 0.6
+  },
+  {
+   "target": "measure-shoulder-dist-incr",
+   "value": 0.8
+  },
+  {
+   "target": "torso-scale-depth-incr",
+   "value": 0.4
+  },
+  {
+   "target": "neck-scale-vert-decr",
+   "value": 0.6
+  },
+  {
+   "target": "head-scale-horiz-incr",
+   "value": 0.3
+  },
+  {
+   "target": "nose-volume-incr",
+   "value": 0.5
+  },
+  {
+   "target": "nose-scale-horiz-incr",
+   "value": 0.4
+  },
+  {
+   "target": "forehead-nubian-incr",
+   "value": 0.4
+  },
+  {
+   "target": "l-hand-scale-incr",
+   "value": 0.8
+  },
+  {
+   "target": "r-hand-scale-incr",
+   "value": 0.8
+  },
+  {
+   "target": "l-foot-scale-incr",
+   "value": 0.6
+  },
+  {
+   "target": "r-foot-scale-incr",
+   "value": 0.6
+  },
+  {
+   "target": "l-hand-fingers-diameter-incr",
+   "value": 0.6
+  },
+  {
+   "target": "r-hand-fingers-diameter-incr",
+   "value": 0.6
+  },
+  {
+   "target": "l-upperarm-scale-horiz-incr",
+   "value": 0.5
+  },
+  {
+   "target": "r-upperarm-scale-horiz-incr",
+   "value": 0.5
+  },
+  {
+   "target": "l-lowerarm-scale-horiz-incr",
+   "value": 0.4
+  },
+  {
+   "target": "r-lowerarm-scale-horiz-incr",
+   "value": 0.4
+  },
+  {
+   "target": "l-upperleg-scale-horiz-incr",
+   "value": 0.4
+  },
+  {
+   "target": "r-upperleg-scale-horiz-incr",
+   "value": 0.4
+  },
+  {
+   "target": "nose-point-width-incr",
+   "value": 0.2
+  },
+  {
+   "target": "chin-width-decr",
+   "value": 0.12
+  },
+  {
+   "target": "mouth-upperlip-volume-decr",
+   "value": 0.23
+  },
+  {
+   "target": "mouth-scale-horiz-incr",
+   "value": 0.11
+  },
+  {
+   "target": "eyebrows-trans-up",
+   "value": 0.19
+  },
+  {
+   "target": "chin-height-decr",
+   "value": 0.25
+  },
+  {
+   "target": "l-cheek-bones-incr",
+   "value": 0.33
+  },
+  {
+   "target": "r-cheek-bones-incr",
+   "value": 0.33
+  },
+  {
+   "target": "head-oval",
+   "value": 0.24
+  }
+ ],
+ "skin": "middleage_caucasian_female/middleage_caucasian_female.mhmat",
+ "eyes": "brownlight",
+ "hair": "elvs_reverse_french_braid_bun/elvs_reverse_french_braid_bun.mhclo",
+ "eyebrows": "eyebrow002/eyebrow002.mhclo",
+ "hair_color": [
+  0.36,
+  0.17,
+  0.09
+ ],
+ "clothes": [
+  "rehmanpolanski_viking_tunic/rehmanpolanski_viking_tunic.mhclo",
+  "rehmanpolanski_viking_pants/rehmanpolanski_viking_pants.mhclo",
+  "rehmanpolanski_viking_boots/rehmanpolanski_viking_boots.mhclo"
+ ],
+ "textures": {
+  "rehmanpolanski_viking_tunic": [
+   {
+    "op": "fill",
+    "rects": [
+     [
+      0.059,
+      0.156,
+      0.39,
+      0.464
+     ],
+     [
+      0.518,
+      0.156,
+      0.859,
+      0.464
+     ]
+    ],
+    "rows": [
+     0.469,
+     0.635
+    ]
+   },
+   {
+    "op": "recolor",
+    "color": [
+     0.4,
+     0.26,
+     0.16
+    ],
+    "amount": 0.7,
+    "contrast": 0.7
+   }
+  ],
+  "rehmanpolanski_viking_pants": []
+ }
+}

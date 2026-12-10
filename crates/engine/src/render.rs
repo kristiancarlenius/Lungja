@@ -26,6 +26,8 @@ enum Pass {
     /// Rain and snow around the camera.
     Precip,
     Overlay,
+    /// A skinned (or image textured) mesh drawn like `Overlay`.
+    SkinnedOverlay,
 }
 
 #[derive(Clone, Debug)]
@@ -163,7 +165,7 @@ pub struct Renderer {
     shadow_sampler: wgpu::Sampler,
     tex_sampler: wgpu::Sampler,
     pixel_sampler: wgpu::Sampler,
-    tex_view: wgpu::TextureView,
+    textures: crate::textures::Bank,
     tex_table: wgpu::Buffer,
     /// How materials are drawn: 0 painted in the shader, 1 photo textures, 2 pixel art.
     pub texture_style: u32,
@@ -231,8 +233,11 @@ impl Renderer {
         let adapter_name = adapter.get_info().name;
         log::info!("GPU: {adapter_name} ({:?})", adapter.get_info().backend);
 
+        // Block compressed textures where the GPU has them (all desktop GPUs do): a quarter of the memory.
+        let bc = adapter.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("device"),
+            required_features: if bc { wgpu::Features::TEXTURE_COMPRESSION_BC } else { wgpu::Features::empty() },
             required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
             ..Default::default()
         }))?;
@@ -373,15 +378,15 @@ impl Renderer {
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
-        let (tex_view, table) = crate::textures::upload(&device, &queue, &[], &[]);
+        let textures = crate::textures::upload(&device, &queue, &[], &[], bc);
         let tex_table = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("material texture table"),
             size: std::mem::size_of::<crate::textures::Table>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        queue.write_buffer(&tex_table, 0, bytemuck::cast_slice(&table));
-        let shadow_bg = Self::make_shadow_bg(&device, &shadow_layout, &shadow_view, &shadow_sampler, &tex_view, &tex_sampler, &pixel_sampler, &tex_table);
+        queue.write_buffer(&tex_table, 0, bytemuck::cast_slice(&textures.table));
+        let shadow_bg = Self::make_shadow_bg(&device, &shadow_layout, &shadow_view, &shadow_sampler, &textures.view, &tex_sampler, &pixel_sampler, &tex_table);
 
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("main"),
@@ -450,7 +455,7 @@ impl Renderer {
         let water_pipeline = pipeline("water", "vs_main", "fs_water", &buffers, None, depth(false, wgpu::CompareFunction::Greater), &water_target);
         let precip_pipeline = pipeline("precip", "vs_precip", "fs_precip", &buffers, None, depth(false, wgpu::CompareFunction::Greater), &water_target);
 
-        let skin_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 9 => Float32, 10 => Float32x4, 11 => Float32x4];
+        let skin_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 9 => Float32, 10 => Float32x4, 11 => Float32x4, 12 => Float32x3];
         let skin_buffers = [
             Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<SkinVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &skin_attrs }),
             buffers[1].clone(),
@@ -525,7 +530,7 @@ impl Renderer {
             shadow_sampler,
             tex_sampler,
             pixel_sampler,
-            tex_view,
+            textures,
             tex_table,
             texture_style: 0,
             mesh_pipeline,
@@ -588,10 +593,23 @@ impl Renderer {
 
     /// Replaces the material textures (see `textures`).
     pub fn set_material_textures(&mut self, layers: &[crate::textures::Layer], materials: &[crate::textures::Material]) {
-        let (view, table) = crate::textures::upload(&self.device, &self.queue, layers, materials);
-        self.queue.write_buffer(&self.tex_table, 0, bytemuck::cast_slice(&table));
-        self.tex_view = view;
-        self.shadow_bg = Self::make_shadow_bg(&self.device, &self.shadow_layout, &self.shadow_view, &self.shadow_sampler, &self.tex_view, &self.tex_sampler, &self.pixel_sampler, &self.tex_table);
+        let bank = crate::textures::upload(&self.device, &self.queue, layers, materials, self.textures.bc);
+        self.use_textures(bank);
+    }
+
+    /// Adds image layers (character skins, hair) after the material photos; returns the first one's index. Draw
+    /// them through a skinned vertex's `uv`.
+    pub fn append_texture_layers(&mut self, layers: &[crate::textures::Layer]) -> u32 {
+        let first = self.textures.count;
+        let bank = crate::textures::append(&self.device, &self.queue, &self.textures, layers);
+        self.use_textures(bank);
+        first
+    }
+
+    fn use_textures(&mut self, bank: crate::textures::Bank) {
+        self.queue.write_buffer(&self.tex_table, 0, bytemuck::cast_slice(&bank.table));
+        self.textures = bank;
+        self.shadow_bg = Self::make_shadow_bg(&self.device, &self.shadow_layout, &self.shadow_view, &self.shadow_sampler, &self.textures.view, &self.tex_sampler, &self.pixel_sampler, &self.tex_table);
     }
 
     fn make_joints(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, cap: usize) -> (wgpu::Buffer, wgpu::BindGroup) {
@@ -802,6 +820,16 @@ impl Renderer {
         self.draws.push((Pass::Overlay, mesh, inst));
     }
 
+    /// Like `draw_overlay`, for a skinned mesh posed by `joints` (one identity joint for a rigid textured one).
+    pub fn draw_skinned_overlay(&mut self, camera: &Camera, mesh: MeshId, pos: DVec3, rot: Quat, scale: Vec3, joints: &[Mat4]) {
+        let offset = self.joints.len();
+        self.joints.extend(joints.iter().map(|m| m.to_cols_array_2d()));
+        let mut inst = Self::instance(camera, pos, rot, scale, Vec4::ONE);
+        inst.tint[3] = offset as f32;
+        Self::light_override(&mut inst, self.overlay_light);
+        self.draws.push((Pass::SkinnedOverlay, mesh, inst));
+    }
+
     /// Lights a whole draw as outdoor (1), indoor (0) or underground (below 0) instead of by its vertices'
     /// `light`, leaving glowing parts alone. It rides in the model matrix's unused bottom row.
     fn light_override(inst: &mut Instance, light: Option<f32>) {
@@ -921,7 +949,7 @@ impl Renderer {
             let r = mesh.radius * s;
             let seen = match pass {
                 _ if !self.culling => true,
-                Pass::Overlay => true,
+                Pass::Overlay | Pass::SkinnedOverlay => true,
                 Pass::Water => sphere_inside(&view_planes, c, r),
                 Pass::Precip => true,
                 _ => sphere_inside(&view_planes, c, r) && r > c.length() * MIN_SIZE,
@@ -1042,7 +1070,7 @@ impl Renderer {
 
             pass.set_vertex_buffer(1, self.instance_buf.slice(..));
             let mut current = None;
-            for &(kind, id, a, b) in batches.iter().filter(|b| b.0 != Pass::Overlay) {
+            for &(kind, id, a, b) in batches.iter().filter(|b| !matches!(b.0, Pass::Overlay | Pass::SkinnedOverlay)) {
                 let pipe = match kind {
                     Pass::Water => 1,
                     Pass::Skinned => 2,
@@ -1070,7 +1098,7 @@ impl Renderer {
             }
         }
 
-        if batches.iter().any(|b| b.0 == Pass::Overlay) {
+        if batches.iter().any(|b| matches!(b.0, Pass::Overlay | Pass::SkinnedOverlay)) {
             let (target, resolve) = match &self.msaa_view {
                 Some(m) => (m, Some(&scene_view)),
                 None => (&scene_view, None),
@@ -1094,9 +1122,18 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.globals_bg, &[]);
             pass.set_bind_group(1, &self.shadow_bg, &[]);
-            pass.set_pipeline(&self.mesh_pipeline);
             pass.set_vertex_buffer(1, self.instance_buf.slice(..));
-            for &(_, id, a, b) in batches.iter().filter(|b| b.0 == Pass::Overlay) {
+            let mut current = None;
+            for &(kind, id, a, b) in batches.iter().filter(|b| matches!(b.0, Pass::Overlay | Pass::SkinnedOverlay)) {
+                if current != Some(kind) {
+                    current = Some(kind);
+                    if kind == Pass::SkinnedOverlay {
+                        pass.set_pipeline(&self.skin_pipeline);
+                        pass.set_bind_group(2, &self.joints_bg, &[]);
+                    } else {
+                        pass.set_pipeline(&self.mesh_pipeline);
+                    }
+                }
                 if let Some(mesh) = &self.meshes[id.0 as usize] {
                     pass.set_vertex_buffer(0, mesh.vbuf.slice(..));
                     pass.set_index_buffer(mesh.ibuf.slice(..), wgpu::IndexFormat::Uint32);
