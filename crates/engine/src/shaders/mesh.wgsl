@@ -105,6 +105,83 @@ fn vs_main(v: VsIn) -> VsOut {
     return o;
 }
 
+/// Rain and snow: a box of drops around the camera, each falling through it and wrapping around, anchored to the
+/// world so they stream past as you move. The model's diagonal carries the box width, its height and 1 for rain or
+/// 2 for snow; the tint is the lit color and, in alpha, how much of it falls (drops above that are dropped).
+@vertex
+fn vs_precip(v: VsIn) -> VsOut {
+    var o: VsOut;
+    let w = v.m0.x;
+    let h = v.m1.y;
+    let snow = v.m2.z > 1.5;
+    let r = v.color.x;
+    let t = g.params.x;
+    o.material = v.material;
+    o.lnormal = v.normal;
+    o.mark = vec4<f32>(0.0);
+    o.mark2 = vec4<f32>(0.0);
+    o.local = v.pos;
+    o.normal = vec3<f32>(0.0, 1.0, 0.0);
+    if (r > v.tint.w) {
+        o.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        o.rel = vec3<f32>(0.0);
+        o.color = vec3<f32>(0.0);
+        o.light = 0.0;
+        return o;
+    }
+    let size = vec3<f32>(w, h, w);
+    let wind = vec2<f32>(sin(t * 0.05) * 1.5 + 1.0, cos(t * 0.04) * 1.2);
+    let speed = select(8.5, 1.1, snow) * (0.85 + 0.3 * fract(r * 13.7));
+    var p = v.pos * size + vec3<f32>(r * 37.0, 0.0, r * 91.0);
+    p.y -= t * speed;
+    p.x += t * wind.x * select(0.6, 0.8, snow);
+    p.z += t * wind.y * select(0.6, 0.8, snow);
+    if (snow) {
+        p.x += sin(t * 1.3 + r * 40.0) * 0.5;
+        p.z += cos(t * 1.1 + r * 30.0) * 0.5;
+    }
+    // Wrap into the box around the camera, so each drop keeps its place in the world.
+    let lo = g.camera.xyz - size * 0.5;
+    let rel = lo + (p - lo - floor((p - lo) / size) * size) - g.camera.xyz;
+    let corner = v.normal.xy;
+    let to_cam = normalize(-rel + vec3<f32>(0.0001));
+    var off: vec3<f32>;
+    if (snow) {
+        let right = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), to_cam));
+        let up = cross(to_cam, right);
+        off = (right * corner.x + up * corner.y) * 0.03;
+    } else {
+        // A streak along the way it falls, turned to face you.
+        let fall = normalize(vec3<f32>(wind.x * 0.6, -speed, wind.y * 0.6));
+        let right = normalize(cross(fall, to_cam));
+        off = right * corner.x * 0.011 + fall * corner.y * 0.32;
+    }
+    let pos = rel + off;
+    o.clip = g.view_proj * vec4<f32>(pos, 1.0);
+    o.rel = pos;
+    o.color = v.tint.rgb;
+    // Thin out close to the eye and toward the sides of the box, so its edges never show.
+    let edge = max(abs(rel.x), abs(rel.z)) / (w * 0.5);
+    let near = select(smoothstep(0.4, 1.6, length(rel)), smoothstep(1.0, 3.5, length(rel)), snow);
+    let fade = near * (1.0 - smoothstep(0.75, 1.0, edge)) * (1.0 - smoothstep(0.8, 1.0, abs(rel.y) / (h * 0.5)));
+    o.light = select(0.32, 0.9, snow) * fade;
+    o.mark = vec4<f32>(select(0.0, 1.0, snow), 0.0, 0.0, 0.0);
+    return o;
+}
+
+@fragment
+fn fs_precip(i: VsOut) -> @location(0) vec4<f32> {
+    // Flakes are soft round dots, streaks fade toward their sides.
+    let c = i.lnormal.xy;
+    var a = i.light;
+    if (i.mark.x > 0.5) {
+        a *= 1.0 - smoothstep(0.35, 1.0, length(c));
+    } else {
+        a *= 1.0 - abs(c.x) * 0.6;
+    }
+    return vec4<f32>(apply_fog(i.color, i.rel), a);
+}
+
 /// Joint matrices for skinned draws; each draw's palette starts at the index carried in its tint's alpha.
 @group(2) @binding(0) var<storage, read> joints: array<mat4x4<f32>>;
 

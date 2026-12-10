@@ -134,6 +134,12 @@ impl Colliders {
         self.volumes.push(b);
     }
 
+    /// True under a roof: rain and snow do not fall here.
+    pub fn sheltered(&self, p: DVec3) -> bool {
+        self.underground(p)
+            || self.roof_grid.get(&(cell(p.x), cell(p.z))).is_some_and(|ids| ids.iter().any(|&i| self.roofs[i as usize].surfaces(p.x, p.z).is_some_and(|(under, _)| under > p.y)))
+    }
+
     pub fn underground(&self, p: DVec3) -> bool {
         self.volume_grid.get(&(cell(p.x), cell(p.z))).is_some_and(|ids| ids.iter().any(|&i| self.volumes[i as usize].contains(p, 0.0)))
     }
@@ -442,6 +448,26 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trees_are_solid() {
+        let map = worldgen::generate(worldgen::WorldConfig { seed: 3, size: 4096.0, ..Default::default() }, &|_, _| {});
+        let colliders = Colliders::default();
+        let n = (map.cfg.size as f64 / worldgen::flora::SPACING) as i64;
+        let tree = (0..n * n)
+            .filter_map(|k| worldgen::flora::at_cell(&map, k % n, k / n))
+            .find(|g| matches!(g.plant, worldgen::flora::Plant::Tree(worldgen::flora::TreeKind::Oak)) && worldgen::flora::near(&map, g.x, g.z, 6.0).len() == 1)
+            .expect("no lone oak");
+        let r = worldgen::flora::obstacle(&tree).unwrap().half[0] as f64;
+        let start = DVec3::new(tree.x - 4.0, map.height_at(tree.x - 4.0, tree.z) as f64, tree.z);
+        let mut c = Controller::new(start);
+        for _ in 0..180 {
+            c.update(&map, &colliders, &[], &MoveInput { wish: Vec3::X * 4.0, jump: false }, 1.0 / 60.0);
+        }
+        let gap = ((c.feet.x - tree.x).powi(2) + (c.feet.z - tree.z).powi(2)).sqrt();
+        assert!(gap >= r + RADIUS as f64 - 0.05, "walked into the trunk: {gap:.2} m from its middle, trunk {r:.2} m");
+        assert!(c.feet.x < tree.x, "walked through the tree");
+    }
 
     #[test]
     fn push_out_of_rotated_box() {

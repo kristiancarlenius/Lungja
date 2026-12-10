@@ -293,6 +293,10 @@ pub enum Spot {
     River,
     Swamp,
     Forest,
+    /// Open grassland: tall grass and hardly a tree.
+    Plains,
+    /// White ground, where it snows.
+    Snowfield,
     Mountain,
     Town,
     Room,
@@ -761,14 +765,49 @@ pub fn spot(map: &WorldMap, which: Spot) -> Option<(DVec3, f32, f32)> {
                         }
                     }
                 }
-                Spot::Swamp | Spot::Forest => {
-                    let want = if which == Spot::Swamp { Biome::Swamp } else { Biome::Forest };
+                Spot::Swamp | Spot::Forest | Spot::Plains => {
+                    let want = match which {
+                        Spot::Swamp => Biome::Swamp,
+                        Spot::Plains => Biome::Grassland,
+                        _ => Biome::Forest,
+                    };
                     let around = (0..8).all(|d| {
                         let a = d as f64 / 8.0 * std::f64::consts::TAU;
                         map.biome_at(p.x + a.cos() * 40.0, p.y + a.sin() * 40.0) == want
                     });
-                    if map.biome_at(p.x, p.y) == want && around && dry(p) {
+                    // Forests: in a thick stand of trees. Plains: open grass far from towns and roads.
+                    let fits = match which {
+                        Spot::Forest => {
+                            let trees = worldgen::flora::near(map, p.x, p.y, 14.0).iter().filter(|g| matches!(g.plant, worldgen::flora::Plant::Tree(_))).count();
+                            trees >= 14 && worldgen::flora::near(map, p.x, p.y, 1.5).is_empty()
+                        }
+                        Spot::Plains => map.settlements.iter().all(|t| t.center.distance(p) > t.radius + 250.0) && !map.keeps_clear(p.x, p.y) && map.flat_influence(p.x, p.y) < 0.1,
+                        _ => true,
+                    };
+                    if map.biome_at(p.x, p.y) == want && around && dry(p) && fits {
                         return Some((ground(p), (a as f32) * 3.0, -0.05));
+                    }
+                }
+                Spot::Snowfield => {
+                    let white = (0..8).all(|d| {
+                        let a = d as f64 / 8.0 * std::f64::consts::TAU;
+                        worldgen::weather::white_ground(map, p.x + a.cos() * 12.0, p.y + a.sin() * 12.0)
+                    });
+                    // Flat enough to stand on, looking down the gentlest way so the snow shows against the land.
+                    let h = map.height_at(p.x, p.y);
+                    let flat = (0..8).all(|d| {
+                        let a = d as f64 / 8.0 * std::f64::consts::TAU;
+                        (map.height_at(p.x + a.cos() * 10.0, p.y + a.sin() * 10.0) - h).abs() < 5.5
+                    });
+                    if white && flat && dry(p) && worldgen::weather::white_ground(map, p.x, p.y) {
+                        let down = (0..16)
+                            .map(|d| d as f64 / 16.0 * std::f64::consts::TAU)
+                            .min_by(|a, b| {
+                                let at = |a: f64| map.height_at(p.x + a.cos() * 60.0, p.y + a.sin() * 60.0);
+                                at(*a).total_cmp(&at(*b))
+                            })
+                            .unwrap_or(0.0);
+                        return Some((ground(p), yaw_toward(DVec2::new(down.cos(), down.sin())), -0.05));
                     }
                 }
                 Spot::Mountain => {

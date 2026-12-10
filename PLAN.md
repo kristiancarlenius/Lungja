@@ -185,7 +185,7 @@ Doing a quest changes the world:
 
 Rules:
 - Creatures belong to a `Group` (camp, stronghold, cove, crypt or army). Kills count toward slay quests whoever makes them.
-- Camps, strongholds and coves no longer respawn; crypts still refill.
+- Camps, strongholds and coves are taken over again about 25 minutes after they are cleared (`CAMP_RESPAWN`), never while a player is within 140 m; a camp that comes back is hostile again and the chronicle says so. Crypts refill after 5 minutes.
 - A war battle spawns when the player reaches the field. It has two armies: allied soldiers fight the enemy army and never the player, and players cannot hit them.
 - Retrieve quests put a chest at the place that only that player can open.
 - Letters are handed over, and deeds reported, simply by talking to the person.
@@ -194,7 +194,7 @@ Rules:
   - a gold pin on the map;
   - a marker on the compass, or an arrow on its rim when far;
   - the objective and distance under the compass.
-- Quests live on the host per player name. There is no save yet.
+- Quests live on the host per player name and are saved with the world (see the save entry under Progress).
 
 ---
 
@@ -254,6 +254,34 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
 
 - Clean seams where built things meet the ground (2026-12-10). Roads, streets, the plaza, door footpaths, elven paths, orc yards and goblin mud are no longer separate meshes draped over the terrain (they had gaps, terrain poking through, flicker in the distance and wedges at bends). `worldgen::marks` collects them as segments and discs with a grid index, and each terrain vertex carries the frame of the two nearest marks: signed distance across and along a straight segment, which interpolates exactly across a triangle of any size. The shader paints them per pixel with antialiased edges (ragged for dirt, wheel ruts and a grassy hump on roads, darker border setts on paved streets), so they stay sharp at every level of detail. Terrain skirts take the color, material and marks of the ground they hang from and point their normals up, so cracks between detail levels no longer show as dark lines. Every blueprint part grows by its own 1 to 8 mm, so coplanar faces of different parts never fight and touching parts overlap. Town walls build their body, walkway and parapet as unbroken runs over pieces of equal height. The shader's thin lines (cracks, mortar, joints, seams, veins) are drawn with `aa_step`, never thinner than a pixel and fading as they shrink below it, which removes the dotted lines up close and crawling streaks far away. Sky light in the shade is toned halfway to grey so shaded ledges no longer paint blue stripes. LUNGJA_GALLERY=seams reviews streets, plaza, wall top, gate, bridge, a far view, an elven city, an orc camp and a goblin cove.
 
+- Weather (2026-12-10), `worldgen::weather`.
+  - Fronts of cloud and rain drift across the land with a slowly veering wind, building and breaking up over about 15 minutes. Badlands and steppe are drier, swamps and forests wetter.
+  - Weather is a pure function of the seed, the place and the host's clock (the snapshot tick), so every player sees the same sky with nothing sent. At any one place it rains about 13% of the time (tested).
+  - Where the ground is white (the Snow biome and above the snowline) it snows instead.
+  - Clouds grey the sky and dim the sun; rain and snow thicken the fog (snow more). Values ease over seconds, and snap after a teleport or a load.
+  - Drops and flakes are one mesh of 9000 quads in a box around the camera (`MeshData::precipitation`, `Renderer::draw_precipitation`, a blended pass). The vertex shader moves each drop through the box, wraps it around, keeps it anchored to the world and faces it to you: wind-slanted streaks for rain, soft round drifting flakes for snow. How hard it falls thins the drops out.
+  - Nothing falls under a roof or underground (`Colliders::sheltered`). Drops near you still fall through roofs and awnings you are not under.
+  - LUNGJA_GALLERY=weather forces rain or snow (`Step::Weather`) on the plains, in town and on a snowfield.
+- Save and load (2026-12-10), `crates/sim/src/save.rs`.
+  - The host saves the world to `saves/<world>-<started>.ron`: on quit, every 5 minutes, and on F5. A small `.meta.ron` beside each save feeds the load screen.
+  - The world itself is rebuilt from the seed, so a save keeps only what play changed:
+    - every player (place, health, level, skills, pack, worn gear, weapon sets);
+    - opinions and the chronicle, who has died, which camps are quiet, and faction strength;
+    - quest books, what people remember of conversations, opened chests;
+    - creatures of camps waiting to come back, with the time left.
+  - On load, quest chests are placed again, and battles start over when the player returns to the field.
+  - RON with defaulted fields, so old saves keep loading as fields are added.
+  - Main menu: Continue (the newest save), and Load (every save with world, player, level, when and play time; delete).
+  - Capture runs write no saves, except LUNGJA_GALLERY=save and then =load, which test the whole loop.
+- Vegetation (2026-12-10), `worldgen::flora`.
+  - Where every tree, bush, log and rock stands is a pure function of the seed and a 4 m cell. The renderer draws it and the physics collides with it, so trunks, logs and rocks are solid (the player and anything walking with a body).
+  - Forests are about three times as thick as before, with dense stands and clearings from value noise. Grasslands are open plains of tall grass (up to about a meter, wider blades) with a rare grove; steppe is similar but drier.
+  - Grass bends in rolling gusts and flames lick and flicker. Both are done in the vertex shader with `material::SWAY` and `material::FLAME`; the vertex `mark` carries the bend weight or the flame's height, phase and size. Flames also flicker in brightness.
+  - To pay for the trees:
+    - full detail trees only in the finest terrain nodes (`FINEST_SPLIT`), and only the nearest of those cast shadows;
+    - further out, tiered low trees, then single cones, thinned out with distance and drawn a little bigger.
+  - On the laptop (Arc 130V, LUNGJA_PERF): about 100 fps in town and on the plains, and 53 fps standing in dense forest (it was 142 with the old sparse forest).
+  - Next step if needed: a camera-centred tree LOD (full trees within about 50 m, mid detail beyond) instead of per terrain node.
 - Quests and journal (2026-12-10), see 5.1. LUNGJA_GALLERY=quests asks around town, takes what is offered and captures the dialog, journal, map and compass.
 - Inventory with drag and drop (2026-12-10). The equipment tab shows a paper doll with armor slots on the head, torso, hands, legs and feet (each body part takes on the color of what is worn), beside a 6 x 4 grid: three rows of pack slots (18) and a bottom row of six weapon sets drawn as split tiles, left hand | right hand. Items move by drag and drop; the host checks every move (`sim::pack`, unit tested). Armor is in the pack or on the body; weapons and spells always stay in the pack and a set's hands only point at them, so one weapon can be in several sets. Dragging a weapon out of a set (anywhere off the grid) empties that hand; a two handed weapon spans both halves of its set. Double click is a quick equip. Items that need more skill or level show a red tint and cannot be equipped. Icons are drawn as vector shapes for every weapon type, school of magic and armor piece, tinted by material, with a tier stripe; hovering shows name, tier, stats, requirements and which sets use the item. Loot that does not fit stays in the chest (a toast says the pack is full). A new character now starts with only the weapons in their six sets and the cloth outfit. Weapon sets went from five to six (keys 1-6). LUNGJA_GALLERY=inventory captures the screen before and after a few moves.
 

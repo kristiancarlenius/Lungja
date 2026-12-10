@@ -16,10 +16,14 @@ const BASE_SIZE: f64 = 128.0;
 const CELLS: usize = 32;
 const ROOT_LEVEL: u8 = 4;
 const SPLIT_FACTOR: f64 = 1.7;
+/// The finest nodes (full trees, bushes and logs) only come in close; further out the next level's low trees do.
+const FINEST_SPLIT: f64 = 0.35;
 /// Nodes at this level and finer get full trees, bushes and logs; coarser ones low trees and rocks only.
 const FULL_VEG_LEVEL: u8 = 0;
 const LOW_VEG_LEVEL: u8 = 2;
 const UPLOADS_PER_FRAME: usize = 6;
+/// Full detail nodes within this many meters of the camera cast shadows.
+const SHADOW_NODES: f64 = 40.0;
 const EVICT_AFTER_FRAMES: u64 = 900;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -80,6 +84,9 @@ struct Protos {
     pine_low: MeshData,
     snowy_pine_low: MeshData,
     oak_low: MeshData,
+    pine_far: MeshData,
+    snowy_pine_far: MeshData,
+    oak_far: MeshData,
 }
 
 /// How many variants of each tree and rock are made.
@@ -98,6 +105,9 @@ impl Protos {
             pine_low: assets::pine_low().with_material(mat::LEAVES),
             snowy_pine_low: assets::pine_low().with_material(mat::LEAVES + mat::SNOW),
             oak_low: assets::oak_low().with_material(mat::LEAVES),
+            pine_far: assets::pine_far().with_material(mat::LEAVES),
+            snowy_pine_far: assets::pine_far().with_material(mat::LEAVES + mat::SNOW),
+            oak_far: assets::oak_far().with_material(mat::LEAVES),
         }
     }
 }
@@ -255,7 +265,8 @@ impl Terrain {
             let node = &self.nodes[key];
             let (ox, oz) = key.origin();
             let pos = DVec3::new(ox, 0.0, oz);
-            if key.level <= FULL_VEG_LEVEL {
+            // Trees only cast shadows close by: the shadow map is too coarse for far ones to show anyway.
+            if key.level <= FULL_VEG_LEVEL && key.distance(camera.pos, ground) < SHADOW_NODES {
                 renderer.draw(camera, node.terrain, pos, Quat::IDENTITY, Vec3::ONE, Vec4::ONE);
             } else {
                 renderer.draw_no_shadow(camera, node.terrain, pos, Quat::IDENTITY, Vec3::ONE, Vec4::ONE);
@@ -292,7 +303,8 @@ impl Terrain {
         if let Some(n) = self.nodes.get_mut(&key) {
             n.last_used = self.frame;
         }
-        if key.level > 0 && dist < key.size() * SPLIT_FACTOR {
+        let split = if key.level == 1 { FINEST_SPLIT } else { SPLIT_FACTOR };
+        if key.level > 0 && dist < key.size() * split {
             let children = key.children();
             if children.iter().all(|c| self.nodes.contains_key(c)) {
                 for c in children {
@@ -397,7 +409,7 @@ fn ground_surface(world: &WorldMap, pal: &[Vec3], x: f64, z: f64, y: f32, normal
 }
 
 const GRASS_CHUNK: f64 = 16.0;
-const GRASS_RADIUS: f64 = 52.0;
+const GRASS_RADIUS: f64 = 46.0;
 
 /// Tufts of grass over a chunk, wherever the ground is grassy and nothing is built: a few blades each, colored like
 /// the ground under them, lit as if they were the ground (their normals point up). Sparser when `far`.
@@ -445,8 +457,8 @@ fn grass_chunk(world: &WorldMap, pal: &[Vec3], key: (i32, i32), far: bool) -> Me
                 _ => 0.0,
             } * (0.6 + 0.4 * patch);
             let tall = (0.22 + unit(h.rotate_left(29)) * 0.3) * (1.0 + plain * 1.6);
-            let blades = 3 + (h % 3) as usize + (plain * 3.0) as usize;
-            let width = 0.025 + 0.012 * plain;
+            let blades = 3 + (h % 3) as usize + (plain * 1.8) as usize;
+            let width = 0.025 + 0.02 * plain;
             let dry = unit(h.rotate_left(41)) * (1.0 + plain * 0.4);
             for b in 0..blades {
                 let a = (b as f32 / blades as f32 + unit(h.rotate_left(3 + b as u32 * 5)) * 0.3) * std::f32::consts::TAU;
@@ -768,6 +780,18 @@ fn add_vegetation(world: &WorldMap, protos: &Protos, key: NodeKey, m: &mut MeshD
             if g.x < ox || g.z < oz || g.x >= ox + size || g.z >= oz + size {
                 continue;
             }
+            // Further out fewer trees are drawn, each a little bigger, so a forest still reads as a forest.
+            let keep = match key.level {
+                0 => 1.0,
+                1 => 0.55,
+                _ => 0.3,
+            };
+            let tree = matches!(g.plant, Plant::Tree(_));
+            if tree && unit(hash3(world.cfg.seed ^ 0x7417, gx, gz)) > keep {
+                continue;
+            }
+            let grow = if tree { 1.0 + (1.0 - keep) * 0.45 } else { 1.0 };
+            let far = key.level >= 2;
             let tree = |k: TreeKind| match k {
                 TreeKind::Oak => Tree::Oak,
                 TreeKind::Pine => Tree::Pine,
@@ -778,9 +802,12 @@ fn add_vegetation(world: &WorldMap, protos: &Protos, key: NodeKey, m: &mut MeshD
             };
             let proto = match g.plant {
                 Plant::Tree(k) if full => &protos.trees[&tree(k)][g.variant],
+                Plant::Tree(TreeKind::Dead) => continue,
+                Plant::Tree(TreeKind::Pine) if far => &protos.pine_far,
+                Plant::Tree(TreeKind::SnowyPine) if far => &protos.snowy_pine_far,
+                Plant::Tree(_) if far => &protos.oak_far,
                 Plant::Tree(TreeKind::Pine) => &protos.pine_low,
                 Plant::Tree(TreeKind::SnowyPine) => &protos.snowy_pine_low,
-                Plant::Tree(TreeKind::Dead) => continue,
                 Plant::Tree(_) => &protos.oak_low,
                 Plant::Bush if full => &protos.trees[&Tree::Bush][g.variant],
                 Plant::Log if full => &protos.logs[g.variant % protos.logs.len()],
@@ -791,7 +818,7 @@ fn add_vegetation(world: &WorldMap, protos: &Protos, key: NodeKey, m: &mut MeshD
             };
             let rot = Quat::from_rotation_y(g.yaw);
             let offset = Vec3::new((g.x - ox) as f32, g.y - 0.15, (g.z - oz) as f32);
-            m.append_transformed(proto, rot, g.scale, offset, Vec3::splat(g.tint));
+            m.append_transformed(proto, rot, g.scale * grow, offset, Vec3::splat(g.tint));
         }
     }
 }

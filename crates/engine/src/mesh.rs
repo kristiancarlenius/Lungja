@@ -164,6 +164,29 @@ impl MeshData {
         self
     }
 
+    /// `count` raindrops or snowflakes for `Renderer::draw_precipitation`: each a quad whose `pos` is its place in a
+    /// unit box, `normal` the corner, `color.x` a random number. The shader moves and faces them.
+    pub fn precipitation(count: usize, seed: u64) -> Self {
+        let mut m = Self::default();
+        let mut s = seed | 1;
+        let mut next = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 11) as f32 / (1u64 << 53) as f32
+        };
+        for _ in 0..count {
+            let p = [next(), next(), next()];
+            let r = next();
+            let base = m.vertices.len() as u32;
+            for (cx, cy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                m.vertices.push(Vertex { pos: p, normal: [cx, cy, 0.0], color: [r, 0.0, 0.0], light: 1.0, material: 0.0, mark: [0.0; 4], mark2: [0.0; 4] });
+            }
+            m.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+        m
+    }
+
     /// Marks every vertex as self lit, for flames and magic.
     pub fn glowing(mut self) -> Self {
         for v in &mut self.vertices {

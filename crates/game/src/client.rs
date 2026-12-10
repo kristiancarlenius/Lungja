@@ -26,7 +26,7 @@ pub enum Status {
 pub struct Client {
     transport: Box<dyn ClientTransport>,
     pub status: Status,
-    tick_rate: f64,
+    pub tick_rate: f64,
     snapshots: VecDeque<Snapshot>,
     last_recv: Instant,
     pub just_joined: bool,

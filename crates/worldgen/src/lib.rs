@@ -6,6 +6,7 @@ pub mod flora;
 pub mod grove;
 pub mod hold;
 pub mod warcamp;
+pub mod weather;
 mod generate;
 pub mod map;
 pub mod marks;

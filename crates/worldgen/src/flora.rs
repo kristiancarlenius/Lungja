@@ -61,27 +61,14 @@ pub struct Obstacle {
     pub yaw: f32,
 }
 
-fn smooth(t: f64) -> f64 {
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// Smooth value noise in 0..1 with features about `scale` meters across.
-fn value(seed: u64, x: f64, z: f64, scale: f64) -> f32 {
-    let (fx, fz) = (x / scale, z / scale);
-    let (ix, iz) = (fx.floor() as i64, fz.floor() as i64);
-    let (tx, tz) = (smooth(fx - ix as f64), smooth(fz - iz as f64));
-    let c = |dx: i64, dz: i64| unit(hash3(seed, ix + dx, iz + dz)) as f64;
-    let a = c(0, 0) + (c(1, 0) - c(0, 0)) * tx;
-    let b = c(0, 1) + (c(1, 1) - c(0, 1)) * tx;
-    (a + (b - a) * tz) as f32
-}
+use crate::noise::value2 as value;
 
 /// How thickly trees grow here compared to the biome's average: dense stands and clearings in forests, a rare
 /// grove on the plains.
 fn cover(seed: u64, biome: Biome, x: f64, z: f64) -> f32 {
     let n = value(seed ^ 0xC10, x, z, 90.0) * 0.7 + value(seed ^ 0xC11, x, z, 23.0) * 0.3;
     match biome {
-        Biome::Forest | Biome::Taiga => 0.25 + 1.25 * ((n - 0.28) / 0.4).clamp(0.0, 1.0),
+        Biome::Forest | Biome::Taiga => 0.3 + 1.1 * ((n - 0.25) / 0.35).clamp(0.0, 1.0),
         Biome::Grassland | Biome::Steppe => {
             if n > 0.8 {
                 14.0
@@ -98,8 +85,8 @@ fn density(b: Biome) -> (f32, f32, f32, f32) {
     match b {
         Biome::Grassland => (0.004, 0.15, 0.004, 0.035),
         Biome::Steppe => (0.002, 0.0, 0.009, 0.02),
-        Biome::Forest => (0.52, 0.25, 0.007, 0.07),
-        Biome::Taiga => (0.46, 0.95, 0.013, 0.03),
+        Biome::Forest => (0.5, 0.25, 0.007, 0.07),
+        Biome::Taiga => (0.45, 0.95, 0.013, 0.03),
         Biome::Swamp => (0.1, 0.1, 0.0, 0.08),
         Biome::Badlands => (0.0, 0.0, 0.022, 0.01),
         Biome::Tundra => (0.006, 1.0, 0.018, 0.01),
@@ -141,7 +128,7 @@ pub fn at_cell(map: &WorldMap, gx: i64, gz: i64) -> Option<Growth> {
     let pick = |salt: u32| unit(h.rotate_left(salt));
     let cold = matches!(biome, Biome::Snow | Biome::Tundra | Biome::Alpine) || (biome == Biome::Taiga && y > map.cfg.max_height * 0.35);
     let plant = if roll < woods {
-        if slope > 0.9 {
+        if slope > 1.3 {
             return None;
         }
         Plant::Tree(match biome {
@@ -234,5 +221,8 @@ pub fn obstacle(g: &Growth) -> Option<Obstacle> {
             ([size * 0.4, size * 0.3, size * 0.4], size * 0.3 - 0.15)
         }
     };
-    Some(Obstacle { center: [g.x, g.y as f64 + lift as f64, g.z], half, yaw: g.yaw })
+    // Trunks are round: their boxes stay square to the world so walking into one stops you rather than
+    // turning you aside; logs and rocks lie as they were dropped.
+    let yaw = if matches!(g.plant, Plant::Tree(_)) { 0.0 } else { g.yaw };
+    Some(Obstacle { center: [g.x, g.y as f64 + lift as f64, g.z], half, yaw })
 }

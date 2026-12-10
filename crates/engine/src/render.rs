@@ -23,6 +23,8 @@ enum Pass {
     /// Skinned meshes: cast shadows, drawn with their joint palette.
     Skinned,
     Water,
+    /// Rain and snow around the camera.
+    Precip,
     Overlay,
 }
 
@@ -160,6 +162,7 @@ pub struct Renderer {
     mesh_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
+    precip_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     skin_pipeline: wgpu::RenderPipeline,
     skin_shadow_pipeline: wgpu::RenderPipeline,
@@ -389,6 +392,7 @@ impl Renderer {
         let mesh_pipeline = pipeline("mesh", "vs_main", "fs_main", &buffers, Some(wgpu::Face::Back), depth(true, wgpu::CompareFunction::Greater), &opaque_target);
         let sky_pipeline = pipeline("sky", "vs_sky", "fs_sky", &[], None, depth(false, wgpu::CompareFunction::Always), &opaque_target);
         let water_pipeline = pipeline("water", "vs_main", "fs_water", &buffers, None, depth(false, wgpu::CompareFunction::Greater), &water_target);
+        let precip_pipeline = pipeline("precip", "vs_precip", "fs_precip", &buffers, None, depth(false, wgpu::CompareFunction::Greater), &water_target);
 
         let skin_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 9 => Float32, 10 => Float32x4, 11 => Float32x4];
         let skin_buffers = [
@@ -464,6 +468,7 @@ impl Renderer {
             mesh_pipeline,
             sky_pipeline,
             water_pipeline,
+            precip_pipeline,
             shadow_pipeline,
             skin_pipeline,
             skin_shadow_pipeline,
@@ -709,6 +714,16 @@ impl Renderer {
         }
     }
 
+    /// Rain or snow (a mesh from `mesh::MeshData::precipitation`) around the camera: `box_size` (width, height) in
+    /// meters, `snow` for flakes rather than streaks, `amount` 0 to 1 of the drops falling, `color` already lit.
+    pub fn draw_precipitation(&mut self, camera: &Camera, mesh: MeshId, box_size: (f32, f32), snow: bool, amount: f32, color: Vec3) {
+        let mut inst = Self::instance(camera, camera.pos, Quat::IDENTITY, Vec3::ONE, color.extend(amount));
+        inst.model[0][0] = box_size.0;
+        inst.model[1][1] = box_size.1;
+        inst.model[2][2] = if snow { 2.0 } else { 1.0 };
+        self.draws.push((Pass::Precip, mesh, inst));
+    }
+
     /// Transparent water surface, drawn after all opaque geometry.
     pub fn draw_water(&mut self, camera: &Camera, mesh: MeshId, pos: DVec3, tint: Vec4) {
         self.draws.push((Pass::Water, mesh, Self::instance(camera, pos, Quat::IDENTITY, Vec3::ONE, tint)));
@@ -812,6 +827,7 @@ impl Renderer {
                 _ if !self.culling => true,
                 Pass::Overlay => true,
                 Pass::Water => sphere_inside(&view_planes, c, r),
+                Pass::Precip => true,
                 _ => sphere_inside(&view_planes, c, r) && r > c.length() * MIN_SIZE,
             };
             if seen {
@@ -934,12 +950,14 @@ impl Renderer {
                 let pipe = match kind {
                     Pass::Water => 1,
                     Pass::Skinned => 2,
+                    Pass::Precip => 3,
                     _ => 0,
                 };
                 if current != Some(pipe) {
                     current = Some(pipe);
                     match pipe {
                         1 => pass.set_pipeline(&self.water_pipeline),
+                        3 => pass.set_pipeline(&self.precip_pipeline),
                         2 => {
                             pass.set_pipeline(&self.skin_pipeline);
                             pass.set_bind_group(2, &self.joints_bg, &[]);

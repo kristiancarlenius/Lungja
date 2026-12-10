@@ -40,6 +40,22 @@ pub fn lighting(time_of_day: f32, fog_density: f32) -> Lighting {
     }
 }
 
+/// Clouds grey the sky and dim the sun; rain and snow thicken the air. `snowy` 0 rain to 1 snow.
+pub fn weather(mut l: Lighting, cloud: f32, fall: f32, snowy: f32) -> Lighting {
+    if cloud <= 0.0 && fall <= 0.0 {
+        return l;
+    }
+    let lum = |c: Vec3| c.dot(Vec3::new(0.3, 0.55, 0.15));
+    let grey = |c: Vec3, k: f32| Vec3::splat(lum(c) * k) * Vec3::new(0.97, 1.0, 1.04);
+    let overcast = cloud * 0.85;
+    l.zenith = l.zenith.lerp(grey(l.horizon, 0.78 + 0.25 * snowy), overcast);
+    l.horizon = l.horizon.lerp(grey(l.horizon, 0.88 + 0.2 * snowy), overcast);
+    l.sun_color *= 1.0 - 0.7 * cloud;
+    l.ambient *= 1.0 + 0.12 * cloud;
+    l.fog_density *= 1.0 + fall * (2.5 + 3.0 * snowy);
+    l
+}
+
 /// Blends toward the closed in, torch lit look of a crypt. `amount` is 0 outside, 1 underground.
 pub fn underground(mut l: Lighting, amount: f32) -> Lighting {
     if amount <= 0.0 {

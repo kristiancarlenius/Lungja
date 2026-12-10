@@ -93,3 +93,15 @@ pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
+
+/// Smooth value noise in 0..1 with features about `scale` units across. Cheap, needs no tables.
+pub fn value2(seed: u64, x: f64, z: f64, scale: f64) -> f32 {
+    let smooth = |t: f64| t * t * (3.0 - 2.0 * t);
+    let (fx, fz) = (x / scale, z / scale);
+    let (ix, iz) = (fx.floor() as i64, fz.floor() as i64);
+    let (tx, tz) = (smooth(fx - ix as f64), smooth(fz - iz as f64));
+    let c = |dx: i64, dz: i64| crate::rng::unit(crate::rng::hash3(seed, ix + dx, iz + dz)) as f64;
+    let a = c(0, 0) + (c(1, 0) - c(0, 0)) * tx;
+    let b = c(0, 1) + (c(1, 1) - c(0, 1)) * tx;
+    (a + (b - a) * tz) as f32
+}

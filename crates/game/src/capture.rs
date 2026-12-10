@@ -53,6 +53,8 @@ pub enum Step {
     AcceptOffers,
     /// Save the world (F5).
     Save,
+    /// Force how hard it rains or snows, or `None` for the world's own weather.
+    Weather(Option<f32>),
     /// Continue the newest save, as the main menu's Continue does.
     LoadLatest,
     Journal(bool),
@@ -81,6 +83,10 @@ impl Script {
             dir,
             steps: if std::env::var_os("LUNGJA_PERF").is_some() {
                 perf_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("weather") {
+                weather_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("nature") {
+                nature_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("save") {
                 save_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("load") {
@@ -147,11 +153,36 @@ fn perf_steps() -> Vec<Step> {
     use crate::gallery::Spot;
     use Step::*;
     let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Vsync(false), Wait(6.0)];
-    for (spot, name) in [(Spot::Town, "town"), (Spot::Forest, "forest"), (Spot::River, "river"), (Spot::Mountain, "mountain")] {
+    for (spot, name) in [(Spot::Town, "town"), (Spot::Forest, "forest"), (Spot::Plains, "plains"), (Spot::River, "river"), (Spot::Mountain, "mountain")] {
         v.extend([Spot(spot), Wait(5.0), Culling(false), Wait(2.5), Perf(name), Culling(true), Wait(2.5), Perf(name), Shot(name)]);
     }
     v.push(Quit);
     v
+}
+
+/// Thick forest, tall grass plains, and a camp fire, each shot twice a moment apart to show the wind and flames
+/// moving.
+fn nature_steps() -> Vec<Step> {
+    use crate::gallery::{CampSpot, Spot};
+    use Step::*;
+    let mut steps = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(3.0)];
+    for (spot, name) in [(Spot::Forest, "n_forest"), (Spot::Plains, "n_plains"), (Spot::Camp(CampSpot::Fire), "n_fire")] {
+        steps.extend([Spot(spot), Wait(6.0), Shot(name), Wait(0.35), Shot(Box::leak(format!("{name}_b").into_boxed_str()))]);
+    }
+    steps.push(Quit);
+    steps
+}
+
+/// Weather: rain on the plains and in town, snow on a snowfield, at day and dusk.
+fn weather_steps() -> Vec<Step> {
+    use crate::gallery::Spot;
+    use Step::*;
+    let mut steps = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(3.0), Weather(Some(1.0))];
+    for (spot, name) in [(Spot::Plains, "w_rain_plains"), (Spot::Town, "w_rain_town"), (Spot::Snowfield, "w_snow")] {
+        steps.extend([Spot(spot), Wait(5.0), Shot(name)]);
+    }
+    steps.extend([Weather(Some(0.4)), Wait(2.0), Shot("w_light_snow"), Weather(Some(0.0)), Wait(1.0), Shot("w_clear_snow"), Quit]);
+    steps
 }
 
 /// Saving: a new game, a quest taken, a save, and quit (which saves again). Run `load` after it.

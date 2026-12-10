@@ -88,16 +88,41 @@ fn player() -> MeshData {
     m
 }
 
-pub fn pine_low() -> MeshData {
+/// A far pine: one cone.
+pub fn pine_far() -> MeshData {
     MeshData::frustum(4, 2.2, 0.0, 7.5, rgb(0x2f5d3a) * 1.1).translated(Vec3::Y * 0.8).without_bottoms()
 }
 
-pub fn oak_low() -> MeshData {
+/// A far broadleaf: two cones and a stick.
+pub fn oak_far() -> MeshData {
     let leaf = rgb(0x4f7f2e);
     let mut m = MeshData::frustum(4, 2.6, 0.0, 2.2, leaf).translated(Vec3::Y * 4.4);
     m.append(&MeshData::frustum(4, 2.6, 0.0, 2.2, leaf).scaled(Vec3::new(1.0, -1.0, 1.0)).translated(Vec3::Y * 4.4));
     m.append(&MeshData::frustum(3, 0.35, 0.3, 3.0, rgb(0x6b4528)));
     m.without_bottoms()
+}
+
+/// A distant pine: a short trunk and three tiers of boughs, about 40 triangles.
+pub fn pine_low() -> MeshData {
+    let leaf = rgb(0x2f5d3a) * 1.1;
+    let mut m = MeshData::frustum(4, 0.24, 0.16, 2.0, rgb(0x5a3e2a));
+    for (y, r, h, shade) in [(1.1, 2.3, 3.0, 0.92), (2.9, 1.75, 2.8, 1.0), (4.7, 1.15, 3.2, 1.08)] {
+        m.append(&MeshData::frustum(6, r, 0.0, h, leaf * shade).translated(Vec3::Y * y));
+    }
+    m.without_bottoms()
+}
+
+/// A distant broadleaf: a trunk and a crown of three leafy lumps, about 60 triangles.
+pub fn oak_low() -> MeshData {
+    let leaf = rgb(0x4f7f2e);
+    let mut m = MeshData::frustum(5, 0.35, 0.25, 3.4, rgb(0x6b4528));
+    for (at, r, shade) in [(Vec3::new(0.0, 4.5, 0.0), 2.5, 1.0), (Vec3::new(1.2, 5.3, 0.5), 1.6, 1.1), (Vec3::new(-1.1, 4.9, -0.7), 1.7, 0.9)] {
+        let up = MeshData::frustum(6, r, 0.0, r * 0.85, leaf * shade);
+        let down = MeshData::frustum(6, r, 0.0, r * 0.6, leaf * shade * 0.8).scaled(Vec3::new(1.0, -1.0, 1.0));
+        m.append(&up.translated(at));
+        m.append(&down.translated(at));
+    }
+    m
 }
 
 /// Hinge at the origin, the board extends along +x.

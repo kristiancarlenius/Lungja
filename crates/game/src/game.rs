@@ -48,6 +48,20 @@ struct Target {
     person: bool,
 }
 
+/// The weather where the camera is.
+#[derive(Clone, Copy, Default)]
+struct Sky {
+    cloud: f32,
+    fall: f32,
+    /// 0 rain, 1 snow.
+    snowy: f32,
+    /// 1 under the open sky, 0 under a roof or underground.
+    open: f32,
+    wind: [f32; 2],
+    /// Where it was last worked out: after a long jump (a teleport, a load) the weather is set at once.
+    at: Option<DVec3>,
+}
+
 struct Session {
     map: Arc<WorldMap>,
     client: Client,
@@ -83,6 +97,11 @@ struct Session {
     dash_cooldown: f32,
     shake: f32,
     underground: f32,
+    /// The weather where the camera is, eased so it never jumps.
+    sky: Sky,
+    precip_mesh: engine::render::MeshId,
+    /// Weather forced by a capture run: how hard it falls.
+    forced_weather: Option<f32>,
     enemies: Vec<EnemyBar>,
     prev_hp: HashMap<u64, u8>,
     marker: Marker,
@@ -330,6 +349,9 @@ impl GameApp {
             dash_cooldown: 0.0,
             shake: 0.0,
             underground: 0.0,
+            sky: Sky::default(),
+            precip_mesh: eng.renderer.upload_mesh(&engine::mesh::MeshData::precipitation(9000, 0x5EED)),
+            forced_weather: None,
             enemies: Vec::new(),
             prev_hp: HashMap::new(),
             marker: Marker::default(),
@@ -585,6 +607,12 @@ impl Session {
             Step::Move(from, to) => self.client.send(ClientMsg::Move { from, to }),
             Step::InventoryTab(tab) => self.inventory_tab = tab,
             Step::Map(open) => self.show_map = open,
+            Step::Weather(fall) => {
+                self.forced_weather = fall;
+                if let Some(f) = fall {
+                    self.sky = Sky { cloud: (f * 1.5).min(1.0), fall: f, ..self.sky };
+                }
+            }
             Step::Journal(open) => self.journal.open = open,
             Step::AcceptOffers => self.talker.accept_all(),
             Step::Save => self.client.send(ClientMsg::Save),
@@ -793,6 +821,7 @@ impl Session {
         self.movement(eng, fly_speed, dt);
         let under = if self.colliders.underground(eng.camera.pos) { 1.0 } else { 0.0 };
         self.underground += (under - self.underground) * (dt * 2.5).min(1.0);
+        self.update_weather(eng.camera.pos, dt);
         self.find_targets(eng);
         let busy = self.talker.busy();
         if eng.input.pressed(KeyCode::KeyE)
@@ -847,6 +876,7 @@ impl Session {
         let camera = eng.camera.clone();
         self.terrain.update(&mut eng.renderer, &camera);
         self.towns.draw(&mut eng.renderer, &camera);
+        self.draw_weather(&mut eng.renderer, &camera);
         if let Some(g) = &self.gallery {
             g.draw(&mut eng.renderer, &camera);
             self.creatures.draw_showcase(&mut eng.renderer, &camera, &g.showcase, dt);
@@ -994,6 +1024,41 @@ impl Session {
             egui::Area::new(egui::Id::unique("hint")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -130.0]).show(ctx, |ui| {
                 ui.label(egui::RichText::new("Click to play   Mouse: left/right hand   Wheel or 1-6: weapon set   Ctrl: dodge   Tab: inventory   J: journal   M: map   F5: save").size(18.0));
             });
+        }
+    }
+
+    /// Eases toward the weather where the camera is (`worldgen::weather`, from the host's clock).
+    fn update_weather(&mut self, at: DVec3, dt: f32) {
+        let secs = self.client.latest().map_or(0.0, |s| s.tick as f64 / self.client.tick_rate);
+        let w = worldgen::weather::at(&self.map, at.x, at.z, secs);
+        let (cloud, fall) = match self.forced_weather {
+            Some(f) => ((f * 1.5).min(1.0), f),
+            None => (w.cloud, w.fall),
+        };
+        let jumped = self.sky.at.is_none_or(|p| p.distance(at) > 60.0);
+        self.sky.at = Some(at);
+        let ease = |v: &mut f32, to: f32, rate: f32| *v += (to - *v) * if jumped { 1.0 } else { (dt * rate).min(1.0) };
+        ease(&mut self.sky.cloud, cloud, 0.2);
+        ease(&mut self.sky.fall, fall, 0.25);
+        ease(&mut self.sky.snowy, if w.snow { 1.0 } else { 0.0 }, 0.5);
+        ease(&mut self.sky.open, if self.colliders.sheltered(at) { 0.0 } else { 1.0 }, 5.0);
+        self.sky.wind = w.wind;
+    }
+
+    /// Rain and snow around the camera, lit like the sky.
+    fn draw_weather(&self, renderer: &mut engine::render::Renderer, camera: &engine::camera::Camera) {
+        let amount = self.sky.fall * self.sky.open;
+        if amount < 0.01 {
+            return;
+        }
+        let light = (renderer.lighting.ambient + renderer.lighting.sun_color.length() * 0.25).min(1.1);
+        let snow = amount * self.sky.snowy;
+        let rain = amount * (1.0 - self.sky.snowy);
+        if rain > 0.01 {
+            renderer.draw_precipitation(camera, self.precip_mesh, (36.0, 20.0), false, rain, Vec3::new(0.66, 0.7, 0.78) * (0.35 + light));
+        }
+        if snow > 0.01 {
+            renderer.draw_precipitation(camera, self.precip_mesh, (28.0, 14.0), true, snow, Vec3::new(0.95, 0.96, 1.0) * (0.3 + light));
         }
     }
 
@@ -1183,6 +1248,7 @@ impl Game for GameApp {
 
         let mut server_time = 0.35;
         let mut under = 0.0;
+        let mut weather = (0.0, 0.0, 0.0);
         if let Phase::Playing(session) = &mut self.phase {
             if eng.input.pressed(KeyCode::KeyM) && !session.talker.busy() {
                 session.show_map = !session.show_map;
@@ -1194,8 +1260,10 @@ impl Game for GameApp {
             server_time = session.client.latest().map_or(0.35, |s| s.time_of_day);
             under = session.underground;
             eng.renderer.overlay_light = session.light_at(session.player.feet);
+            weather = (session.sky.cloud, session.sky.fall, session.sky.snowy);
         }
-        eng.renderer.lighting = sky::underground(sky::lighting(self.time_override.unwrap_or(server_time), self.fog_density), under);
+        let lit = sky::weather(sky::lighting(self.time_override.unwrap_or(server_time), self.fog_density), weather.0, weather.1, weather.2);
+        eng.renderer.lighting = sky::underground(lit, under);
     }
 
     fn ui(&mut self, ctx: &egui::Context, eng: &mut Engine) {
