@@ -154,6 +154,26 @@ fn keepsake(s: &Society, id: NpcId, rng: &mut Rng) -> &'static str {
     rng.pick(options)
 }
 
+/// Crypts, necromancers' towers and Seraph ruins: the old places that are delved and cleared.
+pub(crate) fn is_old_place(kind: CampKind) -> bool {
+    matches!(kind, CampKind::Crypt | CampKind::NecromancerTower | CampKind::SeraphRuin)
+}
+
+/// How often a person's request (and their duty) is to delve an old place, when they have one to ask about.
+const DELVE_COIN: f32 = 0.4;
+
+/// How far people look for old places to send the player into.
+pub(crate) const DELVE_REACH: f64 = 3500.0;
+
+/// Why an old place should be cleared, as the town sees it.
+pub(crate) fn delve_why(c: &Camp, site: &str) -> String {
+    match c.kind {
+        CampKind::SeraphRuin => format!("Guardians the Seraphine left behind still walk {} and turn back everyone who comes; nobody from {site} has seen what lies inside.", c.name),
+        CampKind::NecromancerTower => format!("Lights burn at night in {}, and the graves around {site} have been dug up from below.", c.name),
+        _ => format!("{} has woken: the dead walk its halls and come up at night toward {site}.", c.name),
+    }
+}
+
 pub(crate) fn camp_group(c: &Camp) -> Group {
     match c.dungeon {
         Some(d) => Group::Dungeon(d as u32),
@@ -411,9 +431,33 @@ impl Sim {
         }
 
         // Whatever troubles the town most, by what this person fears or hates.
-        if let Some(c) = near_camps.iter().find(|c| !matches!(c.kind, CampKind::SeraphRuin | CampKind::HunterCabin)).filter(|_| rng.chance(0.3)) {
+        if let Some(c) = near_camps.iter().find(|c| !is_old_place(c.kind) && c.kind != CampKind::HunterCabin).filter(|_| rng.chance(0.3)) {
             let story = format!("{} {given} asks you to put an end to it.", trouble(s, c, &site.name));
             mine.push(self.slay(npc, QuestGiver::Npc(npc), c, &live, format!("Trouble at {}", c.name), story));
+        }
+
+        // An old place to delve: for the gods, for knowledge, for glory, or for a grandfather who never came back.
+        let mut old: Vec<&Camp> = s.camps.iter().filter(|c| c.hostile && is_old_place(c.kind) && c.pos.distance(site.pos) < DELVE_REACH && live(camp_group(c)) > 0).collect();
+        old.sort_by(|a, b| a.pos.distance(site.pos).total_cmp(&b.pos.distance(site.pos)));
+        old.truncate(3);
+        if !old.is_empty() {
+            let c = old[rng.below(old.len())];
+            let v = n.personality.values;
+            let reason = if v.contains(&Value::Faith) {
+                format!("{given} prays every night that the dead there are put to rest.")
+            } else if v.contains(&Value::Knowledge) {
+                format!("{given} would give a great deal to know what is down there.")
+            } else if v.contains(&Value::Family) {
+                format!("{given}'s grandfather went into {} and never came back.", c.name)
+            } else if v.contains(&Value::Glory) {
+                format!("{given} says whoever clears it will be sung about for a hundred years.")
+            } else {
+                format!("{given} wants it done with.")
+            };
+            let story = format!("{} {reason}", delve_why(c, &site.name));
+            let mut q = self.slay(npc, QuestGiver::Npc(npc), c, &live, format!("Into {}", c.name), story);
+            q.weight = 2.0;
+            mine.push(q);
         }
 
         // A dragon's or troll's hoard holds what a family lost long ago.
@@ -525,6 +569,14 @@ impl Sim {
                         format!("{{player}} cleared the {what} of {name} for {}.", o.name),
                         format!("The traveller has emptied the {what} of {name}."),
                     ));
+                }
+            }
+            if matches!(o.kind, OrgKind::Faith | OrgKind::Arcane | OrgKind::Nature | OrgKind::Martial | OrgKind::Law) {
+                let mut old: Vec<&Camp> = s.camps.iter().filter(|c| c.hostile && is_old_place(c.kind) && c.pos.distance(site.pos) < DELVE_REACH && live(camp_group(c)) > 0).collect();
+                old.sort_by(|a, b| a.pos.distance(site.pos).total_cmp(&b.pos.distance(site.pos)));
+                if let Some(c) = old.get((o.id.0 as usize + npc.0 as usize) % old.len().clamp(1, 3)) {
+                    let story = format!("{} {} wants it cleared, and will remember who did it.", delve_why(c, &site.name), o.name);
+                    duty.push(self.slay(npc, giver, c, &live, format!("Into {}", c.name), story));
                 }
             }
             if o.kind == OrgKind::Faith
@@ -729,20 +781,31 @@ impl Sim {
         let (mine, duty) = self.candidates(npc, player, level);
         // A questline's next chapter is always offered, besides one other duty (a call to war comes first).
         let chapter = self.line_offer(&name, npc, player, level);
-        let book = self.quests.books.entry(name.clone()).or_default();
-        let taken = |q: &Quest| book.quests.iter().any(|x| x.key == q.key);
+        let keys: Vec<String> = self.quests.books.entry(name.clone()).or_default().quests.iter().map(|x| x.key.clone()).collect();
+        let taken = |q: &Quest| keys.contains(&q.key);
         // Each person brings up one concern of their own, the same one every time until it is dealt with (or
         // nothing, now and then), and at most one duty.
+        // About half of what people ask is to delve an old place (a crypt, a ruin, a dungeon): each slot flips a coin
+        // between those and everything else, the same way every time until something is taken.
         let mut picked: Vec<Quest> = Vec::new();
         let open: Vec<Quest> = mine.into_iter().filter(|q| !taken(q)).collect();
         let mut rng = Rng::new(self.map.cfg.seed ^ (npc.0 as u64).wrapping_mul(0x51_7CC1_B727) ^ open.len() as u64);
-        let mut w: Vec<f32> = open.iter().map(|q| q.weight).collect();
-        w.push(0.8);
-        if let Some(k) = rng.weighted(&w).filter(|k| *k < open.len()) {
-            picked.push(open[k].clone());
+        let (delves, others): (Vec<Quest>, Vec<Quest>) = open.into_iter().partition(|q| self.is_delve(q));
+        // A coin decides which kind this person brings up; if they have nothing of that kind, they ask nothing. It
+        // leans a little away from delves, which nearly everyone has to offer, to keep them about half of all quests.
+        let pool = if rng.chance(DELVE_COIN) { delves } else { others };
+        let mut w: Vec<f32> = pool.iter().map(|q| q.weight).collect();
+        w.push(0.6);
+        if let Some(k) = rng.weighted(&w).filter(|k| *k < pool.len()) {
+            picked.push(pool[k].clone());
         }
-        if let Some(q) = duty.into_iter().find(|q| !taken(q) && !picked.iter().any(|p| p.key == q.key) && chapter.as_ref().is_none_or(|c| c.key != q.key)) {
-            picked.push(q);
+        let duty: Vec<Quest> = duty.into_iter().filter(|q| !taken(q) && !picked.iter().any(|p| p.key == q.key) && chapter.as_ref().is_none_or(|c| c.key != q.key)).collect();
+        let war = duty.iter().position(|q| q.kind == QuestKind::War);
+        let delve = duty.iter().position(|q| self.is_delve(q));
+        let other = duty.iter().position(|q| q.kind != QuestKind::War && !self.is_delve(q));
+        let pick = war.or(if rng.chance(DELVE_COIN) { delve } else { other });
+        if let Some(k) = pick {
+            picked.push(duty[k].clone());
         }
         if let Some(q) = chapter.filter(|q| !picked.iter().any(|p| p.key == q.key)) {
             picked.push(q);
@@ -824,6 +887,15 @@ impl Sim {
         }
         self.news(client, &q.title, "Quest abandoned.");
         self.send_journal(client);
+    }
+
+    /// A quest to clear an old place: a crypt, a necromancer's tower, a Seraph ruin or a dungeon.
+    pub(crate) fn is_delve(&self, q: &Quest) -> bool {
+        match q.task {
+            Task::Clear { group: Group::Dungeon(_), .. } => true,
+            Task::Clear { group: Group::Camp(c), .. } => self.society.camps.get(c as usize).is_some_and(|c| is_old_place(c.kind)),
+            _ => false,
+        }
     }
 
     fn despawn_net(&mut self, id: u64) {
@@ -1427,5 +1499,68 @@ mod tests {
         eprintln!("title: {:?} after {chapters} chapters; story: {:?}", r.sim.quests.books["tester"].titles, r.story());
         assert!(chapters >= 2);
         assert!(r.story().iter().any(|s| s.contains("was named")));
+    }
+
+    #[test]
+    fn questlines_differ_between_worlds() {
+        let mut lengths = std::collections::BTreeMap::new();
+        let mut names = std::collections::BTreeSet::new();
+        let (mut chapters, mut delves) = (0, 0);
+        for seed in [3, 9, 21] {
+            let r = Rig::new(seed);
+            for o in 0..r.sim.society.orgs.len() {
+                if let Some(l) = r.sim.line_def(&format!("org:{o}")) {
+                    assert!((2..=6).contains(&l.len()), "{} has {} chapters", l.name, l.len());
+                    *lengths.entry(l.len()).or_insert(0) += 1;
+                    names.insert(l.name.clone());
+                    chapters += l.len();
+                    delves += l.delves();
+                }
+            }
+            for f in 0..r.sim.society.factions.len() {
+                let l = r.sim.line_def(&format!("faction:{f}")).unwrap();
+                assert_eq!(l.len(), 5, "{} should have five chapters", l.name);
+                chapters += 5;
+                delves += l.delves();
+            }
+        }
+        let share = delves as f32 / chapters as f32;
+        eprintln!("lengths {lengths:?}, {} names, {:.0}% of chapters delve", names.len(), share * 100.0);
+        assert!(lengths.len() >= 4, "too little variety in length: {lengths:?}");
+        assert!((0.4..0.62).contains(&share), "{:.0}% of chapters delve", share * 100.0);
+    }
+
+    #[test]
+    fn half_the_quests_are_delves() {
+        let (mut all, mut delves) = (0, 0);
+        for seed in [3, 9, 21] {
+        let mut r = Rig::new(seed);
+        let cid = r.client_id();
+        let e = r.sim.players[&cid];
+        r.sim.world.get::<&mut Fighter>(e).unwrap().level = 12;
+        for (entity, _, _) in r.people() {
+            r.talk(entity);
+            for q in r.sim.quests.books["tester"].offered.clone() {
+                all += 1;
+                if r.sim.is_delve(&q) {
+                    delves += 1;
+                }
+                eprintln!("  {} {:?} {} [{}]", if r.sim.is_delve(&q) { "D" } else { "-" }, q.kind, q.title, q.line.as_ref().map_or("", |l| l.0.as_str()));
+            }
+        }
+        }
+        let share = delves as f32 / all as f32;
+        eprintln!("{delves} of {all} offers delve ({:.0}%)", share * 100.0);
+        assert!(all > 10);
+        assert!((0.35..0.65).contains(&share), "{:.0}% of offers delve", share * 100.0);
+    }
+
+    #[test]
+    fn seraph_ruins_are_guarded() {
+        let mut r = Rig::new(3);
+        let ruins: Vec<u32> = r.sim.society.camps.iter().filter(|c| c.kind == CampKind::SeraphRuin && c.dungeon.is_none()).map(|c| c.id.0).collect();
+        assert!(!ruins.is_empty(), "no Seraph ruin in this world");
+        let guards = r.sim.world.query_mut::<&Creature>().into_iter().filter(|c| matches!(c.spawn.group, Some(Group::Camp(k)) if ruins.contains(&k))).count();
+        assert!(guards >= ruins.len() * 2, "{guards} guardians for {} ruins", ruins.len());
     }
 }

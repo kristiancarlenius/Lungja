@@ -582,8 +582,8 @@ impl Sim {
             }
             let cold = matches!(map.biome_at(camp.pos.x, camp.pos.y), Snow | Tundra | Alpine);
             for g in &camp.foes {
-                let fixed = g.foe.fixed_tier().is_some();
-                let tier = if fixed { 0 } else { g.tier as u8 };
+                let fixed = g.foe.fixed_tier().is_some() && g.foe != Foe::SeraphWarden;
+                let tier = if g.foe == Foe::SeraphWarden { g.tier.max(worldgen::Tier::Veteran) as u8 } else if fixed { 0 } else { g.tier as u8 };
                 for _ in 0..g.count {
                     let kind = match g.foe {
                         Foe::Bandit => {
@@ -606,7 +606,7 @@ impl Sim {
                             Dragon::Sapphire => Breed::Sapphire,
                             Dragon::Golden => Breed::Golden,
                         }),
-                        Foe::SeraphWarden => continue,
+                        Foe::SeraphWarden => if rng.chance(0.3) { CreatureKind::SkeletonLord } else { CreatureKind::SkeletonGuard },
                     };
                     let spread = 4.0 + kind.extent() * 1.5;
                     let (x, z) = (camp.pos.x + rng.range(-1.0, 1.0) as f64 * spread, camp.pos.y + rng.range(-1.0, 1.0) as f64 * spread);

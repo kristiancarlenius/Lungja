@@ -499,7 +499,9 @@ mod tests {
         let (mut server, mut client) = net::local::pair();
         client.send(ClientMsg::Hello { version: PROTOCOL_VERSION, name: "test".into(), character: Default::default() });
         pump(&mut sim, &mut server);
-        let skel = sim.snapshot_near(false).entities.into_iter().find(|e| e.kind == EntityKind::Creature(net::CreatureKind::Skeleton)).expect("skeleton");
+        // A skeleton in a crypt, away from the camps outside.
+        let inside: Vec<u64> = sim.world.query_mut::<(&NetId, &Creature)>().into_iter().filter(|(_, c)| c.spawn.dungeon.is_some() && c.kind == net::CreatureKind::Skeleton).map(|(n, _)| n.0).collect();
+        let skel = sim.snapshot_near(false).entities.into_iter().find(|e| inside.contains(&e.id)).expect("skeleton");
         let ahead = skel.rot * glam::Vec3::Z;
         let me = skel.pos + ahead.as_dvec3() * 1.6;
         let yaw = (-ahead.x).atan2(ahead.z);

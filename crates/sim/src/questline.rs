@@ -10,12 +10,13 @@
 use glam::DVec2;
 use net::{ClientId, GameEvent, QuestStage, ServerMsg};
 use serde::{Deserialize, Serialize};
+use worldgen::rng::Rng;
 use worldgen::Tier;
 use worldgen::society::data::OrgKind;
 use worldgen::society::{Actor, Bond, CampId, CampKind, Event, EventKind, FactionId, GoalKind, Home, NpcId, QuestGiver, Target};
 
 use crate::ai::Group;
-use crate::quest::{Mend, Quest, Task, WAR_LEVEL, camp_group, cap, trouble};
+use crate::quest::{DELVE_REACH, Mend, Quest, Task, WAR_LEVEL, camp_group, cap, delve_why, is_old_place, trouble};
 use crate::world::Sim;
 
 /// How far a line reaches for its targets from the giver's town, in meters.
@@ -48,6 +49,8 @@ enum Want {
     War,
     /// The worst thing near the group's home.
     Champion,
+    /// Clear an old place: a crypt, a necromancer's tower, a Seraph ruin, a dungeon.
+    Delve,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +82,12 @@ impl Line {
     pub fn len(&self) -> usize {
         self.wants.len()
     }
+
+    /// How many chapters delve an old place.
+    #[cfg(test)]
+    pub fn delves(&self) -> usize {
+        self.wants.iter().filter(|w| **w == Want::Delve).count()
+    }
 }
 
 /// Somewhere to clear.
@@ -90,6 +99,8 @@ struct Lair {
     tier: Tier,
     camp: Option<CampId>,
     prey: Prey,
+    /// An old place, for delving.
+    old: bool,
 }
 
 fn prey_of(kind: CampKind) -> Prey {
@@ -102,10 +113,17 @@ fn prey_of(kind: CampKind) -> Prey {
 }
 
 impl Sim {
-    /// The questline behind a key ("org:3", "faction:1").
+    /// The questline behind a key ("org:3", "faction:1"). Its name, length (2 to 6 chapters for organizations,
+    /// always 5 for factions) and chapters come from the world's seed, so each world's lines differ; about half
+    /// the chapters delve an old place, and each line ends on its theme's finale.
     pub(crate) fn line_def(&self, key: &str) -> Option<Line> {
         use Want::*;
         let s = &self.society;
+        let mut h = key.bytes().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3)) ^ self.map.cfg.seed;
+        // Scramble it well: lines with similar keys must not get similar dice.
+        h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        let mut rng = Rng::new(h ^ (h >> 31));
         if let Some(id) = key.strip_prefix("org:").and_then(|v| v.parse::<u32>().ok()) {
             let o = s.orgs.get(id as usize)?;
             if o.hidden || o.kind == OrgKind::Cult {
@@ -115,31 +133,42 @@ impl Sim {
                 Some(Target::Camp(c)) => Some(c),
                 _ => None,
             };
-            let (name, wants) = match (o.goal.kind, target) {
-                (GoalKind::Destroy, Some(c)) => (format!("The Fall of {}", s.camp(c).name), vec![Word, Plans, Clear(Prey::Target), Champion]),
-                (GoalKind::Relic, Some(c)) => (format!("The Relic of {}", s.camp(c).name), vec![Lore, Word, Relic, Clear(Prey::Cult)]),
+            let t = target.map_or_else(String::new, |c| s.camp(c).name.clone());
+            let (names, opener, pool, finale): (Vec<String>, Want, Vec<Want>, Want) = match (o.goal.kind, target) {
+                (GoalKind::Destroy, Some(_)) => (
+                    vec![format!("The Fall of {t}"), format!("Ashes of {t}"), format!("The Reckoning at {t}")],
+                    Word,
+                    vec![Plans, Clear(Prey::Bandits), Word, Champion],
+                    Clear(Prey::Target),
+                ),
+                (GoalKind::Relic, Some(_)) => (
+                    vec![format!("The Relic of {t}"), "What the Seraphine Left".into(), "The Long Search".into()],
+                    Lore,
+                    vec![Word, Clear(Prey::Cult), Lore],
+                    Relic,
+                ),
                 _ => match o.kind {
-                    OrgKind::Trade | OrgKind::Labor => ("The Open Road".to_string(), vec![Word, Clear(Prey::Bandits), Plans, Charter]),
-                    OrgKind::Martial | OrgKind::Law => ("Steel and Oath".to_string(), vec![Clear(Prey::Bandits), Clear(Prey::Goblins), Clear(Prey::Orcs), Champion]),
-                    OrgKind::Criminal => ("Debts in the Dark".to_string(), vec![Word, Plans, Clear(Prey::Bandits), Champion]),
-                    _ => ("Against the Dark".to_string(), vec![Word, Lore, Clear(Prey::Dead), Champion]),
+                    OrgKind::Trade | OrgKind::Labor => (vec!["The Open Road".into(), "Coin and Caravan".into(), "The Merchants' War".into()], Word, vec![Clear(Prey::Bandits), Plans, Word], Charter),
+                    OrgKind::Martial | OrgKind::Law => {
+                        (vec!["Steel and Oath".into(), "The Watch on the Walls".into(), "Blood and Iron".into()], Clear(Prey::Bandits), vec![Clear(Prey::Goblins), Clear(Prey::Orcs), Clear(Prey::Beasts)], Champion)
+                    }
+                    OrgKind::Criminal => (vec!["Debts in the Dark".into(), "The Quiet Knife".into(), "Honour Among Thieves".into()], Word, vec![Plans, Clear(Prey::Bandits)], Champion),
+                    _ => (vec!["Against the Dark".into(), "The Lantern Road".into(), "The Old Places".into()], Word, vec![Lore, Clear(Prey::Dead), Clear(Prey::Cult)], Champion),
                 },
             };
+            let len = rng.int(2, 6) as usize;
+            let wants = sequence(&mut rng, len, opener, &pool, finale);
             let ranks = &o.template().ranks;
             let rank = o.rank_name(ranks.len().saturating_sub(2) as u8).to_string();
+            let name = rng.pick(&names).clone();
             return Some(Line { key: key.to_string(), name, giver: QuestGiver::Org(o.id), wants, target, rank, of: o.name.clone() });
         }
         if let Some(id) = key.strip_prefix("faction:").and_then(|v| v.parse::<u32>().ok()) {
             let f = s.factions.get(id as usize)?;
-            return Some(Line {
-                key: key.to_string(),
-                name: format!("In the Service of {}", f.name),
-                giver: QuestGiver::Faction(f.id),
-                wants: vec![Clear(Prey::Any), Word, Clear(Prey::Orcs), War],
-                target: None,
-                rank: "Champion".into(),
-                of: f.name.clone(),
-            });
+            let names = [format!("In the Service of {}", f.name), format!("Oath to {}", f.name), format!("For {}", f.name)];
+            let wants = sequence(&mut rng, 5, Clear(Prey::Any), &[Word, Clear(Prey::Orcs), Clear(Prey::Goblins), Champion], War);
+            let rank = rng.pick(&["Champion", "Sworn Blade", "Knight"]).to_string();
+            return Some(Line { key: key.to_string(), name: rng.pick(&names).clone(), giver: QuestGiver::Faction(f.id), wants, target: None, rank, of: f.name.clone() });
         }
         None
     }
@@ -206,18 +235,18 @@ impl Sim {
             .camps
             .iter()
             .filter(|c| c.hostile && live(camp_group(c)))
-            .map(|c| Lair { group: camp_group(c), name: c.name.clone(), pos: c.pos, tier: c.tier, camp: Some(c.id), prey: prey_of(c.kind) })
+            .map(|c| Lair { group: camp_group(c), name: c.name.clone(), pos: c.pos, tier: c.tier, camp: Some(c.id), prey: prey_of(c.kind), old: is_old_place(c.kind) })
             .collect();
         for (k, w) in self.map.warcamps.iter().enumerate() {
             let g = Group::Warcamp(k as u32);
             if live(g) {
-                out.push(Lair { group: g, name: w.name.clone(), pos: flat(w.center), tier: Tier::Veteran, camp: None, prey: Prey::Orcs });
+                out.push(Lair { group: g, name: w.name.clone(), pos: flat(w.center), tier: Tier::Veteran, camp: None, prey: Prey::Orcs, old: false });
             }
         }
         for (k, c) in self.map.coves.iter().enumerate() {
             let g = Group::Cove(k as u32);
             if live(g) {
-                out.push(Lair { group: g, name: c.name.clone(), pos: flat(c.center), tier: Tier::Skilled, camp: None, prey: Prey::Goblins });
+                out.push(Lair { group: g, name: c.name.clone(), pos: flat(c.center), tier: Tier::Skilled, camp: None, prey: Prey::Goblins, old: false });
             }
         }
         out
@@ -257,7 +286,7 @@ impl Sim {
         let given = self.society.npc(npc).given.clone();
         let lead = if n == 0 { format!("{} could use someone like you.", cap(&line.of)) } else { format!("{last} Now {given} has more for you.") };
         let key = |what: &str| format!("line:{}:{n}:{what}", line.key);
-        let mut lairs: Vec<Lair> = self.lairs().into_iter().filter(|l| l.pos.distance(site_pos) < REACH && !taken.contains(&format!("clear:{:?}", l.group))).collect();
+        let mut lairs: Vec<Lair> = self.lairs().into_iter().filter(|l| l.pos.distance(site_pos) < if l.old { DELVE_REACH } else { REACH } && !taken.contains(&format!("clear:{:?}", l.group))).collect();
         lairs.sort_by(|a, b| a.pos.distance(site_pos).total_cmp(&b.pos.distance(site_pos)));
         let want = line.wants[n as usize];
         let target_lair = line.target.and_then(|c| lairs.iter().find(|l| l.camp == Some(c)).cloned());
@@ -395,6 +424,19 @@ impl Sim {
                 self.champion(line, npc, &lairs, &lead, &site_name)
             }
             Want::Champion => self.champion(line, npc, &lairs, &lead, &site_name),
+            Want::Delve => {
+                // One of the nearest few old places, chosen by the line and chapter so lines differ.
+                let old: Vec<&Lair> = lairs.iter().filter(|l| l.old).take(3).collect();
+                if old.is_empty() {
+                    return None;
+                }
+                let pick = line.key.bytes().fold(n as usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) % old.len();
+                let lair = old[pick].clone();
+                let camp = self.society.camp(lair.camp?);
+                let why = delve_why(camp, &site_name);
+                let story = format!("{lead} {why} {} wants it cleared to the last room.", cap(&line.of));
+                Some(self.clear_chapter(line, npc, &lair, format!("Into {}", lair.name), story))
+            }
         }
     }
 
@@ -447,4 +489,29 @@ impl Sim {
         self.society.chronicle.push(Event::new(0, EventKind::Deed, vec![player, actor], text));
         self.outbox.push((client, ServerMsg::Event(GameEvent::Quest { title: line.name.clone(), news: format!("Questline complete: you are now {title}.") })));
     }
+}
+
+/// `len` chapters: about half of them delve an old place, the rest open with the theme's opener, end with its
+/// finale and draw from its pool between.
+fn sequence(rng: &mut Rng, len: usize, opener: Want, pool: &[Want], finale: Want) -> Vec<Want> {
+    let delves = ((len as f32 * 0.5 + rng.range(-0.5, 0.5)).round() as usize).clamp(1, len - 1);
+    let plain = len - delves;
+    let mut out: Vec<Want> = match plain {
+        1 => vec![finale],
+        n => {
+            let mut v = vec![opener];
+            for _ in 0..n - 2 {
+                let options: Vec<Want> = pool.iter().copied().filter(|w| v.last() != Some(w)).collect();
+                v.push(*rng.pick(if options.is_empty() { pool } else { &options }));
+            }
+            v.push(finale);
+            v
+        }
+    };
+    for _ in 0..delves {
+        // Anywhere before the finale.
+        let at = rng.below(out.len());
+        out.insert(at, Want::Delve);
+    }
+    out
 }

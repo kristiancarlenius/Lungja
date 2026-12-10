@@ -254,6 +254,18 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
 
 - Clean seams where built things meet the ground (2026-12-10). Roads, streets, the plaza, door footpaths, elven paths, orc yards and goblin mud are no longer separate meshes draped over the terrain (they had gaps, terrain poking through, flicker in the distance and wedges at bends). `worldgen::marks` collects them as segments and discs with a grid index, and each terrain vertex carries the frame of the two nearest marks: signed distance across and along a straight segment, which interpolates exactly across a triangle of any size. The shader paints them per pixel with antialiased edges (ragged for dirt, wheel ruts and a grassy hump on roads, darker border setts on paved streets), so they stay sharp at every level of detail. Terrain skirts take the color, material and marks of the ground they hang from and point their normals up, so cracks between detail levels no longer show as dark lines. Every blueprint part grows by its own 1 to 8 mm, so coplanar faces of different parts never fight and touching parts overlap. Town walls build their body, walkway and parapet as unbroken runs over pieces of equal height. The shader's thin lines (cracks, mortar, joints, seams, veins) are drawn with `aa_step`, never thinner than a pixel and fading as they shrink below it, which removes the dotted lines up close and crawling streaks far away. Sky light in the shade is toned halfway to grey so shaded ledges no longer paint blue stripes. LUNGJA_GALLERY=seams reviews streets, plaza, wall top, gate, bridge, a far view, an elven city, an orc camp and a goblin cove.
 
+- Variety and delving (2026-12-10).
+  - Questlines differ from world to world. Each line's dice come from the world seed and its key:
+    - organizations get 2 to 6 chapters, factions always 5;
+    - a name from three per theme ("Ashes of Grimtooth", "Coin and Caravan", "Oath to Crown of Fengate");
+    - middle chapters from the theme's pool, the theme's finale last (the sworn camp, the relic, the charter, a champion's deed, the war);
+    - a faction's rank from Champion, Sworn Blade or Knight.
+    Across three test worlds: lengths spread over 2 to 6, 14 line names.
+  - About half of all quests clear an old place: a crypt, a necromancer's tower, a Seraph ruin or a built dungeon.
+    - Questlines: about half their chapters are Delve, placed anywhere before the finale (51% across three worlds).
+    - Townsfolk: a coin picks whether a person's own request, and their duty, is a delve, for reasons that fit them (faith, curiosity, a grandfather who never came back, glory). Soldiers, lawmen, priests, mages and druids also give delves as duties. The coin leans 40/60, since nearly everyone has an old place to ask about (54% of offers across three worlds).
+    - Old places are looked for up to 3.5 km from town; "Trouble at…" quests no longer pick them.
+  - Seraph ruins are guarded now: their wardens spawn as skeleton guards and the odd skeleton lord, at Veteran strength or more (stand-ins until wardens get a model). Before, ruins were empty and could not be cleared.
 - Questlines (2026-12-10), `crates/sim/src/questline.rs`.
   - Every organization (not cults or hidden ones) and every faction has a questline of four chapters, shaped by what the group wants:
     - sworn to destroy a camp: carry the summons, steal the enemy's orders, clear the camp, a champion's deed;
