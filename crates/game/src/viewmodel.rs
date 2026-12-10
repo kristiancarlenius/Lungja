@@ -2,12 +2,12 @@ use std::collections::HashMap;
 
 use engine::camera::Camera;
 use engine::glam::{Quat, Vec3};
-use engine::mesh::MeshData;
+use engine::mesh::{MeshData, material as mat};
 use engine::render::{MeshId, PointLight, Renderer};
 use sim::items::{self, Hands, ItemDef, ItemId, ItemKind, LEFT, Model, RIGHT, Spell};
 use sim::moves::{HIT_AT, Melee};
 
-use crate::assets::rgb;
+use crate::assets::{paint, rgb};
 
 const STEEL: u32 = 0xb8bec6;
 const LEATHER: u32 = 0x4a3020;
@@ -130,6 +130,34 @@ pub fn model_in(kind: Model, metal: u32) -> MeshData {
         Model::Illusion => return MeshData::icosphere(0.046, rgb(0xb070ff)).glowing(),
         Model::Armor => cube(&mut m, Vec3::ZERO, Vec3::splat(0.05), LEATHER),
     }
+    // The item's own color is metal, unless it is a dark warm brown (a wooden shield face).
+    let c = rgb(metal).powf(1.0 / 2.2);
+    let wooden = c.x > c.z * 1.4 && c.max_element() < 0.6 && (c.max_element() - c.min_element()) / c.max_element().max(1e-3) > 0.3;
+    paint(&mut m, &[(metal, if wooden { mat::WOOD } else { mat::METAL })]);
+    paint(&mut m, PARTS);
+    m
+}
+
+/// Grips, guards, shafts, strings and the player's own arm.
+const PARTS: &[(u32, f32)] = &[
+    (LEATHER, mat::HIDE),
+    (0x8a7040, mat::METAL),
+    (0x6e4a2c, mat::WOOD),
+    (0x5a3a20, mat::WOOD),
+    (0x7a5230, mat::WOOD),
+    (0x9a8a50, mat::WOOD),
+    (0x8a6a40, mat::WOOD),
+    (0x5a5e64, mat::METAL),
+    (0x8a8e94, mat::METAL),
+    (0x9aa0a8, mat::METAL),
+    (0xe8e0d0, mat::CLOTH),
+    (0x8a6a48, mat::CLOTH),
+    (0x5a4030, mat::HIDE),
+    (0xd8a882, mat::SKIN),
+];
+
+fn painted(mut m: MeshData) -> MeshData {
+    paint(&mut m, PARTS);
     m
 }
 
@@ -206,10 +234,10 @@ impl Viewmodel {
         cube(&mut arrow, Vec3::new(0.0, 0.0, -0.75), Vec3::new(0.022, 0.01, 0.04), 0x9aa0a8);
         Self {
             models,
-            arm: renderer.upload_mesh(&arm()),
-            fist: renderer.upload_mesh(&fist()),
-            string: renderer.upload_mesh(&string),
-            arrow: renderer.upload_mesh(&arrow),
+            arm: renderer.upload_mesh(&painted(arm())),
+            fist: renderer.upload_mesh(&painted(fist())),
+            string: renderer.upload_mesh(&painted(string)),
+            arrow: renderer.upload_mesh(&painted(arrow)),
             hands: Default::default(),
             switch: 0.0,
             time: 0.0,

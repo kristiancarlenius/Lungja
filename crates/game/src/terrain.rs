@@ -102,12 +102,12 @@ impl Protos {
             snowy_rocks: rocks.iter().map(|r| r.clone().with_overlay(mat::SNOW)).collect(),
             rocks,
             logs: (0..2).map(|v| props::log(worldgen::flora::log_length(v as usize), v + 5).with_overlay(mat::MOSS)).collect(),
-            pine_low: assets::pine_low().with_material(mat::LEAVES),
-            snowy_pine_low: assets::pine_low().with_material(mat::LEAVES + mat::SNOW),
-            oak_low: assets::oak_low().with_material(mat::LEAVES),
-            pine_far: assets::pine_far().with_material(mat::LEAVES),
-            snowy_pine_far: assets::pine_far().with_material(mat::LEAVES + mat::SNOW),
-            oak_far: assets::oak_far().with_material(mat::LEAVES),
+            pine_low: assets::bark_trunks(assets::pine_low().with_material(mat::LEAVES)),
+            snowy_pine_low: assets::bark_trunks(assets::pine_low().with_material(mat::LEAVES + mat::SNOW)),
+            oak_low: assets::bark_trunks(assets::oak_low().with_material(mat::LEAVES)),
+            pine_far: assets::bark_trunks(assets::pine_far().with_material(mat::LEAVES)),
+            snowy_pine_far: assets::bark_trunks(assets::pine_far().with_material(mat::LEAVES + mat::SNOW)),
+            oak_far: assets::bark_trunks(assets::oak_far().with_material(mat::LEAVES)),
         }
     }
 }
@@ -622,7 +622,7 @@ fn flower_clump(m: &mut MeshData, at: Vec3, r: &mut worldgen::rng::Rng) {
         let p = at + Vec3::new(r.range(-0.5, 0.5), 0.0, r.range(-0.5, 0.5));
         let h = r.range(0.2, 0.45);
         let top = p + Vec3::new(r.range(-0.05, 0.05), h, r.range(-0.05, 0.05));
-        props::limb(m, p, top, 0.008, 0.006, 3, rgb(0x4a7a35), mat::PLAIN);
+        props::limb(m, p, top, 0.008, 0.006, 3, rgb(0x4a7a35), mat::LEAVES);
         let c = if k % 5 == 0 { petals[r.below(petals.len())] } else { main };
         let head = MeshData::icosphere(r.range(0.025, 0.045), rgb(c)).scaled(Vec3::new(1.0, 0.55, 1.0));
         m.append(&head.translated(top));

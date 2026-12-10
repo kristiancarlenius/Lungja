@@ -1001,7 +1001,11 @@ fn photo(mat_in: u32, base: vec3<f32>, world: vec3<f32>, local: vec3<f32>, n: ve
         tile = mix(tile, tex_table.layer[l1].w, k);
     }
     m = max(m, vec3<f32>(0.01));
-    let rel = c / m;
+    var rel = c / m;
+    if (mat == 28u) {
+        // The fur photo is a shag rug, much starker than a pelt.
+        rel = mix(vec3<f32>(1.0), rel, 0.5);
+    }
     var s: Surf;
     s.color = mix(rel * base, c * (luma(base) / luma(m)), hue);
     // Broad, slow changes in tone: damp and dry ground, sun-bleached and grimy walls.

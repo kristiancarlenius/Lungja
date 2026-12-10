@@ -20,6 +20,33 @@ fn cube(m: &mut MeshData, center: Vec3, half: Vec3, color: u32) {
     m.append(&MeshData::cuboid(half, rgb(color)).translated(center));
 }
 
+/// Bones, armor, cloth and the treasure chest's wood and iron.
+fn painted(mut m: MeshData) -> MeshData {
+    use engine::mesh::material as mat;
+    crate::assets::paint(
+        &mut m,
+        &[
+            (BONE, mat::BONE),
+            (BONE_DARK, mat::BONE),
+            (0xb8ae98, mat::BONE),
+            (0x7a7262, mat::BONE),
+            (0x141210, mat::BONE),
+            (0x5e5a54, mat::METAL),
+            (0x4a4640, mat::METAL),
+            (0x3a3634, mat::METAL),
+            (0xc8a040, mat::METAL),
+            (0x3c3c40, mat::METAL),
+            (0x6a5a48, mat::HIDE),
+            (0x5a3a22, mat::HIDE),
+            (0x3c4a32, mat::CLOTH),
+            (0x5a1818, mat::CLOTH),
+            (0x6e4a2c, mat::WOOD),
+            (0x7a5232, mat::WOOD),
+        ],
+    );
+    m
+}
+
 fn torso(kind: CreatureKind) -> MeshData {
     let mut m = MeshData::default();
     let (bone, dark) = if kind == CreatureKind::SkeletonLord { (0xb8ae98, 0x7a7262) } else { (BONE, BONE_DARK) };
@@ -233,12 +260,12 @@ impl Creatures {
     pub fn new(r: &mut Renderer) -> Self {
         let mut rigs = HashMap::new();
         for kind in [CreatureKind::Skeleton, CreatureKind::SkeletonGuard, CreatureKind::SkeletonArcher, CreatureKind::SkeletonLord] {
-            rigs.insert(kind, Rig { torso: r.upload_mesh(&torso(kind)) });
+            rigs.insert(kind, Rig { torso: r.upload_mesh(&painted(torso(kind))) });
         }
         Self {
             rigs,
-            leg: r.upload_mesh(&leg()),
-            arm: r.upload_mesh(&arm()),
+            leg: r.upload_mesh(&painted(leg())),
+            arm: r.upload_mesh(&painted(arm())),
             eyes: r.upload_mesh(&eyes()),
             sword: r.upload_mesh(&viewmodel::model(Model::Sword)),
             greatsword: r.upload_mesh(&viewmodel::model(Model::Greatsword)),

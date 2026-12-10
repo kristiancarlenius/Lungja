@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use engine::glam::Vec3;
-use engine::mesh::MeshData;
+use engine::mesh::{MeshData, material as mat};
 use engine::render::{MeshId, Renderer};
 use net::{CreatureKind, EntityKind, ProjectileKind, PropKind};
 
@@ -11,6 +11,60 @@ pub fn rgb(hex: u32) -> Vec3 {
     Vec3::new(c(16), c(8), c(0)).powf(2.2)
 }
 
+/// Gives a mesh's parts their materials by color: every vertex in a shade of one of `palette`'s colors takes that
+/// color's material. Glowing vertices keep theirs.
+pub fn paint(m: &mut MeshData, palette: &[(u32, f32)]) {
+    let pal: Vec<(Vec3, f32)> = palette.iter().map(|&(c, mt)| (rgb(c), mt)).collect();
+    for v in &mut m.vertices {
+        if v.light > 1.5 {
+            continue;
+        }
+        let c = Vec3::from(v.color);
+        if let Some(&(_, mt)) = pal.iter().find(|(p, _)| shade_of(c, *p)) {
+            v.material = mt;
+        }
+    }
+}
+
+fn shade_of(c: Vec3, p: Vec3) -> bool {
+    let (lc, lp) = (c.length(), p.length());
+    lc > 1e-5 && lp > 1e-5 && c.dot(p) / (lc * lp) > 0.9995 && (0.5..2.0).contains(&(lc / lp))
+}
+
+const ASSET_PALETTE: &[(u32, f32)] = &[
+    (0x9a6a3a, mat::WOOD),
+    (0x5e3d1e, mat::WOOD),
+    (0x6e4a2c, mat::WOOD),
+    (0x4a3020, mat::WOOD),
+    (0x8a6a40, mat::WOOD),
+    (0xa9a49a, mat::STONE_WALL),
+    (0x5b3a22, mat::BARK),
+    (0x6b4528, mat::BARK),
+    (0x5a3e2a, mat::BARK),
+    (0x2f5d3a, mat::LEAVES),
+    (0x4f7f2e, mat::LEAVES),
+    (0x8a8680, mat::ROCK),
+    (0x3c5a9a, mat::CLOTH),
+    (0xe0b48c, mat::SKIN),
+    (0x3c3c40, mat::METAL),
+    (0x9aa0a8, mat::METAL),
+    (0x6e6860, mat::FUR),
+    (0x4a4540, mat::FUR),
+    (0x9a948a, mat::FUR),
+    (0x1a1a1a, mat::SKIN),
+    (0xc8a85a, mat::THATCH),
+    (0xd8c8a0, mat::CLOTH),
+    (0x6a5030, mat::CLOTH),
+    (0xe8e0d0, mat::CLOTH),
+    (0x7fe3ff, mat::GLASS),
+];
+
+/// Trunks of the distant trees, whose crowns are leaves.
+pub fn bark_trunks(mut m: MeshData) -> MeshData {
+    paint(&mut m, &[(0x5b3a22, mat::BARK), (0x6b4528, mat::BARK), (0x5a3e2a, mat::BARK)]);
+    m
+}
+
 pub struct Meshes {
     by_kind: HashMap<EntityKind, MeshId>,
 }
@@ -18,7 +72,8 @@ pub struct Meshes {
 impl Meshes {
     pub fn load(r: &mut Renderer) -> Self {
         let mut by_kind = HashMap::new();
-        let mut add = |k: EntityKind, m: MeshData| {
+        let mut add = |k: EntityKind, mut m: MeshData| {
+            paint(&mut m, ASSET_PALETTE);
             by_kind.insert(k, r.upload_mesh(&m));
         };
         add(EntityKind::Player, player());

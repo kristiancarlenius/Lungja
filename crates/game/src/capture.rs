@@ -284,9 +284,22 @@ fn looks_steps() -> Vec<Step> {
     use crate::gallery::Spot;
     use Step::*;
     let mut steps = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(3.0), Time(0.4)];
-    for (spot, name) in [(Spot::Town, "town"), (Spot::Room, "room"), (Spot::Plains, "plains"), (Spot::Lake, "lake"), (Spot::Mountain, "mountain")] {
+    let spots = [
+        (Spot::Town, "town"),
+        (Spot::Market, "market"),
+        (Spot::Room, "room"),
+        (Spot::Inn, "inn"),
+        (Spot::Plains, "plains"),
+        (Spot::Forest, "forest"),
+        (Spot::Lake, "lake"),
+        (Spot::Mountain, "mountain"),
+        (Spot::Snowfield, "snow"),
+    ];
+    // LUNGJA_LOOKS=all compares every style; otherwise photo textures only.
+    let styles: &[(u32, &str)] = if std::env::var("LUNGJA_LOOKS").as_deref() == Ok("all") { &[(0, "painted"), (1, "photo"), (2, "pixel")] } else { &[(1, "photo")] };
+    for (spot, name) in spots {
         steps.extend([Spot(spot), Wait(6.0)]);
-        for (style, look) in [(0, "painted"), (1, "photo"), (2, "pixel")] {
+        for &(style, look) in styles {
             steps.extend([Textures(style), Wait(0.3), Shot(Box::leak(format!("t_{name}_{look}").into_boxed_str()))]);
         }
     }

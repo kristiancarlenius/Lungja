@@ -26,8 +26,8 @@ fn blob(r: Vec3, color: u32, seed: u64) -> MeshData {
     lumpy(ball(1.0, rgb(color)), 0.12, seed).scaled(r)
 }
 
-fn put_blob(m: &mut MeshData, at: Vec3, r: Vec3, color: u32, seed: u64) {
-    place(m, blob(r, color, seed), mat::PLAIN, Quat::IDENTITY, at);
+fn put_blob(m: &mut MeshData, at: Vec3, r: Vec3, color: u32, seed: u64, material: f32) {
+    place(m, blob(r, color, seed), material, Quat::IDENTITY, at);
 }
 
 fn eye(m: &mut MeshData, at: Vec3, size: f32, color: u32) {
@@ -158,14 +158,14 @@ fn quad(r: &mut Renderer, kind: CreatureKind) -> Quad {
     let s = l.head;
     let mut torso = MeshData::default();
     for (k, (c, rad)) in l.body.iter().enumerate() {
-        put_blob(&mut torso, *c, *rad, if k == 1 { l.fur } else { l.fur }, k as u64 + 3);
+        put_blob(&mut torso, *c, *rad, if k == 1 { l.fur } else { l.fur }, k as u64 + 3, mat::FUR);
     }
     // A darker back, a lighter belly, and a ruff, hump or nothing over the shoulders.
-    put_blob(&mut torso, l.body[1].0 + Vec3::Y * l.body[1].1.y * 0.55, l.body[1].1 * Vec3::new(0.7, 0.45, 1.05), l.dark, 7);
-    put_blob(&mut torso, l.body[1].0 - Vec3::Y * l.body[1].1.y * 0.45, l.body[1].1 * Vec3::new(0.75, 0.5, 0.9), l.light, 8);
+    put_blob(&mut torso, l.body[1].0 + Vec3::Y * l.body[1].1.y * 0.55, l.body[1].1 * Vec3::new(0.7, 0.45, 1.05), l.dark, 7, mat::FUR);
+    put_blob(&mut torso, l.body[1].0 - Vec3::Y * l.body[1].1.y * 0.45, l.body[1].1 * Vec3::new(0.75, 0.5, 0.9), l.light, 8, mat::FUR);
     match l.snout {
-        Snout::Wolf => put_blob(&mut torso, l.neck + Vec3::new(0.0, -0.05, -0.1), Vec3::new(0.22, 0.24, 0.2), l.light, 9),
-        Snout::Bear => put_blob(&mut torso, l.body[0].0 + Vec3::new(0.0, 0.32, -0.1), Vec3::new(0.36, 0.24, 0.36), l.fur, 9),
+        Snout::Wolf => put_blob(&mut torso, l.neck + Vec3::new(0.0, -0.05, -0.1), Vec3::new(0.22, 0.24, 0.2), l.light, 9, mat::FUR),
+        Snout::Bear => put_blob(&mut torso, l.body[0].0 + Vec3::new(0.0, 0.32, -0.1), Vec3::new(0.36, 0.24, 0.36), l.fur, 9, mat::FUR),
         Snout::Rat => {}
     }
     // Head, at its pivot, facing +z.
@@ -174,66 +174,66 @@ fn quad(r: &mut Renderer, kind: CreatureKind) -> Quad {
     let black = 0x141210;
     match l.snout {
         Snout::Wolf => {
-            put_blob(&mut head, Vec3::new(0.0, 0.06, 0.16) * s, Vec3::new(0.15, 0.14, 0.17) * s, l.fur, 11);
-            place(&mut head, MeshData::frustum(6, 0.09 * s, 0.05 * s, 0.26 * s, rgb(l.fur)), mat::PLAIN, rx(PI / 2.0 - 0.08), Vec3::new(0.0, 0.03, 0.26) * s);
-            put_blob(&mut head, Vec3::new(0.0, 0.04, 0.53) * s, Vec3::new(0.035, 0.03, 0.025) * s, black, 12);
+            put_blob(&mut head, Vec3::new(0.0, 0.06, 0.16) * s, Vec3::new(0.15, 0.14, 0.17) * s, l.fur, 11, mat::FUR);
+            place(&mut head, MeshData::frustum(6, 0.09 * s, 0.05 * s, 0.26 * s, rgb(l.fur)), mat::FUR, rx(PI / 2.0 - 0.08), Vec3::new(0.0, 0.03, 0.26) * s);
+            put_blob(&mut head, Vec3::new(0.0, 0.04, 0.53) * s, Vec3::new(0.035, 0.03, 0.025) * s, black, 12, mat::SKIN);
             for x in [-0.08f32, 0.08] {
-                place(&mut head, MeshData::frustum(4, 0.05 * s, 0.0, 0.13 * s, rgb(l.dark)), mat::PLAIN, Quat::from_rotation_z(-x.signum() * 0.25), Vec3::new(x, 0.16, 0.1) * s);
+                place(&mut head, MeshData::frustum(4, 0.05 * s, 0.0, 0.13 * s, rgb(l.dark)), mat::FUR, Quat::from_rotation_z(-x.signum() * 0.25), Vec3::new(x, 0.16, 0.1) * s);
                 eye(&mut head, Vec3::new(x * 0.8, 0.1, 0.29) * s, 0.022 * s, l.eyes);
             }
-            place(&mut jaw, MeshData::frustum(5, 0.06 * s, 0.035 * s, 0.24 * s, rgb(l.light)), mat::PLAIN, rx(PI / 2.0), Vec3::new(0.0, 0.0, 0.0));
+            place(&mut jaw, MeshData::frustum(5, 0.06 * s, 0.035 * s, 0.24 * s, rgb(l.light)), mat::FUR, rx(PI / 2.0), Vec3::new(0.0, 0.0, 0.0));
             for x in [-0.03f32, 0.03] {
-                place(&mut jaw, MeshData::frustum(3, 0.012 * s, 0.0, 0.05 * s, rgb(0xf0ead8)), mat::PLAIN, Quat::IDENTITY, Vec3::new(x, 0.02, 0.18) * s);
+                place(&mut jaw, MeshData::frustum(3, 0.012 * s, 0.0, 0.05 * s, rgb(0xf0ead8)), mat::BONE, Quat::IDENTITY, Vec3::new(x, 0.02, 0.18) * s);
             }
         }
         Snout::Bear => {
-            put_blob(&mut head, Vec3::new(0.0, 0.05, 0.1) * s, Vec3::new(0.17, 0.15, 0.17) * s, l.fur, 11);
-            put_blob(&mut head, Vec3::new(0.0, 0.0, 0.25) * s, Vec3::new(0.09, 0.075, 0.1) * s, l.light, 12);
-            put_blob(&mut head, Vec3::new(0.0, 0.03, 0.34) * s, Vec3::new(0.04, 0.03, 0.025) * s, black, 13);
+            put_blob(&mut head, Vec3::new(0.0, 0.05, 0.1) * s, Vec3::new(0.17, 0.15, 0.17) * s, l.fur, 11, mat::FUR);
+            put_blob(&mut head, Vec3::new(0.0, 0.0, 0.25) * s, Vec3::new(0.09, 0.075, 0.1) * s, l.light, 12, mat::FUR);
+            put_blob(&mut head, Vec3::new(0.0, 0.03, 0.34) * s, Vec3::new(0.04, 0.03, 0.025) * s, black, 13, mat::SKIN);
             for x in [-0.12f32, 0.12] {
-                put_blob(&mut head, Vec3::new(x, 0.17, 0.03) * s, Vec3::new(0.05, 0.05, 0.03) * s, l.dark, 14);
+                put_blob(&mut head, Vec3::new(x, 0.17, 0.03) * s, Vec3::new(0.05, 0.05, 0.03) * s, l.dark, 14, mat::FUR);
                 eye(&mut head, Vec3::new(x * 0.6, 0.09, 0.23) * s, 0.018 * s, l.eyes);
             }
-            place(&mut jaw, MeshData::cuboid(Vec3::new(0.065, 0.03, 0.09) * s, rgb(l.light)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, -0.01, 0.12) * s);
+            place(&mut jaw, MeshData::cuboid(Vec3::new(0.065, 0.03, 0.09) * s, rgb(l.light)), mat::FUR, Quat::IDENTITY, Vec3::new(0.0, -0.01, 0.12) * s);
             for x in [-0.04f32, 0.04] {
-                place(&mut jaw, MeshData::frustum(3, 0.014 * s, 0.0, 0.05 * s, rgb(0xf0ead8)), mat::PLAIN, Quat::IDENTITY, Vec3::new(x, 0.02, 0.18) * s);
+                place(&mut jaw, MeshData::frustum(3, 0.014 * s, 0.0, 0.05 * s, rgb(0xf0ead8)), mat::BONE, Quat::IDENTITY, Vec3::new(x, 0.02, 0.18) * s);
             }
         }
         Snout::Rat => {
-            put_blob(&mut head, Vec3::new(0.0, 0.03, 0.08) * s, Vec3::new(0.12, 0.11, 0.14) * s, l.fur, 11);
-            place(&mut head, MeshData::frustum(6, 0.08 * s, 0.025 * s, 0.24 * s, rgb(l.fur)), mat::PLAIN, rx(PI / 2.0 - 0.15), Vec3::new(0.0, 0.0, 0.15) * s);
-            put_blob(&mut head, Vec3::new(0.0, 0.03, 0.4) * s, Vec3::new(0.025, 0.022, 0.02) * s, 0xc87a7a, 12);
+            put_blob(&mut head, Vec3::new(0.0, 0.03, 0.08) * s, Vec3::new(0.12, 0.11, 0.14) * s, l.fur, 11, mat::FUR);
+            place(&mut head, MeshData::frustum(6, 0.08 * s, 0.025 * s, 0.24 * s, rgb(l.fur)), mat::FUR, rx(PI / 2.0 - 0.15), Vec3::new(0.0, 0.0, 0.15) * s);
+            put_blob(&mut head, Vec3::new(0.0, 0.03, 0.4) * s, Vec3::new(0.025, 0.022, 0.02) * s, 0xc87a7a, 12, mat::SKIN);
             for x in [-1.0f32, 1.0] {
                 // Big round ears with pink insides, whiskers.
-                place(&mut head, MeshData::frustum(10, 0.07 * s, 0.07 * s, 0.012 * s, rgb(l.dark)), mat::PLAIN, Quat::from_rotation_z(x * 1.2) * rx(0.3), Vec3::new(x * 0.09, 0.14, 0.02) * s);
-                place(&mut head, MeshData::frustum(10, 0.05 * s, 0.05 * s, 0.014 * s, rgb(0xc88a8a)), mat::PLAIN, Quat::from_rotation_z(x * 1.2) * rx(0.3), Vec3::new(x * 0.092, 0.142, 0.03) * s);
+                place(&mut head, MeshData::frustum(10, 0.07 * s, 0.07 * s, 0.012 * s, rgb(l.dark)), mat::FUR, Quat::from_rotation_z(x * 1.2) * rx(0.3), Vec3::new(x * 0.09, 0.14, 0.02) * s);
+                place(&mut head, MeshData::frustum(10, 0.05 * s, 0.05 * s, 0.014 * s, rgb(0xc88a8a)), mat::SKIN, Quat::from_rotation_z(x * 1.2) * rx(0.3), Vec3::new(x * 0.092, 0.142, 0.03) * s);
                 eye(&mut head, Vec3::new(x * 0.07, 0.07, 0.17) * s, 0.02 * s, l.eyes);
                 for k in 0..2 {
-                    limb(&mut head, Vec3::new(x * 0.03, 0.01, 0.36) * s, Vec3::new(x * 0.18, 0.03 - k as f32 * 0.04, 0.3) * s, 0.003 * s, 0.002 * s, 3, rgb(0x2a2420), mat::PLAIN);
+                    limb(&mut head, Vec3::new(x * 0.03, 0.01, 0.36) * s, Vec3::new(x * 0.18, 0.03 - k as f32 * 0.04, 0.3) * s, 0.003 * s, 0.002 * s, 3, rgb(0x2a2420), mat::BONE);
                 }
             }
-            place(&mut jaw, MeshData::frustum(5, 0.04 * s, 0.02 * s, 0.2 * s, rgb(l.light)), mat::PLAIN, rx(PI / 2.0), Vec3::ZERO);
+            place(&mut jaw, MeshData::frustum(5, 0.04 * s, 0.02 * s, 0.2 * s, rgb(l.light)), mat::FUR, rx(PI / 2.0), Vec3::ZERO);
             for x in [-0.012f32, 0.012] {
-                place(&mut jaw, MeshData::cuboid(Vec3::new(0.008, 0.02, 0.006) * s, rgb(0xe8d880)), mat::PLAIN, Quat::IDENTITY, Vec3::new(x, 0.03, 0.2) * s);
+                place(&mut jaw, MeshData::cuboid(Vec3::new(0.008, 0.02, 0.006) * s, rgb(0xe8d880)), mat::BONE, Quat::IDENTITY, Vec3::new(x, 0.03, 0.2) * s);
             }
         }
     }
     let leg = |len_a: f32, len_b: f32, r0: f32, color: u32, dark: u32, back: bool| {
         let mut thigh = MeshData::default();
-        put_blob(&mut thigh, Vec3::new(0.0, -len_a * 0.25, if back { -0.03 } else { 0.0 }), Vec3::new(r0 * 1.5, len_a * 0.45, r0 * 1.9), color, 21);
-        limb(&mut thigh, Vec3::ZERO, Vec3::new(0.0, -len_a, 0.0), r0 * 1.2, r0, 5, rgb(color), mat::PLAIN);
+        put_blob(&mut thigh, Vec3::new(0.0, -len_a * 0.25, if back { -0.03 } else { 0.0 }), Vec3::new(r0 * 1.5, len_a * 0.45, r0 * 1.9), color, 21, mat::FUR);
+        limb(&mut thigh, Vec3::ZERO, Vec3::new(0.0, -len_a, 0.0), r0 * 1.2, r0, 5, rgb(color), mat::FUR);
         let mut shin = MeshData::default();
-        limb(&mut shin, Vec3::ZERO, Vec3::new(0.0, -len_b, 0.0), r0, r0 * 0.8, 5, rgb(color), mat::PLAIN);
-        place(&mut shin, MeshData::cuboid(Vec3::new(r0 * 1.2, r0 * 0.5, r0 * 1.6), rgb(dark)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, -len_b, r0 * 0.6));
+        limb(&mut shin, Vec3::ZERO, Vec3::new(0.0, -len_b, 0.0), r0, r0 * 0.8, 5, rgb(color), mat::FUR);
+        place(&mut shin, MeshData::cuboid(Vec3::new(r0 * 1.2, r0 * 0.5, r0 * 1.6), rgb(dark)), mat::HIDE, Quat::IDENTITY, Vec3::new(0.0, -len_b, r0 * 0.6));
         (thigh, shin)
     };
     let (thigh, shin) = leg(l.thigh, l.shin, l.leg_r, l.fur, l.dark, false);
     let (back_thigh, back_shin) = leg(l.thigh, l.shin, l.leg_r * 1.1, l.fur, l.dark, true);
     let mut tail = MeshData::default();
     match l.snout {
-        Snout::Wolf => put_blob(&mut tail, Vec3::new(0.0, 0.0, -l.tail_seg * 0.6), Vec3::new(l.tail_r, l.tail_r, l.tail_seg * 0.75), l.fur, 31),
-        Snout::Bear => put_blob(&mut tail, Vec3::new(0.0, 0.0, -0.05), Vec3::splat(l.tail_r), l.fur, 31),
-        Snout::Rat => limb(&mut tail, Vec3::ZERO, Vec3::new(0.0, 0.0, -l.tail_seg), l.tail_r, l.tail_r * 0.8, 4, rgb(0xb88a80), mat::PLAIN),
+        Snout::Wolf => put_blob(&mut tail, Vec3::new(0.0, 0.0, -l.tail_seg * 0.6), Vec3::new(l.tail_r, l.tail_r, l.tail_seg * 0.75), l.fur, 31, mat::FUR),
+        Snout::Bear => put_blob(&mut tail, Vec3::new(0.0, 0.0, -0.05), Vec3::splat(l.tail_r), l.fur, 31, mat::FUR),
+        Snout::Rat => limb(&mut tail, Vec3::ZERO, Vec3::new(0.0, 0.0, -l.tail_seg), l.tail_r, l.tail_r * 0.8, 4, rgb(0xb88a80), mat::SKIN),
     }
     Quad {
         look: l,
@@ -278,19 +278,19 @@ fn biped(r: &mut Renderer, kind: CreatureKind) -> Biped {
     let neck = if troll { Vec3::new(0.0, 1.5, 0.22) } else { Vec3::new(0.0, 1.5, 0.1) };
     let mut torso = MeshData::default();
     if troll {
-        put_blob(&mut torso, Vec3::new(0.0, 0.95, 0.04), Vec3::new(0.38, 0.3, 0.32), skin, 1);
-        put_blob(&mut torso, Vec3::new(0.0, 1.28, 0.06), Vec3::new(0.44, 0.28, 0.32), skin, 2);
-        put_blob(&mut torso, Vec3::new(0.0, 1.38, -0.12), Vec3::new(0.34, 0.2, 0.2), dark, 3);
+        put_blob(&mut torso, Vec3::new(0.0, 0.95, 0.04), Vec3::new(0.38, 0.3, 0.32), skin, 1, mat::SKIN);
+        put_blob(&mut torso, Vec3::new(0.0, 1.28, 0.06), Vec3::new(0.44, 0.28, 0.32), skin, 2, mat::SKIN);
+        put_blob(&mut torso, Vec3::new(0.0, 1.38, -0.12), Vec3::new(0.34, 0.2, 0.2), dark, 3, mat::HIDE);
         place(&mut torso, MeshData::frustum(8, 0.4, 0.44, 0.34, rgb(cloth)), mat::HIDE, Quat::IDENTITY, Vec3::new(0.0, 0.62, 0.02));
         // Moss and warts on the back and shoulders.
         for (k, p) in [Vec3::new(-0.2, 1.45, -0.15), Vec3::new(0.25, 1.42, -0.1), Vec3::new(0.0, 1.2, -0.28)].into_iter().enumerate() {
-            put_blob(&mut torso, p, Vec3::splat(0.08), [0x5a7a3a, 0x6a6a4a, 0x4a6a32][k], 10 + k as u64);
+            put_blob(&mut torso, p, Vec3::splat(0.08), [0x5a7a3a, 0x6a6a4a, 0x4a6a32][k], 10 + k as u64, mat::MOSS_GROUND);
         }
     } else {
-        put_blob(&mut torso, Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.16, 0.16, 0.12), skin, 1);
-        put_blob(&mut torso, Vec3::new(0.0, 1.28, 0.02), Vec3::new(0.22, 0.2, 0.14), skin, 2);
+        put_blob(&mut torso, Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.16, 0.16, 0.12), skin, 1, mat::SKIN);
+        put_blob(&mut torso, Vec3::new(0.0, 1.28, 0.02), Vec3::new(0.22, 0.2, 0.14), skin, 2, mat::SKIN);
         for k in 0..4 {
-            place(&mut torso, MeshData::cuboid(Vec3::new(0.17, 0.012, 0.02), rgb(dark)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, 1.16 + k as f32 * 0.06, 0.13));
+            place(&mut torso, MeshData::cuboid(Vec3::new(0.17, 0.012, 0.02), rgb(dark)), mat::HIDE, Quat::IDENTITY, Vec3::new(0.0, 1.16 + k as f32 * 0.06, 0.13));
         }
         place(&mut torso, MeshData::frustum(7, 0.18, 0.22, 0.36, rgb(cloth)), mat::CLOTH, Quat::IDENTITY, Vec3::new(0.0, 0.6, 0.0));
         for k in 0..5 {
@@ -301,12 +301,12 @@ fn biped(r: &mut Renderer, kind: CreatureKind) -> Biped {
     let mut head = MeshData::default();
     let mut jaw = MeshData::default();
     if troll {
-        put_blob(&mut head, Vec3::new(0.0, 0.1, 0.02), Vec3::new(0.15, 0.14, 0.15), skin, 4);
-        place(&mut head, MeshData::frustum(5, 0.06, 0.02, 0.18, rgb(skin)), mat::PLAIN, rx(PI / 2.0 + 0.4), Vec3::new(0.0, 0.1, 0.12));
-        place(&mut head, MeshData::cuboid(Vec3::new(0.15, 0.03, 0.05), rgb(dark)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, 0.17, 0.1));
+        put_blob(&mut head, Vec3::new(0.0, 0.1, 0.02), Vec3::new(0.15, 0.14, 0.15), skin, 4, mat::SKIN);
+        place(&mut head, MeshData::frustum(5, 0.06, 0.02, 0.18, rgb(skin)), mat::SKIN, rx(PI / 2.0 + 0.4), Vec3::new(0.0, 0.1, 0.12));
+        place(&mut head, MeshData::cuboid(Vec3::new(0.15, 0.03, 0.05), rgb(dark)), mat::HIDE, Quat::IDENTITY, Vec3::new(0.0, 0.17, 0.1));
         for x in [-0.06f32, 0.06] {
             eye(&mut head, Vec3::new(x, 0.13, 0.15), 0.018, 0xe8c040);
-            place(&mut head, MeshData::frustum(4, 0.04, 0.0, 0.12, rgb(skin)), mat::PLAIN, Quat::from_rotation_z(-x.signum() * 1.2), Vec3::new(x * 2.3, 0.12, 0.0));
+            place(&mut head, MeshData::frustum(4, 0.04, 0.0, 0.12, rgb(skin)), mat::SKIN, Quat::from_rotation_z(-x.signum() * 1.2), Vec3::new(x * 2.3, 0.12, 0.0));
         }
         if king {
             for k in 0..6 {
@@ -315,39 +315,39 @@ fn biped(r: &mut Renderer, kind: CreatureKind) -> Biped {
             }
             place(&mut head, MeshData::frustum(10, 0.13, 0.13, 0.04, rgb(0xc8a040)), mat::METAL, Quat::IDENTITY, Vec3::new(0.0, 0.22, 0.0));
         }
-        place(&mut jaw, MeshData::cuboid(Vec3::new(0.13, 0.05, 0.1), rgb(skin)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, -0.03, 0.06));
+        place(&mut jaw, MeshData::cuboid(Vec3::new(0.13, 0.05, 0.1), rgb(skin)), mat::SKIN, Quat::IDENTITY, Vec3::new(0.0, -0.03, 0.06));
         for x in [-0.07f32, 0.07] {
-            place(&mut jaw, MeshData::frustum(4, 0.022, 0.0, 0.11, rgb(0xe8dcc0)), mat::PLAIN, Quat::from_rotation_z(-x.signum() * 0.2), Vec3::new(x, 0.0, 0.13));
+            place(&mut jaw, MeshData::frustum(4, 0.022, 0.0, 0.11, rgb(0xe8dcc0)), mat::BONE, Quat::from_rotation_z(-x.signum() * 0.2), Vec3::new(x, 0.0, 0.13));
         }
     } else {
-        put_blob(&mut head, Vec3::new(0.0, 0.1, 0.0), Vec3::new(0.1, 0.12, 0.11), skin, 4);
+        put_blob(&mut head, Vec3::new(0.0, 0.1, 0.0), Vec3::new(0.1, 0.12, 0.11), skin, 4, mat::SKIN);
         for x in [-0.04f32, 0.04] {
             eye(&mut head, Vec3::new(x, 0.12, 0.09), 0.018, 0xa8ff6a);
         }
-        place(&mut head, MeshData::cuboid(Vec3::new(0.07, 0.02, 0.02), rgb(dark)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, 0.07, 0.1));
-        place(&mut jaw, MeshData::cuboid(Vec3::new(0.065, 0.03, 0.07), rgb(skin)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, -0.02, 0.05));
+        place(&mut head, MeshData::cuboid(Vec3::new(0.07, 0.02, 0.02), rgb(dark)), mat::HIDE, Quat::IDENTITY, Vec3::new(0.0, 0.07, 0.1));
+        place(&mut jaw, MeshData::cuboid(Vec3::new(0.065, 0.03, 0.07), rgb(skin)), mat::SKIN, Quat::IDENTITY, Vec3::new(0.0, -0.02, 0.05));
         for k in 0..4 {
             let x = -0.04 + k as f32 * 0.027;
-            place(&mut jaw, MeshData::frustum(3, 0.008, 0.0, 0.03, rgb(0xd8d0a8)), mat::PLAIN, Quat::IDENTITY, Vec3::new(x, 0.005, 0.11));
+            place(&mut jaw, MeshData::frustum(3, 0.008, 0.0, 0.03, rgb(0xd8d0a8)), mat::BONE, Quat::IDENTITY, Vec3::new(x, 0.005, 0.11));
         }
     }
     let r0 = if troll { 0.11 } else { 0.045 };
     let mut upper = MeshData::default();
-    put_blob(&mut upper, Vec3::new(0.0, -upper_len * 0.35, 0.0), Vec3::new(r0 * 1.5, upper_len * 0.5, r0 * 1.5), skin, 5);
+    put_blob(&mut upper, Vec3::new(0.0, -upper_len * 0.35, 0.0), Vec3::new(r0 * 1.5, upper_len * 0.5, r0 * 1.5), skin, 5, mat::SKIN);
     let mut fore = MeshData::default();
-    limb(&mut fore, Vec3::ZERO, Vec3::new(0.0, -fore_len, 0.0), r0 * 1.1, r0 * 0.9, 5, rgb(skin), mat::PLAIN);
-    put_blob(&mut fore, Vec3::new(0.0, -fore_len - r0, 0.02), Vec3::new(r0 * 1.3, r0 * 1.2, r0 * 1.4), skin, 6);
+    limb(&mut fore, Vec3::ZERO, Vec3::new(0.0, -fore_len, 0.0), r0 * 1.1, r0 * 0.9, 5, rgb(skin), mat::SKIN);
+    put_blob(&mut fore, Vec3::new(0.0, -fore_len - r0, 0.02), Vec3::new(r0 * 1.3, r0 * 1.2, r0 * 1.4), skin, 6, mat::SKIN);
     if !troll {
         for k in 0..3 {
             let x = -0.03 + k as f32 * 0.03;
-            limb(&mut fore, Vec3::new(x, -fore_len - 0.05, 0.03), Vec3::new(x, -fore_len - 0.2, 0.09), 0.012, 0.0, 3, rgb(0x2a2420), mat::PLAIN);
+            limb(&mut fore, Vec3::new(x, -fore_len - 0.05, 0.03), Vec3::new(x, -fore_len - 0.2, 0.09), 0.012, 0.0, 3, rgb(0x2a2420), mat::BONE);
         }
     }
     let mut thigh = MeshData::default();
-    put_blob(&mut thigh, Vec3::new(0.0, -thigh_len * 0.45, 0.0), Vec3::new(r0 * 1.6, thigh_len * 0.55, r0 * 1.6), skin, 7);
+    put_blob(&mut thigh, Vec3::new(0.0, -thigh_len * 0.45, 0.0), Vec3::new(r0 * 1.6, thigh_len * 0.55, r0 * 1.6), skin, 7, mat::SKIN);
     let mut shin = MeshData::default();
-    limb(&mut shin, Vec3::ZERO, Vec3::new(0.0, -shin_len, 0.0), r0 * 1.2, r0 * 0.95, 5, rgb(skin), mat::PLAIN);
-    place(&mut shin, MeshData::cuboid(Vec3::new(r0 * 1.2, r0 * 0.5, r0 * 2.0), rgb(dark)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, -shin_len, r0 * 0.9));
+    limb(&mut shin, Vec3::ZERO, Vec3::new(0.0, -shin_len, 0.0), r0 * 1.2, r0 * 0.95, 5, rgb(skin), mat::SKIN);
+    place(&mut shin, MeshData::cuboid(Vec3::new(r0 * 1.2, r0 * 0.5, r0 * 2.0), rgb(dark)), mat::HIDE, Quat::IDENTITY, Vec3::new(0.0, -shin_len, r0 * 0.9));
     let club = troll.then(|| {
         let mut m = MeshData::default();
         let wood = rgb(0x5a4430);
@@ -394,19 +394,19 @@ fn pixie(r: &mut Renderer) -> Pixie {
     let skin = 0xf0d8c8;
     // A leaf dress, a big head with pointed ears and a tuft of bright hair, dangling legs.
     place(&mut body, MeshData::frustum(6, 0.07, 0.03, 0.14, rgb(0x5aa84a)), mat::LEAVES, Quat::IDENTITY, Vec3::new(0.0, -0.08, 0.0));
-    put_blob(&mut body, Vec3::new(0.0, 0.1, 0.0), Vec3::new(0.065, 0.07, 0.06), skin, 1);
+    put_blob(&mut body, Vec3::new(0.0, 0.1, 0.0), Vec3::new(0.065, 0.07, 0.06), skin, 1, mat::SKIN);
     for x in [-0.025f32, 0.025] {
-        limb(&mut body, Vec3::new(x, -0.08, 0.0), Vec3::new(x * 1.4, -0.2, -0.02), 0.012, 0.008, 4, rgb(skin), mat::PLAIN);
+        limb(&mut body, Vec3::new(x, -0.08, 0.0), Vec3::new(x * 1.4, -0.2, -0.02), 0.012, 0.008, 4, rgb(skin), mat::SKIN);
         eye(&mut body, Vec3::new(x * 1.1, 0.11, 0.055), 0.01, 0x40e0ff);
-        place(&mut body, MeshData::frustum(4, 0.016, 0.0, 0.08, rgb(skin)), mat::PLAIN, Quat::from_rotation_z(-x.signum() * 1.1), Vec3::new(x * 2.4, 0.11, 0.0));
+        place(&mut body, MeshData::frustum(4, 0.016, 0.0, 0.08, rgb(skin)), mat::SKIN, Quat::from_rotation_z(-x.signum() * 1.1), Vec3::new(x * 2.4, 0.11, 0.0));
     }
-    put_blob(&mut body, Vec3::new(0.0, 0.17, -0.01), Vec3::new(0.06, 0.035, 0.06), 0xff7ac8, 2);
+    put_blob(&mut body, Vec3::new(0.0, 0.17, -0.01), Vec3::new(0.06, 0.035, 0.06), 0xff7ac8, 2, mat::FUR);
     let mut wing = MeshData::default();
     // One wing along +x: a thin glowing leaf.
     let leaf = lumpy(ball(1.0, rgb(0xd8f0ff)), 0.08, 5).scaled(Vec3::new(0.14, 0.005, 0.06)).glowing();
     wing.append(&leaf.translated(Vec3::new(0.14, 0.0, 0.0)));
     let mut arm = MeshData::default();
-    limb(&mut arm, Vec3::ZERO, Vec3::new(0.0, -0.1, 0.0), 0.01, 0.008, 4, rgb(skin), mat::PLAIN);
+    limb(&mut arm, Vec3::ZERO, Vec3::new(0.0, -0.1, 0.0), 0.01, 0.008, 4, rgb(skin), mat::SKIN);
     let orb = MeshData::icosphere(0.05, rgb(0xff9af0)).glowing();
     Pixie { body: r.upload_mesh(&body), wing: r.upload_mesh(&wing), arm: r.upload_mesh(&arm), orb: r.upload_mesh(&orb) }
 }
@@ -448,33 +448,33 @@ fn dragon(r: &mut Renderer, breed: Breed) -> DragonBody {
         Breed::Golden => (0xc89a30, 0xf0d890, 0x6a4a1a),
     };
     let mut torso = MeshData::default();
-    put_blob(&mut torso, Vec3::new(0.0, 2.05, 1.0), Vec3::new(0.95, 0.9, 1.05), scale, 1);
-    put_blob(&mut torso, Vec3::new(0.0, 2.0, -0.4), Vec3::new(1.0, 0.92, 1.2), scale, 2);
-    put_blob(&mut torso, Vec3::new(0.0, 1.55, 0.3), Vec3::new(0.8, 0.5, 1.5), belly, 3);
+    put_blob(&mut torso, Vec3::new(0.0, 2.05, 1.0), Vec3::new(0.95, 0.9, 1.05), scale, 1, mat::HIDE);
+    put_blob(&mut torso, Vec3::new(0.0, 2.0, -0.4), Vec3::new(1.0, 0.92, 1.2), scale, 2, mat::HIDE);
+    put_blob(&mut torso, Vec3::new(0.0, 1.55, 0.3), Vec3::new(0.8, 0.5, 1.5), belly, 3, mat::HIDE);
     for k in 0..7 {
         let z = 1.6 - k as f32 * 0.5;
         let y = 2.95 - (k as f32 - 3.0).powi(2) * 0.02;
-        place(&mut torso, MeshData::frustum(4, 0.14, 0.0, 0.35, rgb(horn)), mat::PLAIN, rx(-0.3), Vec3::new(0.0, y - 0.05, z));
+        place(&mut torso, MeshData::frustum(4, 0.14, 0.0, 0.35, rgb(horn)), mat::BONE, rx(-0.3), Vec3::new(0.0, y - 0.05, z));
     }
     let mut neck = MeshData::default();
-    limb(&mut neck, Vec3::ZERO, Vec3::new(0.0, 0.0, 1.05), 0.5, 0.42, 8, rgb(scale), mat::PLAIN);
-    place(&mut neck, MeshData::frustum(4, 0.1, 0.0, 0.25, rgb(horn)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, 0.42, 0.5));
-    place(&mut neck, blob(Vec3::new(0.3, 0.2, 0.5), belly, 4), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, -0.25, 0.5));
+    limb(&mut neck, Vec3::ZERO, Vec3::new(0.0, 0.0, 1.05), 0.5, 0.42, 8, rgb(scale), mat::HIDE);
+    place(&mut neck, MeshData::frustum(4, 0.1, 0.0, 0.25, rgb(horn)), mat::BONE, Quat::IDENTITY, Vec3::new(0.0, 0.42, 0.5));
+    place(&mut neck, blob(Vec3::new(0.3, 0.2, 0.5), belly, 4), mat::HIDE, Quat::IDENTITY, Vec3::new(0.0, -0.25, 0.5));
     let mut head = MeshData::default();
-    put_blob(&mut head, Vec3::new(0.0, 0.12, 0.2), Vec3::new(0.42, 0.38, 0.45), scale, 5);
-    place(&mut head, MeshData::frustum(6, 0.3, 0.16, 0.9, rgb(scale)), mat::PLAIN, rx(PI / 2.0 - 0.05), Vec3::new(0.0, 0.12, 0.45));
+    put_blob(&mut head, Vec3::new(0.0, 0.12, 0.2), Vec3::new(0.42, 0.38, 0.45), scale, 5, mat::HIDE);
+    place(&mut head, MeshData::frustum(6, 0.3, 0.16, 0.9, rgb(scale)), mat::HIDE, rx(PI / 2.0 - 0.05), Vec3::new(0.0, 0.12, 0.45));
     for x in [-1.0f32, 1.0] {
         eye(&mut head, Vec3::new(x * 0.24, 0.3, 0.45), 0.06, 0xffc83a);
         let base = Vec3::new(x * 0.22, 0.4, 0.05);
         crate::props::horn(&mut head, &crate::props::curve(base, base + Vec3::new(x * 0.2, 0.25, -0.5), base + Vec3::new(x * 0.25, 0.5, -1.0), 5), 0.1, rgb(horn));
-        place(&mut head, MeshData::frustum(4, 0.05, 0.0, 0.18, rgb(horn)), mat::PLAIN, Quat::IDENTITY, Vec3::new(x * 0.1, 0.25, 1.2));
+        place(&mut head, MeshData::frustum(4, 0.05, 0.0, 0.18, rgb(horn)), mat::BONE, Quat::IDENTITY, Vec3::new(x * 0.1, 0.25, 1.2));
     }
     let mut jaw = MeshData::default();
-    place(&mut jaw, MeshData::frustum(6, 0.24, 0.13, 0.85, rgb(belly)), mat::PLAIN, rx(PI / 2.0 + 0.05), Vec3::ZERO);
+    place(&mut jaw, MeshData::frustum(6, 0.24, 0.13, 0.85, rgb(belly)), mat::HIDE, rx(PI / 2.0 + 0.05), Vec3::ZERO);
     for k in 0..5 {
         for x in [-1.0f32, 1.0] {
             let z = 0.2 + k as f32 * 0.14;
-            place(&mut jaw, MeshData::frustum(3, 0.035, 0.0, 0.1, rgb(0xf0ead8)), mat::PLAIN, Quat::IDENTITY, Vec3::new(x * (0.16 - k as f32 * 0.02), 0.05, z));
+            place(&mut jaw, MeshData::frustum(3, 0.035, 0.0, 0.1, rgb(0xf0ead8)), mat::BONE, Quat::IDENTITY, Vec3::new(x * (0.16 - k as f32 * 0.02), 0.05, z));
         }
     }
     let mut tail = Vec::new();
@@ -482,29 +482,29 @@ fn dragon(r: &mut Renderer, breed: Breed) -> DragonBody {
         let r0 = 0.5 * (1.0 - k as f32 / 6.5);
         let r1 = 0.5 * (1.0 - (k + 1) as f32 / 6.5);
         let mut seg = MeshData::default();
-        limb(&mut seg, Vec3::ZERO, Vec3::new(0.0, 0.0, -0.8), r0, r1, 7, rgb(scale), mat::PLAIN);
-        place(&mut seg, MeshData::frustum(4, r0 * 0.3, 0.0, r0 * 0.6, rgb(horn)), mat::PLAIN, rx(-0.3), Vec3::new(0.0, r0 * 0.85, -0.4));
+        limb(&mut seg, Vec3::ZERO, Vec3::new(0.0, 0.0, -0.8), r0, r1, 7, rgb(scale), mat::HIDE);
+        place(&mut seg, MeshData::frustum(4, r0 * 0.3, 0.0, r0 * 0.6, rgb(horn)), mat::BONE, rx(-0.3), Vec3::new(0.0, r0 * 0.85, -0.4));
         if k == 5 {
-            place(&mut seg, MeshData::frustum(4, 0.3, 0.0, 0.55, rgb(scale)).scaled(Vec3::new(1.0, 0.25, 1.0)), mat::PLAIN, rx(-PI / 2.0), Vec3::new(0.0, 0.0, -0.75));
+            place(&mut seg, MeshData::frustum(4, 0.3, 0.0, 0.55, rgb(scale)).scaled(Vec3::new(1.0, 0.25, 1.0)), mat::HIDE, rx(-PI / 2.0), Vec3::new(0.0, 0.0, -0.75));
         }
         tail.push(r.upload_mesh(&seg));
     }
     let mut thigh = MeshData::default();
-    put_blob(&mut thigh, Vec3::new(0.0, -0.4, 0.0), Vec3::new(0.32, 0.55, 0.38), scale, 6);
+    put_blob(&mut thigh, Vec3::new(0.0, -0.4, 0.0), Vec3::new(0.32, 0.55, 0.38), scale, 6, mat::HIDE);
     let mut shin = MeshData::default();
-    limb(&mut shin, Vec3::ZERO, Vec3::new(0.0, -0.85, 0.0), 0.2, 0.16, 6, rgb(scale), mat::PLAIN);
-    place(&mut shin, MeshData::cuboid(Vec3::new(0.24, 0.08, 0.3), rgb(scale)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, -0.85, 0.15));
+    limb(&mut shin, Vec3::ZERO, Vec3::new(0.0, -0.85, 0.0), 0.2, 0.16, 6, rgb(scale), mat::HIDE);
+    place(&mut shin, MeshData::cuboid(Vec3::new(0.24, 0.08, 0.3), rgb(scale)), mat::HIDE, Quat::IDENTITY, Vec3::new(0.0, -0.85, 0.15));
     for x in [-0.14f32, 0.0, 0.14] {
-        place(&mut shin, MeshData::frustum(4, 0.04, 0.0, 0.18, rgb(horn)), mat::PLAIN, rx(PI / 2.0), Vec3::new(x, -0.88, 0.42));
+        place(&mut shin, MeshData::frustum(4, 0.04, 0.0, 0.18, rgb(horn)), mat::BONE, rx(PI / 2.0), Vec3::new(x, -0.88, 0.42));
     }
     // A wing along +x from its root: an arm, then a hand with three long fingers and the membrane between them.
     let mut wing_arm = MeshData::default();
-    limb(&mut wing_arm, Vec3::ZERO, Vec3::new(1.8, 0.0, 0.0), 0.16, 0.1, 6, rgb(scale), mat::PLAIN);
+    limb(&mut wing_arm, Vec3::ZERO, Vec3::new(1.8, 0.0, 0.0), 0.16, 0.1, 6, rgb(scale), mat::HIDE);
     let mut wing_hand = MeshData::default();
     let membrane = rgb(scale) * 0.75;
     let tips = [Vec3::new(2.6, 0.2, -0.6), Vec3::new(2.4, 0.0, -1.6), Vec3::new(1.6, -0.1, -2.4)];
     for (k, tip) in tips.iter().enumerate() {
-        limb(&mut wing_hand, Vec3::ZERO, *tip, 0.07, 0.02, 4, rgb(scale), mat::PLAIN);
+        limb(&mut wing_hand, Vec3::ZERO, *tip, 0.07, 0.02, 4, rgb(scale), mat::HIDE);
         let prev = if k == 0 { Vec3::new(0.0, 0.0, 0.1) } else { tips[k - 1] };
         wing_hand.tri(Vec3::ZERO, prev, *tip, membrane);
         wing_hand.tri(Vec3::ZERO, *tip, prev, membrane);
@@ -548,22 +548,22 @@ fn worm(r: &mut Renderer) -> Worm {
     for k in 0..WORM_RINGS {
         let rad = 0.62 - k as f32 * 0.025;
         let mut m = MeshData::default();
-        place(&mut m, MeshData::frustum(10, rad, rad * 0.94, 0.62, rgb(skin)), mat::PLAIN, Quat::IDENTITY, Vec3::ZERO);
-        place(&mut m, MeshData::frustum(10, rad * 1.06, rad * 1.06, 0.12, rgb(plate)), mat::PLAIN, Quat::IDENTITY, Vec3::Y * 0.5);
+        place(&mut m, MeshData::frustum(10, rad, rad * 0.94, 0.62, rgb(skin)), mat::SKIN, Quat::IDENTITY, Vec3::ZERO);
+        place(&mut m, MeshData::frustum(10, rad * 1.06, rad * 1.06, 0.12, rgb(plate)), mat::HIDE, Quat::IDENTITY, Vec3::Y * 0.5);
         for j in 0..4 {
             let a = j as f32 / 4.0 * std::f32::consts::TAU + k as f32 * 0.4;
-            place(&mut m, MeshData::frustum(4, 0.07, 0.0, 0.2, rgb(plate)), mat::PLAIN, Quat::from_rotation_arc(Vec3::Y, Vec3::new(a.cos(), 0.2, a.sin()).normalize()), Vec3::new(a.cos() * rad, 0.3, a.sin() * rad));
+            place(&mut m, MeshData::frustum(4, 0.07, 0.0, 0.2, rgb(plate)), mat::BONE, Quat::from_rotation_arc(Vec3::Y, Vec3::new(a.cos(), 0.2, a.sin()).normalize()), Vec3::new(a.cos() * rad, 0.3, a.sin() * rad));
         }
         rings.push(r.upload_mesh(&m));
     }
     // The head points along +y: a round maw ringed with teeth, three mandibles.
     let mut head = MeshData::default();
-    place(&mut head, MeshData::frustum(10, 0.42, 0.55, 0.45, rgb(skin)), mat::PLAIN, Quat::IDENTITY, Vec3::ZERO);
-    place(&mut head, MeshData::frustum(10, 0.4, 0.4, 0.04, rgb(0x5a1a1a)), mat::PLAIN, Quat::IDENTITY, Vec3::Y * 0.42);
+    place(&mut head, MeshData::frustum(10, 0.42, 0.55, 0.45, rgb(skin)), mat::SKIN, Quat::IDENTITY, Vec3::ZERO);
+    place(&mut head, MeshData::frustum(10, 0.4, 0.4, 0.04, rgb(0x5a1a1a)), mat::SKIN, Quat::IDENTITY, Vec3::Y * 0.42);
     for k in 0..12 {
         let a = k as f32 / 12.0 * std::f32::consts::TAU;
         let p = Vec3::new(a.cos() * 0.44, 0.45, a.sin() * 0.44);
-        place(&mut head, MeshData::frustum(3, 0.05, 0.0, 0.2, rgb(0xf0e6c8)), mat::PLAIN, Quat::from_rotation_arc(Vec3::Y, (Vec3::Y * 0.3 - p.with_y(0.0)).normalize()), p);
+        place(&mut head, MeshData::frustum(3, 0.05, 0.0, 0.2, rgb(0xf0e6c8)), mat::BONE, Quat::from_rotation_arc(Vec3::Y, (Vec3::Y * 0.3 - p.with_y(0.0)).normalize()), p);
     }
     for k in 0..3 {
         let a = k as f32 / 3.0 * std::f32::consts::TAU;

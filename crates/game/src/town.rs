@@ -51,6 +51,8 @@ fn material(s: Surface) -> f32 {
         Surface::Dirt => mat::DIRT,
         Surface::Sand => mat::SAND,
         Surface::Rust => mat::RUST,
+        Surface::Ceramic => mat::CERAMIC,
+        Surface::Bone => mat::BONE,
     }
 }
 

@@ -277,6 +277,33 @@ pub struct Library {
     pub items: HashMap<String, Item>,
 }
 
+/// What a swatch of the models' palette is made of, from its color: skin tones, grey and pale metal, dark browns and
+/// near black as leather, everything else cloth.
+fn swatch_material(linear: Vec3) -> f32 {
+    let c = linear.powf(1.0 / 2.2);
+    let (hi, lo) = (c.max_element(), c.min_element());
+    let sat = if hi > 0.0 { (hi - lo) / hi } else { 0.0 };
+    let hue = if hi - lo < 1e-4 {
+        0.0
+    } else if hi == c.x {
+        60.0 * ((c.y - c.z) / (hi - lo)).rem_euclid(6.0)
+    } else if hi == c.y {
+        60.0 * ((c.z - c.x) / (hi - lo) + 2.0)
+    } else {
+        60.0 * ((c.x - c.y) / (hi - lo) + 4.0)
+    };
+    let warm = (8.0..=45.0).contains(&hue);
+    if warm && (0.18..=0.6).contains(&sat) && hi > 0.55 {
+        mat::SKIN
+    } else if sat < 0.14 && hi > 0.3 {
+        mat::METAL
+    } else if (warm && hi < 0.5) || hi < 0.18 {
+        mat::HIDE
+    } else {
+        mat::CLOTH
+    }
+}
+
 /// Finds the models folder from the working directory or the executable's.
 fn models_dir() -> Option<PathBuf> {
     let mut roots = vec![PathBuf::from(".")];
@@ -398,7 +425,7 @@ fn load_model(r: &mut Renderer, path: &Path, items: &mut HashMap<String, Item>) 
         let color = color_at((uv[0] + uv[1] + uv[2]) / 3.0);
         let base = out.vertices.len() as u32;
         for k in 0..3 {
-            out.vertices.push(SkinVertex { pos: p[k].into(), normal: n.into(), color: color.into(), light: 1.0, material: mat::PLAIN, joints: j[k], weights: w[k] });
+            out.vertices.push(SkinVertex { pos: p[k].into(), normal: n.into(), color: color.into(), light: 1.0, material: swatch_material(color), joints: j[k], weights: w[k] });
         }
         out.indices.extend_from_slice(&[base, base + 1, base + 2]);
     };
@@ -438,7 +465,9 @@ fn load_model(r: &mut Renderer, path: &Path, items: &mut HashMap<String, Item>) 
                     let p = [a, b, c].map(|k| rel.transform_point3(pos[k]));
                     if held {
                         let color = color_at((uv[0] + uv[1] + uv[2]) / 3.0);
+                        let from = item.vertices.len();
                         item.tri(p[0], p[1], p[2], color);
+                        item.set_material_from(from, swatch_material(color));
                     } else {
                         let bind = rig.inverse_bind[ji].inverse();
                         let one = [ji as f32, 0.0, 0.0, 0.0];

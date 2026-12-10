@@ -213,6 +213,9 @@ pub enum Surface {
     Sand,
     /// Rusty tin.
     Rust,
+    /// Fired clay.
+    Ceramic,
+    Bone,
 }
 
 impl Part {
@@ -248,6 +251,18 @@ impl Part {
             (_, SLATE) => Surface::Tiles,
             (_, IRON) => Surface::Metal,
             (_, GLASS) => Surface::Glass,
+            (PartKind::Cave, 0xd8d0b8 | 0xe0d8c0) => Surface::Bone,
+            (PartKind::Cave, 0x2c2c30) => Surface::Metal,
+            (PartKind::Cave, _) => Surface::Rock,
+            // Books on shelves, bottles (not the chests that share a color with them).
+            (PartKind::Furniture, 0x8a2f2f | 0x2f5a8a | 0x3f7a3a | 0xb08a3a | 0x7a5a8a) => Surface::Hide,
+            (PartKind::Furniture, 0x6a4a2a) if !self.solid => Surface::Glass,
+            (_, 0x3a6a3a | 0x2a4a5a | 0x7a2a2a | 0x8a8a6a) => Surface::Glass,
+            // Shutters, signs, chests and their lids, rails, rods and corks.
+            (_, 0x4f6b3a | 0x6b3a2e | 0x3a4f6b | 0x6b5a2e | 0x8a2f2f | 0x404048 | 0x2f6a3a | 0x6a4a2a | 0x5a3e22 | 0x9a8458 | 0x6a5530 | 0x3a3028) => Surface::Wood,
+            (_, 0x9a5a3a) => Surface::Ceramic,
+            (_, 0x6a2a2a | 0x2a3a6a | 0x5a7a3a | 0xd6cbb0 | 0x3a6a4a | 0x6a5a8a | 0xb89a4a | 0x2a2018) => Surface::Cloth,
+            (_, 0x4a6a2e) => Surface::Leaves,
             _ => Surface::Plain,
         }
     }
@@ -2248,35 +2263,4 @@ fn mine(seed: u64) -> Blueprint {
         }
     }
     bp
-}
-
-#[cfg(test)]
-mod plain_probe {
-    use super::*;
-    #[test]
-    #[ignore]
-    fn plain_parts() {
-        let map = crate::generate(crate::WorldConfig { seed: 1, size: 8192.0, ..Default::default() }, &|_, _| {});
-        let mut counts: std::collections::HashMap<(String, u32), usize> = std::collections::HashMap::new();
-        let mut add = |bp: &Blueprint| {
-            for p in &bp.parts {
-                if p.surface() == Surface::Plain && p.prop.is_none() {
-                    *counts.entry((format!("{:?}", p.kind), p.color)).or_default() += 1;
-                }
-            }
-        };
-        for t in &map.settlements {
-            for b in &t.buildings { add(&building(b)); }
-            for s in &t.structures { add(&structure(s)); }
-            for p in &t.props { add(&prop(p.kind, p.variant)); }
-        }
-        for c in &map.cities { for (bp, _, _) in c.pieces() { add(&bp); } }
-        for c in &map.coves { for (bp, _, _) in c.pieces() { add(&bp); } }
-        for c in &map.warcamps { for (bp, _, _) in c.pieces() { add(&bp); } }
-        for h in &map.strongholds { for bp in h.sections() { add(&bp); } }
-        for d in &map.dungeons { add(&d.crypt()); add(&d.underground()); }
-        let mut v: Vec<_> = counts.into_iter().collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1));
-        for ((k, c), n) in v { println!("{k:12} {c:06x} {n}"); }
-    }
 }

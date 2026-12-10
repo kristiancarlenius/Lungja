@@ -745,7 +745,7 @@ fn timber(rng: &mut Rng, length: f32, r: f32, ends: [End; 2]) -> MeshData {
                 for _ in 0..rng.int(2, 3) {
                     let from = mid[rng.below(sides)];
                     let d = (dir + Vec3::new(0.0, rng.range(-0.4, 0.4), rng.range(-0.4, 0.4))).normalize();
-                    tube(&mut m, from - dir * 0.03, from + d * rng.range(0.15, 0.45), rk * 0.1, 0.0, 3, pale * 1.1, mat::PLAIN);
+                    tube(&mut m, from - dir * 0.03, from + d * rng.range(0.15, 0.45), rk * 0.1, 0.0, 3, pale * 1.1, mat::WOOD);
                 }
             }
             End::Hollow => {
@@ -765,7 +765,7 @@ fn timber(rng: &mut Rng, length: f32, r: f32, ends: [End; 2]) -> MeshData {
             }
         }
         if end != End::Snapped {
-            m.set_material_from(from, mat::PLAIN);
+            m.set_material_from(from, mat::WOOD);
         }
     }
     m
@@ -790,7 +790,7 @@ pub fn log(length: f32, seed: u64) -> MeshData {
         let to = from + out * rng.range(0.2, 0.5);
         tube(&mut m, from, to, 0.08, 0.06, 5, bark, mat::BARK);
         let snap = to + (out + Vec3::new(rng.range(-0.5, 0.5), 0.0, rng.range(-0.5, 0.5))).normalize() * 0.1;
-        tube(&mut m, to, snap, 0.06, 0.0, 5, rgb(0x9a8060), mat::PLAIN);
+        tube(&mut m, to, snap, 0.06, 0.0, 5, rgb(0x9a8060), mat::WOOD);
     }
     if rng.chance(0.4) {
         let tan = vary(*rng.pick(&[0xc8b088, 0xa07850]), &mut rng, 0.1);
@@ -822,7 +822,7 @@ pub fn log_pile(seed: u64) -> MeshData {
     for (x, z) in [(-0.7, -0.88), (0.7, -0.88), (-0.7, 0.88), (0.7, 0.88)] {
         let top = Vec3::new(x + rng.range(-0.05, 0.05), rng.range(0.85, 1.05), z * rng.range(1.0, 1.06));
         tube(&mut m, Vec3::new(x, -0.2, z), top, 0.06, 0.05, 5, wood, mat::BARK);
-        tube(&mut m, top, top + Vec3::Y * 0.06, 0.05, 0.0, 5, rgb(0xa08060), mat::PLAIN);
+        tube(&mut m, top, top + Vec3::Y * 0.06, 0.05, 0.0, 5, rgb(0xa08060), mat::WOOD);
     }
     m
 }
@@ -935,7 +935,7 @@ pub fn grindstone() -> MeshData {
         }
     }
     place(&mut m, MeshData::cuboid(Vec3::new(0.3, 0.07, 0.12), rgb(0x5e4028)), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 0.2, 0.0));
-    place(&mut m, MeshData::cuboid(Vec3::new(0.26, 0.02, 0.09), rgb(0x2a3a44)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.0, 0.27, 0.0));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.26, 0.02, 0.09), rgb(0x2a3a44)), mat::METAL, Quat::IDENTITY, Vec3::new(0.0, 0.27, 0.0));
     let wheel = MeshData::frustum(14, 0.33, 0.33, 0.1, rgb(0x9a948a));
     place(&mut m, wheel, mat::ROCK, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), Vec3::new(0.0, 0.58, -0.05));
     limb(&mut m, Vec3::new(0.0, 0.58, -0.25), Vec3::new(0.0, 0.58, 0.25), 0.025, 0.025, 5, rgb(0x34343a), mat::METAL);
@@ -1018,9 +1018,9 @@ pub fn stall(cloth: u32, goods: u8, seed: u64) -> MeshData {
             for k in 0..6 {
                 let c = rgb([0xa0583a, 0x7a6a5a, 0x8a4a2a][k % 3]) * rng.range(0.9, 1.1);
                 let p = on(-1.0 + k as f32 * 0.4, 0.0);
-                place(&mut m, MeshData::frustum(8, 0.07, 0.12, 0.12, c), mat::PLAIN, Quat::IDENTITY, p);
-                place(&mut m, MeshData::frustum(8, 0.12, 0.05, 0.14, c), mat::PLAIN, Quat::IDENTITY, p + Vec3::Y * 0.12);
-                place(&mut m, MeshData::frustum(8, 0.05, 0.06, 0.06, c), mat::PLAIN, Quat::IDENTITY, p + Vec3::Y * 0.26);
+                place(&mut m, MeshData::frustum(8, 0.07, 0.12, 0.12, c), mat::CERAMIC, Quat::IDENTITY, p);
+                place(&mut m, MeshData::frustum(8, 0.12, 0.05, 0.14, c), mat::CERAMIC, Quat::IDENTITY, p + Vec3::Y * 0.12);
+                place(&mut m, MeshData::frustum(8, 0.05, 0.06, 0.06, c), mat::CERAMIC, Quat::IDENTITY, p + Vec3::Y * 0.26);
             }
         }
     }
@@ -1055,7 +1055,7 @@ pub fn sack(seed: u64) -> MeshData {
     let mut m = MeshData::default();
     place(&mut m, body, mat::CLOTH, Quat::from_rotation_y(rng.range(0.0, std::f32::consts::TAU)), Vec3::Y * 0.27);
     place(&mut m, MeshData::frustum(6, 0.08, 0.05, 0.1, cloth * 0.92), mat::CLOTH, Quat::IDENTITY, Vec3::Y * 0.52);
-    place(&mut m, MeshData::frustum(6, 0.056, 0.056, 0.025, rgb(0x6a5a3a)), mat::PLAIN, Quat::IDENTITY, Vec3::Y * 0.56);
+    place(&mut m, MeshData::frustum(6, 0.056, 0.056, 0.025, rgb(0x6a5a3a)), mat::CLOTH, Quat::IDENTITY, Vec3::Y * 0.56);
     place(&mut m, MeshData::frustum(6, 0.05, 0.08, 0.06, cloth * 0.92), mat::CLOTH, Quat::IDENTITY, Vec3::Y * 0.6);
     m
 }
@@ -1417,7 +1417,7 @@ pub fn flowers(seed: u64) -> MeshData {
     for k in 0..22 {
         let p = Vec3::new(rng.range(-1.2, 1.2), 0.0, rng.range(-1.2, 1.2));
         let h = rng.range(0.25, 0.55);
-        limb(&mut m, p, p + Vec3::new(0.0, h, 0.0), 0.012, 0.01, 3, rgb(0x4a7a35), mat::PLAIN);
+        limb(&mut m, p, p + Vec3::new(0.0, h, 0.0), 0.012, 0.01, 3, rgb(0x4a7a35), mat::LEAVES);
         let c = if k % 4 == 0 { petals[(k / 4) % petals.len()] } else { color };
         place(&mut m, MeshData::icosphere(0.06, rgb(c)), mat::PLAIN, Quat::IDENTITY, p + Vec3::Y * h);
     }
@@ -1485,13 +1485,13 @@ pub(crate) fn skull(m: &mut MeshData, at: Vec3, size: f32, yaw: f32) {
     let bone = rgb(BONE);
     let dark = rgb(0x2a2420);
     let mut put = |part: MeshData, off: Vec3, material: f32| place(m, part, material, rot, at + rot * (off * size));
-    put(ball(0.12 * size, bone).scaled(Vec3::new(0.9, 0.85, 1.05)), Vec3::new(0.0, 0.14, 0.0), mat::PLASTER);
-    put(MeshData::cuboid(Vec3::new(0.075, 0.05, 0.06) * size, bone * 0.95), Vec3::new(0.0, 0.05, 0.05), mat::PLASTER);
+    put(ball(0.12 * size, bone).scaled(Vec3::new(0.9, 0.85, 1.05)), Vec3::new(0.0, 0.14, 0.0), mat::BONE);
+    put(MeshData::cuboid(Vec3::new(0.075, 0.05, 0.06) * size, bone * 0.95), Vec3::new(0.0, 0.05, 0.05), mat::BONE);
     for x in [-0.045f32, 0.045] {
-        put(MeshData::cuboid(Vec3::new(0.028, 0.024, 0.012) * size, dark), Vec3::new(x, 0.13, 0.115), mat::PLAIN);
+        put(MeshData::cuboid(Vec3::new(0.028, 0.024, 0.012) * size, dark), Vec3::new(x, 0.13, 0.115), mat::BONE);
     }
-    put(MeshData::cuboid(Vec3::new(0.012, 0.018, 0.012) * size, dark), Vec3::new(0.0, 0.085, 0.118), mat::PLAIN);
-    put(MeshData::cuboid(Vec3::new(0.06, 0.008, 0.01) * size, dark), Vec3::new(0.0, 0.035, 0.112), mat::PLAIN);
+    put(MeshData::cuboid(Vec3::new(0.012, 0.018, 0.012) * size, dark), Vec3::new(0.0, 0.085, 0.118), mat::BONE);
+    put(MeshData::cuboid(Vec3::new(0.06, 0.008, 0.01) * size, dark), Vec3::new(0.0, 0.035, 0.112), mat::BONE);
 }
 
 /// A horn or tusk along a curve through `pts`, tapering from `r0` to a point.
@@ -1514,9 +1514,9 @@ pub(crate) fn curve(a: Vec3, b: Vec3, c: Vec3, n: usize) -> Vec<Vec3> {
 }
 
 fn bone(m: &mut MeshData, a: Vec3, b: Vec3, r: f32, color: Vec3) {
-    limb(m, a, b, r, r * 0.8, 5, color, mat::PLASTER);
-    place(m, ball(r * 1.6, color), mat::PLASTER, Quat::IDENTITY, a);
-    place(m, ball(r * 1.5, color), mat::PLASTER, Quat::IDENTITY, b);
+    limb(m, a, b, r, r * 0.8, 5, color, mat::BONE);
+    place(m, ball(r * 1.6, color), mat::BONE, Quat::IDENTITY, a);
+    place(m, ball(r * 1.5, color), mat::BONE, Quat::IDENTITY, b);
 }
 
 /// A sharpened stake `height` tall with a skull on its point, sometimes horned, a red rag tied below.
@@ -1574,7 +1574,7 @@ pub fn orc_totem(seed: u64) -> MeshData {
             continue;
         }
         let len = rng.range(0.4, 0.8);
-        limb(&mut m, Vec3::new(x, 4.5, 0.0), Vec3::new(x, 4.5 - len, 0.0), 0.006, 0.006, 3, rgb(0x2a2018), mat::PLAIN);
+        limb(&mut m, Vec3::new(x, 4.5, 0.0), Vec3::new(x, 4.5 - len, 0.0), 0.006, 0.006, 3, rgb(0x2a2018), mat::CLOTH);
         if k % 2 == 0 {
             bone(&mut m, Vec3::new(x, 4.45 - len, 0.0), Vec3::new(x, 4.2 - len, 0.02), 0.02, bone_tint(&mut rng));
         } else {
@@ -1641,7 +1641,7 @@ pub fn hide_rack(seed: u64) -> MeshData {
         }
         let skin = lumpy(MeshData::frustum(9, 1.0, 1.0, 0.02, rgb(tint)), 0.14, seed + x.to_bits() as u64).scaled(Vec3::new(hw * 0.92, 1.0, hh * 0.92));
         place(&mut m, skin, mat::HIDE, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), c);
-        limb(&mut m, c + Vec3::new(0.0, hh * 1.08, 0.0), Vec3::new(x, 2.0, 0.0), 0.008, 0.008, 3, rgb(0x2a2018), mat::PLAIN);
+        limb(&mut m, c + Vec3::new(0.0, hh * 1.08, 0.0), Vec3::new(x, 2.0, 0.0), 0.008, 0.008, 3, rgb(0x2a2018), mat::CLOTH);
     }
     m
 }
@@ -1661,7 +1661,7 @@ pub fn spike_barricade() -> MeshData {
             limb(&mut m, b, b + d * 0.25, 0.07, 0.0, 5, col, mat::LOGS);
             limb(&mut m, a, a - d * 0.12, 0.07, 0.02, 5, col, mat::LOGS);
         }
-        place(&mut m, MeshData::cuboid(Vec3::new(0.05, 0.19, 0.19), rgb(0x2a2018)), mat::PLAIN, Quat::IDENTITY, Vec3::new(x, 0.55, 0.0));
+        place(&mut m, MeshData::cuboid(Vec3::new(0.05, 0.19, 0.19), rgb(0x2a2018)), mat::CLOTH, Quat::IDENTITY, Vec3::new(x, 0.55, 0.0));
     }
     m
 }
@@ -1719,7 +1719,7 @@ pub fn war_drum() -> MeshData {
     for k in 0..14 {
         let a = k as f32 / 14.0 * std::f32::consts::TAU;
         let (p, q) = (Vec3::new(a.cos() * 0.69, 1.52, a.sin() * 0.69), Vec3::new((a + 0.22).cos() * 0.63, 0.7, (a + 0.22).sin() * 0.63));
-        limb(&mut m, p, q, 0.01, 0.01, 3, rgb(0x3a2a1e), mat::PLAIN);
+        limb(&mut m, p, q, 0.01, 0.01, 3, rgb(0x3a2a1e), mat::CLOTH);
     }
     // A black hand painted on the skin.
     place(&mut m, MeshData::frustum(8, 0.16, 0.16, 0.005, rgb(PAINT_BLACK)), mat::PLAIN, Quat::IDENTITY, Vec3::Y * 1.54);
@@ -1749,13 +1749,13 @@ pub fn bone_pile(seed: u64) -> MeshData {
     let c = Vec3::new(rng.range(-0.3, 0.3), 0.05, rng.range(-0.3, 0.3));
     let spine = Vec3::new(1.0, 0.0, 0.3).normalize();
     let side = Vec3::new(-spine.z, 0.0, spine.x);
-    limb(&mut m, c - spine * 0.45, c + spine * 0.45, 0.035, 0.03, 5, rgb(BONE) * 0.9, mat::PLASTER);
+    limb(&mut m, c - spine * 0.45, c + spine * 0.45, 0.035, 0.03, 5, rgb(BONE) * 0.9, mat::BONE);
     for k in 0..6 {
         let p = c + spine * (k as f32 * 0.16 - 0.4);
         for s in [-1.0f32, 1.0] {
             let pts = curve(p, p + side * s * 0.3 + Vec3::Y * 0.35, p + side * s * 0.12 + Vec3::Y * 0.55, 4);
             for w in pts.windows(2) {
-                limb(&mut m, w[0], w[1], 0.014, 0.012, 4, rgb(BONE) * 0.95, mat::PLASTER);
+                limb(&mut m, w[0], w[1], 0.014, 0.012, 4, rgb(BONE) * 0.95, mat::BONE);
             }
         }
     }
@@ -1786,7 +1786,7 @@ pub fn war_banner(color: u32, seed: u64) -> MeshData {
         place(&mut m, MeshData::cuboid(Vec3::new(0.035, 0.42, 0.01), cloth * 1.15), mat::CLOTH, Quat::from_rotation_z(0.35), Vec3::new(x, 4.35, 0.16));
     }
     for x in [-0.78f32, 0.78] {
-        limb(&mut m, Vec3::new(x, 5.0, 0.06), Vec3::new(x, 4.3, 0.06), 0.006, 0.006, 3, rgb(0x2a2018), mat::PLAIN);
+        limb(&mut m, Vec3::new(x, 5.0, 0.06), Vec3::new(x, 4.3, 0.06), 0.006, 0.006, 3, rgb(0x2a2018), mat::CLOTH);
         bone(&mut m, Vec3::new(x, 4.28, 0.06), Vec3::new(x, 4.02, 0.08), 0.022, bone_tint(&mut rng));
     }
     skull(&mut m, Vec3::new(0.0, 5.5, 0.0), 1.1, 0.0);
@@ -1860,10 +1860,10 @@ pub fn roast_spit(seed: u64) -> MeshData {
     limb(&mut m, Vec3::new(-1.05, 0.95, 0.0), Vec3::new(1.0, 0.95, 0.0), 0.02, 0.02, 4, rgb(0x5a4a3a), mat::WOOD);
     limb(&mut m, Vec3::new(-1.05, 0.95, 0.0), Vec3::new(-1.05, 0.75, 0.0), 0.02, 0.02, 4, rgb(0x5a4a3a), mat::WOOD);
     let roast = vary(0x7a3e1c, &mut rng, 0.08);
-    place(&mut m, lumpy(ball(0.3, roast), 0.12, seed).scaled(Vec3::new(1.6, 0.85, 0.9)), mat::PLAIN, Quat::IDENTITY, Vec3::Y * 0.95);
-    place(&mut m, lumpy(ball(0.17, roast * 0.9), 0.12, seed + 1).scaled(Vec3::new(1.3, 0.9, 0.8)), mat::PLAIN, Quat::IDENTITY, Vec3::new(0.58, 0.97, 0.0));
+    place(&mut m, lumpy(ball(0.3, roast), 0.12, seed).scaled(Vec3::new(1.6, 0.85, 0.9)), mat::SKIN, Quat::IDENTITY, Vec3::Y * 0.95);
+    place(&mut m, lumpy(ball(0.17, roast * 0.9), 0.12, seed + 1).scaled(Vec3::new(1.3, 0.9, 0.8)), mat::SKIN, Quat::IDENTITY, Vec3::new(0.58, 0.97, 0.0));
     for (x, z) in [(-0.3f32, -1.0f32), (-0.3, 1.0), (0.3, -1.0), (0.3, 1.0)] {
-        limb(&mut m, Vec3::new(x, 0.85, z * 0.15), Vec3::new(x + 0.15 * x.signum(), 0.7, z * 0.2), 0.05, 0.03, 4, roast * 0.85, mat::PLAIN);
+        limb(&mut m, Vec3::new(x, 0.85, z * 0.15), Vec3::new(x + 0.15 * x.signum(), 0.7, z * 0.2), 0.05, 0.03, 4, roast * 0.85, mat::SKIN);
     }
     for k in 0..7 {
         let a = k as f32 / 7.0 * std::f32::consts::TAU;
@@ -1884,7 +1884,7 @@ pub fn fire_basket() -> MeshData {
         let a = k as f32 / 3.0 * std::f32::consts::TAU;
         limb(&mut m, Vec3::new(a.cos() * 0.5, -0.1, a.sin() * 0.5), Vec3::new(-a.cos() * 0.08, 1.45, -a.sin() * 0.08), 0.05, 0.04, 5, wood, mat::LOGS);
     }
-    place(&mut m, MeshData::frustum(8, 0.12, 0.14, 0.08, rgb(0x2a2018)), mat::PLAIN, Quat::IDENTITY, Vec3::Y * 1.3);
+    place(&mut m, MeshData::frustum(8, 0.12, 0.14, 0.08, rgb(0x2a2018)), mat::METAL, Quat::IDENTITY, Vec3::Y * 1.3);
     let y0 = 1.4;
     for (y, r) in [(y0, 0.18f32), (y0 + 0.38, 0.32)] {
         place(&mut m, MeshData::frustum(8, r, r, 0.04, iron), mat::METAL, Quat::IDENTITY, Vec3::Y * y);
@@ -1941,9 +1941,9 @@ pub fn fur_bed(seed: u64) -> MeshData {
     for k in 0..2 {
         let c = furs[rng.below(furs.len())];
         let fur = lumpy(MeshData::cuboid(Vec3::new(0.5 - k as f32 * 0.05, 0.05, 0.85 - k as f32 * 0.15), vary(c, &mut rng, 0.06)), 0.1, seed + k);
-        place(&mut m, fur, mat::CLOTH, Quat::from_rotation_y(rng.range(-0.15, 0.15)), Vec3::new(0.0, 0.15 + k as f32 * 0.08, 0.1 + k as f32 * 0.1));
+        place(&mut m, fur, mat::FUR, Quat::from_rotation_y(rng.range(-0.15, 0.15)), Vec3::new(0.0, 0.15 + k as f32 * 0.08, 0.1 + k as f32 * 0.1));
     }
-    limb(&mut m, Vec3::new(-0.42, 0.22, -0.82), Vec3::new(0.42, 0.22, -0.82), 0.13, 0.13, 7, rgb(furs[rng.below(furs.len())]), mat::CLOTH);
+    limb(&mut m, Vec3::new(-0.42, 0.22, -0.82), Vec3::new(0.42, 0.22, -0.82), 0.13, 0.13, 7, rgb(furs[rng.below(furs.len())]), mat::FUR);
     m
 }
 
@@ -1958,7 +1958,7 @@ const COIN: u32 = 0xd8b040;
 fn wheel(m: &mut MeshData, at: Vec3, rot: Quat, r: f32, color: Vec3) {
     let face = rot * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     place(m, MeshData::frustum(10, r, r, 0.08, color), mat::WOOD, face, at - rot * Vec3::Z * 0.04);
-    place(m, MeshData::frustum(10, r * 0.82, r * 0.82, 0.1, color * 0.6), mat::PLAIN, face, at - rot * Vec3::Z * 0.05);
+    place(m, MeshData::frustum(10, r * 0.82, r * 0.82, 0.1, color * 0.6), mat::WOOD, face, at - rot * Vec3::Z * 0.05);
     for k in 0..6 {
         let a = k as f32 / 6.0 * std::f32::consts::PI;
         place(m, MeshData::cuboid(Vec3::new(r * 0.82, 0.025, 0.03), color), mat::WOOD, rot * Quat::from_rotation_z(a), at);
@@ -1991,7 +1991,7 @@ pub fn fish_rack(seed: u64) -> MeshData {
     limb(&mut m, Vec3::new(-1.4, 1.75, 0.0), Vec3::new(1.4, 1.75, 0.0), 0.035, 0.035, 4, wood, mat::WOOD);
     for (y, n) in [(1.72f32, 8), (1.25, 6)] {
         if y < 1.5 {
-            limb(&mut m, Vec3::new(-1.2, y, 0.0), Vec3::new(1.2, y, 0.0), 0.008, 0.008, 3, rgb(0x9a8458), mat::PLAIN);
+            limb(&mut m, Vec3::new(-1.2, y, 0.0), Vec3::new(1.2, y, 0.0), 0.008, 0.008, 3, rgb(0x9a8458), mat::CLOTH);
         }
         for k in 0..n {
             let x = -1.05 + k as f32 * 2.1 / (n - 1) as f32 + rng.range(-0.05, 0.05);
@@ -1999,7 +1999,7 @@ pub fn fish_rack(seed: u64) -> MeshData {
             let c = vary([0x9a9a88, 0x8a7a5a, 0xa8a090][rng.below(3)], &mut rng, 0.08);
             let body = ball(1.0, c).scaled(Vec3::new(0.035, len / 2.0, 0.07));
             place(&mut m, body, mat::METAL, Quat::from_rotation_y(rng.range(-0.3, 0.3)), Vec3::new(x, y - 0.06 - len / 2.0, 0.0));
-            place(&mut m, MeshData::frustum(3, 0.0, 0.07, 0.08, c * 0.8).scaled(Vec3::new(0.4, 1.0, 1.0)), mat::PLAIN, Quat::IDENTITY, Vec3::new(x, y - 0.1, 0.0));
+            place(&mut m, MeshData::frustum(3, 0.0, 0.07, 0.08, c * 0.8).scaled(Vec3::new(0.4, 1.0, 1.0)), mat::SKIN, Quat::IDENTITY, Vec3::new(x, y - 0.1, 0.0));
         }
     }
     m
@@ -2171,7 +2171,7 @@ pub fn reeds(seed: u64) -> MeshData {
         let h = rng.range(1.2, 2.3);
         let top = p + Vec3::new(rng.range(-0.25, 0.25), h, rng.range(-0.25, 0.25));
         let c = vary([0x6a7a3a, 0x8a8a4a, 0x5a6a2e][k % 3], &mut rng, 0.1);
-        limb(&mut m, p, top, 0.016, 0.006, 3, c, mat::PLAIN);
+        limb(&mut m, p, top, 0.016, 0.006, 3, c, mat::LEAVES);
         if k % 5 == 0 {
             let d = (top - p).normalize();
             limb(&mut m, top - d * 0.35, top - d * 0.1, 0.035, 0.035, 5, rgb(0x5a3a22), mat::CLOTH);
