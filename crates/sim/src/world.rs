@@ -241,7 +241,7 @@ impl Sim {
                     self.restore_player(c, e);
                     self.send_journal(c);
                 }
-                ClientMsg::PlayerState { pos, yaw, pitch, sprint, view_tick } => {
+                ClientMsg::PlayerState { pos, yaw, pitch, sprint, crouch, view_tick } => {
                     let tick = self.tick as f64;
                     if let Some(&e) = self.players.get(&c)
                         && let Ok((t, f)) = self.world.query_one_mut::<(&mut Transform, &mut Fighter)>(e)
@@ -255,6 +255,7 @@ impl Sim {
                         f.yaw = yaw;
                         f.pitch = pitch;
                         f.sprint = sprint;
+                        f.crouch = crouch && !sprint;
                     }
                 }
                 ClientMsg::Interact { entity } => self.interact(c, entity),
@@ -446,8 +447,12 @@ impl Sim {
     /// Messages for individual clients: their status every tick, plus queued events.
     pub fn client_messages(&mut self) -> Vec<(ClientId, ServerMsg)> {
         let mut out = std::mem::take(&mut self.outbox);
-        for (_, f) in self.world.query_mut::<(&Transform, &Fighter)>() {
-            out.push((f.client, ServerMsg::Status(f.status())));
+        // Who is hunted: any living creature has them as its target.
+        let hunted: std::collections::HashSet<hecs::Entity> = self.world.query_mut::<&crate::ai::Creature>().into_iter().filter(|c| c.dead.is_none()).filter_map(|c| c.target).collect();
+        for (e, f) in self.world.query_mut::<(hecs::Entity, &Fighter)>() {
+            let mut s = f.status();
+            s.seen = hunted.contains(&e);
+            out.push((f.client, ServerMsg::Status(s)));
         }
         out
     }
@@ -469,6 +474,119 @@ mod tests {
         }
     }
 
+    /// A world with one player joined, and that player's entity.
+    fn joined() -> (Sim, net::local::LocalServer, net::local::LocalClient, hecs::Entity) {
+        let map = Arc::new(worldgen::generate(WorldConfig { seed: 3, size: 2048.0, ..Default::default() }, &|_, _| {}));
+        let mut sim = Sim::new(SimConfig::default(), map);
+        let (mut server, mut client) = net::local::pair();
+        client.send(ClientMsg::Hello { version: PROTOCOL_VERSION, name: "test".into(), character: Default::default() });
+        pump(&mut sim, &mut server);
+        let e = *sim.players.values().next().expect("joined");
+        (sim, server, client, e)
+    }
+
+    /// Open, dry, level ground well away from any town, nearest the spawn.
+    fn open_ground(sim: &Sim) -> DVec3 {
+        let map = &sim.map;
+        let spawn = glam::DVec2::new(map.spawn[0] as f64, map.spawn[2] as f64);
+        let size = map.size() as f64;
+        let mut best: Option<(f64, DVec3)> = None;
+        let mut z = 40.0;
+        while z < size - 40.0 {
+            let mut x = 40.0;
+            while x < size - 40.0 {
+                let p = glam::DVec2::new(x, z);
+                let h = map.height_at(x, z);
+                let level = (0..8).all(|d| {
+                    let b = d as f64 * 0.785;
+                    let (qx, qz) = (x + b.cos() * 20.0, z + b.sin() * 20.0);
+                    (map.height_at(qx, qz) - h).abs() < 2.5 && map.water_at(qx, qz).is_none()
+                });
+                if h > 2.0 && level && !map.keeps_clear(x, z) && map.settlements.iter().all(|t| t.center.distance(p) > t.radius + 80.0) {
+                    let d = p.distance(spawn);
+                    if best.is_none_or(|(bd, _)| d < bd) {
+                        best = Some((d, DVec3::new(x, h as f64, z)));
+                    }
+                }
+                x += 32.0;
+            }
+            z += 32.0;
+        }
+        best.expect("no open ground").1
+    }
+
+    fn creature_health(sim: &mut Sim, e: hecs::Entity) -> f32 {
+        sim.world.get::<&crate::ai::Creature>(e).map(|c| c.health).unwrap_or(0.0)
+    }
+
+    fn spawn_wolf(sim: &mut Sim, p: DVec3, yaw: f32, tame: bool) -> hecs::Entity {
+        let p = DVec3::new(p.x, sim.map.height_at(p.x, p.z) as f64, p.z);
+        sim.spawn_creature(crate::ai::Spawn { tame, ..crate::ai::Spawn::new(net::CreatureKind::Wolf, p, yaw) });
+        sim.world.query_mut::<(hecs::Entity, &crate::ai::Creature)>().into_iter().filter(|(_, c)| c.spawn.pos == p).map(|(e, _)| e).next().unwrap()
+    }
+
+    #[test]
+    fn fireball_bursts_and_stones_spray() {
+        let (mut sim, _server, _client, me) = joined();
+        let at = open_ground(&sim);
+        // Three wolves standing close together, 20 m off.
+        let wolves: Vec<hecs::Entity> = (0..3).map(|k| spawn_wolf(&mut sim, at + DVec3::new(20.0, 0.0, k as f64 * 1.6 - 1.6), 0.0, true)).collect();
+        let full: Vec<f32> = wolves.iter().map(|w| creature_health(&mut sim, *w)).collect();
+        let eye = at + DVec3::Y * 1.6;
+        let target = DVec3::new(at.x + 20.0, sim.map.height_at(at.x + 20.0, at.z) as f64 + 0.6, at.z);
+        sim.spawn_shot(crate::combat::Shot { kind: net::ProjectileKind::Fireball, from: eye, vel: (target - eye).normalize() * 30.0, damage: 30.0, owner: me, level: 1, hostile: false, skill: Some(crate::items::Skill::Destruction) });
+        for _ in 0..40 {
+            sim.step();
+        }
+        let hurt = wolves.iter().zip(&full).filter(|(w, f)| creature_health(&mut sim, **w) < **f).count();
+        assert!(hurt >= 2, "the fireball's burst hurt only {hurt} of three wolves standing together");
+
+        // Stones: one cast throws a spray of stones.
+        {
+            let mut f = sim.world.get::<&mut crate::combat::Fighter>(me).unwrap();
+            let active = f.active;
+            f.loadouts[active][crate::items::RIGHT] = crate::items::find("stones");
+            f.mana = 100.0;
+            f.hands[crate::items::RIGHT].held = true;
+        }
+        sim.step();
+        let stones = sim.snapshot().entities.iter().filter(|e| e.kind == EntityKind::Projectile(net::ProjectileKind::Stone)).count();
+        assert_eq!(stones, crate::items::STONES, "a cast of Stones threw {stones} stones");
+    }
+
+    #[test]
+    fn a_meteor_called_indoors_falls_from_under_the_ceiling() {
+        let (sim, _server, _client, _) = joined();
+        let town = &sim.map.settlements[0];
+        let b = town.buildings.iter().find(|b| b.kind == worldgen::settlement::BuildingKind::House).expect("a house");
+        let floor = DVec3::new(b.pos.x, b.pos.y + 0.1, b.pos.z);
+        let (from, speed) = crate::combat::meteor_origin(&sim.colliders, floor + DVec3::new(2.0, 1.6, 0.0), floor);
+        assert!(from.y < b.pos.y + 12.0 && from.y > floor.y + 1.0, "an indoor meteor starts at {:.1}, the floor is at {:.1}", from.y, floor.y);
+        assert!(speed < 40.0);
+        // Outdoors it falls from high in the sky.
+        let at = open_ground(&sim);
+        let (from, _) = crate::combat::meteor_origin(&sim.colliders, at + DVec3::new(10.0, 1.6, 0.0), at);
+        assert!(from.y > at.y + 40.0);
+    }
+
+    #[test]
+    fn crouching_goes_unnoticed_where_standing_does_not() {
+        for crouch in [false, true] {
+            let (mut sim, mut server, mut client, _) = joined();
+            let at = open_ground(&sim);
+            let wake = crate::ai::stats_at(net::CreatureKind::Wolf, 0).wake;
+            // Facing the player (west, toward -x), so being behind it does not help.
+            let wolf = spawn_wolf(&mut sim, at + DVec3::new(wake * 0.75, 0.0, 0.0), -std::f32::consts::FRAC_PI_2, false);
+            for _ in 0..30 {
+                client.send(ClientMsg::PlayerState { pos: at, yaw: 0.0, pitch: 0.0, sprint: false, crouch, view_tick: 0.0 });
+                pump(&mut sim, &mut server);
+                sim.step();
+            }
+            let noticed = sim.world.get::<&crate::ai::Creature>(wolf).unwrap().target.is_some();
+            assert_eq!(noticed, !crouch, "crouched: {crouch}, noticed: {noticed}");
+        }
+    }
+
     #[test]
     fn sword_damages_dummy() {
         let map = Arc::new(worldgen::generate(WorldConfig { seed: 3, size: 2048.0, ..Default::default() }, &|_, _| {}));
@@ -479,7 +597,7 @@ mod tests {
 
         let dummy = sim.snapshot().entities.into_iter().find(|e| e.kind == EntityKind::Creature(net::CreatureKind::Dummy)).expect("dummy");
         let from = dummy.pos + DVec3::new(0.0, 0.0, 1.5);
-        client.send(ClientMsg::PlayerState { pos: from, yaw: 0.0, pitch: -0.3, sprint: false, view_tick: 0.0 });
+        client.send(ClientMsg::PlayerState { pos: from, yaw: 0.0, pitch: -0.3, sprint: false, crouch: false, view_tick: 0.0 });
         client.send(ClientMsg::SelectSlot(0));
         client.send(ClientMsg::Hand { hand: 1, down: true });
         pump(&mut sim, &mut server);
@@ -505,7 +623,7 @@ mod tests {
         let ahead = skel.rot * glam::Vec3::Z;
         let me = skel.pos + ahead.as_dvec3() * 1.6;
         let yaw = (-ahead.x).atan2(ahead.z);
-        client.send(ClientMsg::PlayerState { pos: me, yaw, pitch: 0.0, sprint: false, view_tick: 0.0 });
+        client.send(ClientMsg::PlayerState { pos: me, yaw, pitch: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
         pump(&mut sim, &mut server);
         (sim, server, client, skel)
     }

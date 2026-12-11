@@ -132,6 +132,15 @@ pub fn model_in(kind: Model, metal: u32) -> MeshData {
         Model::Frost => return MeshData::icosphere(0.045, rgb(0xa8ecff)).glowing(),
         Model::Heal => return MeshData::icosphere(0.048, rgb(0xfff0a0)).glowing(),
         Model::Illusion => return MeshData::icosphere(0.046, rgb(0xb070ff)).glowing(),
+        Model::Stone => {
+            // A few pebbles circling the hand.
+            let mut m = MeshData::default();
+            for (k, r) in [0.022f32, 0.017, 0.02, 0.015].into_iter().enumerate() {
+                let a = k as f32 * 1.6;
+                m.append(&MeshData::icosphere(r, rgb(0x7a7064)).translated(Vec3::new(a.cos() * 0.04, (k as f32 - 1.5) * 0.012, a.sin() * 0.04)));
+            }
+            return m;
+        }
         Model::Armor => cube(&mut m, Vec3::ZERO, Vec3::splat(0.05), LEATHER),
     }
     // The item's own color is metal, unless it is a dark warm brown (a wooden shield face).
@@ -287,7 +296,7 @@ impl Viewmodel {
                 }
             }
             Some(ItemKind::Spell { spell, mana: cost, cooldown, .. })
-                if spell != Spell::Heal && h.cooldown <= 0.0 && mana >= cost => {
+                if !matches!(spell, Spell::Heal | Spell::FireCast | Spell::Meteor) && h.cooldown <= 0.0 && mana >= cost => {
                     h.pulse = 1.0;
                     h.cooldown = cooldown;
                 }
@@ -297,6 +306,21 @@ impl Viewmodel {
 
     pub fn release(&mut self, hand: usize) {
         self.hands[hand].held = false;
+        // A Meteor goes when let go.
+        if let Some(ItemKind::Spell { spell: Spell::Meteor, cooldown, .. }) = self.item(hand).map(|d| d.kind)
+            && self.hands[hand].cooldown <= 0.0
+        {
+            self.hands[hand].pulse = 1.0;
+            self.hands[hand].cooldown = cooldown;
+        }
+    }
+
+    /// The spell held up in a hand right now (a Fire Cast burning, a Meteor being aimed), with its hand.
+    pub fn held_spell(&self) -> Option<(usize, Spell)> {
+        [LEFT, RIGHT].into_iter().find_map(|hand| match self.item(hand).map(|d| d.kind) {
+            Some(ItemKind::Spell { spell, .. }) if self.hands[hand].held => Some((hand, spell)),
+            _ => None,
+        })
     }
 
     /// Freezes the swing for a moment when a hit lands, which makes impacts read as solid.
@@ -333,7 +357,7 @@ impl Viewmodel {
             }
             let target = if h.held { 1.0 } else { 0.0 };
             h.raise += (target - h.raise) * (dt * 12.0).min(1.0);
-            if let Some(ItemKind::Spell { spell: Spell::Firebolt | Spell::Frostbite | Spell::Fear, cooldown, .. }) = item.map(|d| d.kind)
+            if let Some(ItemKind::Spell { spell: Spell::Fireball | Spell::IceCone | Spell::Fear | Spell::Stones, cooldown, .. }) = item.map(|d| d.kind)
                 && h.held
                 && h.cooldown <= 0.0
                 && mana > 0.0
@@ -451,12 +475,16 @@ impl Viewmodel {
                     pos = Vec3::new(0.32 * s, -0.34, -0.75 - push);
                     rot = Quat::from_rotation_z(0.1 * s);
                     let color = match spell {
-                        Spell::Firebolt => Vec3::new(1.0, 0.5, 0.15),
-                        Spell::Frostbite => Vec3::new(0.5, 0.85, 1.0),
+                        Spell::Fireball => Vec3::new(1.0, 0.5, 0.15),
+                        Spell::FireCast => Vec3::new(1.0, 0.4, 0.08),
+                        Spell::Meteor => Vec3::new(1.0, 0.32, 0.06),
+                        Spell::IceCone => Vec3::new(0.5, 0.85, 1.0),
+                        Spell::Stones => Vec3::new(0.55, 0.45, 0.3),
                         Spell::Heal => Vec3::new(1.0, 0.95, 0.55),
                         Spell::Fear => Vec3::new(0.7, 0.35, 1.0),
                     };
-                    let grow = 1.0 + h.pulse * 0.8 + if spell == Spell::Heal { h.raise * 0.6 } else { 0.0 };
+                    let channel = matches!(spell, Spell::Heal | Spell::FireCast | Spell::Meteor);
+                    let grow = 1.0 + h.pulse * 0.8 + if channel { h.raise * 0.6 } else { 0.0 };
                     let orb = pos + Vec3::new(0.0, 0.075, -0.04);
                     put(renderer, self.mesh(def), orb, Quat::from_rotation_y(self.time * 3.0), Vec3::splat(grow));
                     lights.push(PointLight {

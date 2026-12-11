@@ -105,6 +105,8 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `LUNGJA_WEATHER=clear|sunny|overcast|rain|snow` holds the sky at one kind of weather instead of the world's own.
 - `LUNGJA_GALLERY=sky` captures the sky through a day and in each weather: sunny, clear and overcast noon, afternoon, sunset, dusk, a moonlit night, the milky way overhead, an overcast night and dawn.
 - `LUNGJA_GALLERY=weather` captures heavy rain on the plains and in town, a blizzard on a snowfield, then light snow and clearing.
+- `LUNGJA_GALLERY=country` captures the country between the towns: fields and a windmill outside a town's wall, a windmill close up, a hamlet on its road, the highest road bridge from beside and from the road, a gorge from its rim, a mountain trail and a coastal range from the beach (`LUNGJA_ONLY` picks views).
+- `cargo run -p tools --release -- worldgen --seeds 1-4` draws each world's relief with its roads (brown), orc and goblin tracks, elven paths (white), mountain trails (red), bridges, towns, hamlets, fields and windmills; `RUST_LOG=worldgen=info` tells what was built.
 - `LUNGJA_GALLERY=nature` captures thick forest, tall grass plains and a camp fire, each twice a moment apart (wind and flames move).
 - `LUNGJA_GALLERY=save`, then `LUNGJA_GALLERY=load`: a new game that takes quests and saves, then Continue from the menu and the journal after loading. Other capture runs write no saves.
 - `LUNGJA_GALLERY=quests` with `LUNGJA_CAPTURE` talks to people in town, takes the quests they offer, and captures the dialog box, the journal, the map pin and the compass marker.

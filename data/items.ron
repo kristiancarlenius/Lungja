@@ -60,13 +60,21 @@
         (id: "hunting_bow", name: "Hunting Bow", hands: Two, tier: Common, skill: Bow, model: Bow, kind: Bow(damage: 24.0, speed: 60.0, draw: 0.8)),
         (id: "light_crossbow", name: "Light Crossbow", hands: Two, tier: Common, skill: Crossbow, model: Crossbow, kind: Shooter(damage: 34.0, speed: 75.0, reload: 1.8, missile: Bolt)),
         (id: "blowpipe", name: "Reed Blowpipe", hands: One, tier: Common, skill: BlowDarts, model: Blowpipe, kind: Shooter(damage: 7.0, speed: 45.0, reload: 0.45, missile: Dart)),
-        (id: "firebolt", name: "Firebolt", hands: One, tier: Common, skill: Destruction, model: Flame, kind: Spell(spell: Firebolt, mana: 14.0, cooldown: 0.7, power: 24.0)),
-        (id: "frostbite", name: "Frostbite", hands: One, tier: Common, skill: Destruction, model: Frost, kind: Spell(spell: Frostbite, mana: 10.0, cooldown: 0.5, power: 13.0)),
+        (id: "firebolt", name: "Fireball", hands: One, tier: Common, skill: Destruction, model: Flame, kind: Spell(spell: Fireball, mana: 20.0, cooldown: 1.0, power: 28.0)),
+        (id: "frostbite", name: "Ice Cone", hands: One, tier: Common, skill: Destruction, model: Frost, kind: Spell(spell: IceCone, mana: 18.0, cooldown: 1.1, power: 34.0)),
         (id: "healing", name: "Healing", hands: One, tier: Common, skill: Healing, model: Heal, kind: Spell(spell: Heal, mana: 16.0, cooldown: 0.0, power: 20.0)),
         (id: "fear", name: "Fear", hands: One, tier: Common, skill: Illusion, model: Illusion, kind: Spell(spell: Fear, mana: 25.0, cooldown: 1.5, power: 5.0)),
 
         // Barrow loot
         (id: "barrow_blade", name: "Barrow Blade", hands: One, tier: Skilled, skill: LongSword, model: Sword, kind: Melee(damage: 15.0, reach: 2.7, swing: 0.46, stamina: 8.0), color: 0x7f8f88),
         (id: "barrow_greatsword", name: "Barrow Lord's Greatsword", hands: Two, tier: Veteran, skill: Greatsword, model: Greatsword, kind: Melee(damage: 33.0, reach: 3.2, swing: 0.92, stamina: 18.0), color: 0x6a7a74),
+    ],
+    // Added later: these come after every generated item, so saved games keep their item ids.
+    // Fire Cast: mana and power are per second. Stones: power is shared among the stones. Meteor: aimed at the
+    // ground while held, cast on release.
+    added: [
+        (id: "firecast", name: "Fire Cast", hands: One, tier: Common, skill: Destruction, model: Flame, kind: Spell(spell: FireCast, mana: 16.0, cooldown: 0.0, power: 32.0)),
+        (id: "stones", name: "Stones", hands: One, tier: Common, skill: Destruction, model: Stone, kind: Spell(spell: Stones, mana: 15.0, cooldown: 0.9, power: 44.0)),
+        (id: "meteor", name: "Meteor", hands: One, tier: Veteran, skill: Destruction, model: Flame, kind: Spell(spell: Meteor, mana: 55.0, cooldown: 5.0, power: 70.0)),
     ],
 )

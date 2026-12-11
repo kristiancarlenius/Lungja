@@ -6,6 +6,7 @@ mod creatures;
 mod beasts;
 mod character;
 mod eye;
+mod effects;
 mod hitfit;
 mod icons;
 mod journal;

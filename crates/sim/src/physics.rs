@@ -204,6 +204,26 @@ impl Colliders {
         roofs.extend(Self::ids(&self.roof_grid, p, 0.0).iter().map(|&i| self.roofs[i as usize]));
     }
 
+    /// The height of the first thing overhead within `reach`: a roof's underside, or a floor, vault or ceiling.
+    pub fn ceiling(&self, p: DVec3, reach: f64) -> Option<f64> {
+        let key = (cell(p.x), cell(p.z));
+        let roof = self.roof_grid.get(&key).and_then(|ids| ids.iter().filter_map(|&i| self.roofs[i as usize].surfaces(p.x, p.z)).map(|(under, _)| under).filter(|u| *u > p.y).min_by(f64::total_cmp));
+        let boxes = self.grid.get(&key);
+        let mut solid = None;
+        let mut y = p.y;
+        while boxes.is_some() && y < p.y + reach {
+            y += 0.15;
+            if boxes.is_some_and(|ids| ids.iter().any(|&i| self.boxes[i as usize].contains(DVec3::new(p.x, y, p.z), 0.0))) {
+                solid = Some(y);
+                break;
+            }
+        }
+        match (roof, solid) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     /// True if a point is inside any solid box or roof slab.
     pub fn blocks(&self, p: DVec3) -> bool {
         let key = (cell(p.x), cell(p.z));
@@ -460,7 +480,11 @@ mod tests {
         let n = (map.cfg.size as f64 / worldgen::flora::SPACING) as i64;
         let tree = (0..n * n)
             .filter_map(|k| worldgen::flora::at_cell(&map, k % n, k / n))
-            .find(|g| matches!(g.plant, worldgen::flora::Plant::Tree(worldgen::flora::TreeKind::Oak)) && worldgen::flora::near(&map, g.x, g.z, 6.0).len() == 1)
+            .find(|g| {
+                // On level ground, so the walk goes straight at it instead of sliding off down a slope.
+                let level = [(-5.0, 0.0), (5.0, 0.0), (0.0, -2.0), (0.0, 2.0)].iter().all(|(dx, dz)| (map.height_at(g.x + dx, g.z + dz) - map.height_at(g.x, g.z)).abs() < 0.25);
+                matches!(g.plant, worldgen::flora::Plant::Tree(worldgen::flora::TreeKind::Oak)) && level && worldgen::flora::near(&map, g.x, g.z, 6.0).len() == 1
+            })
             .expect("no lone oak");
         let r = worldgen::flora::obstacle(&tree).unwrap().half[0] as f64;
         let start = DVec3::new(tree.x - 4.0, map.height_at(tree.x - 4.0, tree.z) as f64, tree.z);

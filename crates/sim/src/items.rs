@@ -35,10 +35,12 @@ pub enum Skill {
     Conjuration,
     Illusion,
     BlowDarts,
+    /// Moving unseen while crouched: how close creatures must be to notice you.
+    Sneak,
 }
 
 impl Skill {
-    pub const COUNT: usize = 17;
+    pub const COUNT: usize = 18;
     pub const ALL: [Skill; Skill::COUNT] = [
         Skill::ShortSword,
         Skill::Dagger,
@@ -57,6 +59,7 @@ impl Skill {
         Skill::Conjuration,
         Skill::Illusion,
         Skill::BlowDarts,
+        Skill::Sneak,
     ];
 
     pub fn index(self) -> usize {
@@ -82,6 +85,7 @@ impl Skill {
             Skill::Conjuration => "Conjuration magic",
             Skill::Illusion => "Illusion magic",
             Skill::BlowDarts => "Blow darts",
+            Skill::Sneak => "Sneak",
         }
     }
 }
@@ -106,11 +110,12 @@ pub enum Model {
     Frost,
     Heal,
     Illusion,
+    Stone,
     Armor,
 }
 
 impl Model {
-    pub const ALL: [Model; 18] = [
+    pub const ALL: [Model; 19] = [
         Model::Sword,
         Model::ShortSword,
         Model::Dagger,
@@ -128,18 +133,47 @@ impl Model {
         Model::Frost,
         Model::Heal,
         Model::Illusion,
+        Model::Stone,
         Model::Armor,
     ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub enum Spell {
-    Firebolt,
-    Frostbite,
+    /// A ball of fire that bursts where it hits, burning everything near.
+    Fireball,
+    /// A heavy cone of ice; whatever it hits is slowed.
+    IceCone,
     Heal,
     /// Illusion: the creature it hits flees for `power` seconds.
     Fear,
+    /// A jet of flame from the hand while held: `power` damage a second to everything in a short cone.
+    FireCast,
+    /// A spray of small stones, like a shotgun: `power` is shared among them.
+    Stones,
+    /// Aimed at the ground while held, called down on release: a burning rock falls from the sky (or from just
+    /// under the ceiling indoors) and bursts wide.
+    Meteor,
 }
+
+impl Spell {
+    /// How far a burst reaches, for the spells that burst.
+    pub fn burst(self) -> f32 {
+        match self {
+            Spell::Fireball => 4.0,
+            Spell::Meteor => 7.0,
+            _ => 0.0,
+        }
+    }
+}
+
+/// How many stones the Stones spell throws.
+pub const STONES: usize = 8;
+/// How far a Fire Cast reaches, and half its angle (radians).
+pub const FIRE_CAST_REACH: f64 = 8.0;
+pub const FIRE_CAST_CONE: f64 = 0.36;
+/// How far away a Meteor can be called down.
+pub const METEOR_REACH: f64 = 60.0;
 
 /// What a crossbow or blowpipe shoots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -250,6 +284,9 @@ struct ItemData {
     forged: Vec<Forged>,
     armor: Vec<ArmorPiece>,
     items: Vec<ItemDef>,
+    /// Items added after games were saved: they come last of all, so the ids saves hold stay put.
+    #[serde(default)]
+    added: Vec<ItemDef>,
 }
 
 /// Expands materials x weapon types and materials x armor pieces into items, after the hand-written ones.
@@ -294,6 +331,10 @@ fn build(data: ItemData) -> (Vec<Material>, Vec<ItemDef>) {
                 power: m.power,
             });
         }
+    }
+    for mut item in data.added {
+        item.power = item.tier.power();
+        out.push(item);
     }
     (data.materials, out)
 }
@@ -442,7 +483,8 @@ mod tests {
         }
         // Every skill can be trained with some common item (found or bought; a new character starts with only
         // the weapons in their sets). Conjuration has no spell yet: it needs summoned allies, which come later.
-        for s in Skill::ALL.iter().filter(|s| **s != Skill::Conjuration) {
+        // Sneak is trained by crouching near creatures, not with an item.
+        for s in Skill::ALL.iter().filter(|s| !matches!(**s, Skill::Conjuration | Skill::Sneak)) {
             assert!(ITEMS.iter().any(|d| d.skill == Some(*s) && d.tier == Tier::Common), "nothing common to train {} with", s.name());
         }
     }

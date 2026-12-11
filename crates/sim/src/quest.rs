@@ -1271,7 +1271,7 @@ mod tests {
         }
 
         fn goto(&mut self, pos: DVec3) {
-            self.client.send(ClientMsg::PlayerState { pos, yaw: 0.0, pitch: 0.0, sprint: false, view_tick: 0.0 });
+            self.client.send(ClientMsg::PlayerState { pos, yaw: 0.0, pitch: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
             self.pump();
         }
 
@@ -1438,9 +1438,12 @@ mod tests {
                 r.client.send(ClientMsg::Interact { entity: chest });
                 r.pump();
             }
-            Task::Deliver { .. } => {
+            Task::Deliver { to: npc, .. } => {
                 let target = r.journal().into_iter().find(|q| q.id == id).and_then(|q| q.target).expect("no recipient");
-                let to = r.nearest_person(target);
+                // The recipient may live in another town: go there first, so they are in sight.
+                r.goto(r.sim.ground(target[0], target[1]));
+                r.steps(2);
+                let to = r.people().into_iter().find(|p| p.1 == npc.0).map_or_else(|| r.nearest_person(target), |p| p.0);
                 r.talk(to);
             }
             Task::Battle { field, .. } => {
@@ -1482,9 +1485,11 @@ mod tests {
             r.client.send(ClientMsg::AcceptQuest(o.id));
             r.pump();
             complete(&mut r, o.id);
+            // A letter's chapter ends where it is delivered; the others are handed in to the giver.
+            let delivered = r.journal().iter().any(|q| q.id == o.id && q.stage == QuestStage::Done);
             r.inbox.clear();
             let (offers, news) = r.talk(giver);
-            assert!(!news.is_empty() || r.journal().iter().any(|q| q.id == o.id && q.stage == QuestStage::Done), "chapter {} was not handed in", chapters + 1);
+            assert!(delivered || !news.is_empty() || r.journal().iter().any(|q| q.id == o.id && q.stage == QuestStage::Done), "chapter {} was not handed in", chapters + 1);
             chapters += 1;
             let finished = r.sim.quests.books["tester"].titles.len() == 1;
             if finished {

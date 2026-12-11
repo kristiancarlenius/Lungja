@@ -144,6 +144,15 @@ pub fn draw_in(p: &Painter, rect: Rect, def: &ItemDef, alpha: f32, upright: bool
                 bar(a - 0.04, a + 0.04, 0.065, Color32::from_rgb(96, 70, 44));
             }
         }
+        Model::Stone => {
+            // A spray of stones flying out to the right.
+            for (k, (x, y, r)) in [(-0.45f32, 0.1f32, 0.2f32), (-0.05, -0.25, 0.16), (0.05, 0.3, 0.15), (0.4, -0.05, 0.13), (0.65, 0.3, 0.1), (0.7, -0.35, 0.09)].into_iter().enumerate() {
+                let col = shade(Color32::from_rgb(130, 120, 106), 0.85 + 0.05 * k as f32);
+                p.circle_filled(at(x, y), s * r, fade(col, alpha));
+                p.circle_filled(at(x - r * 0.3, y - r * 0.3), s * r * 0.35, fade(shade(col, 1.35), alpha * 0.8));
+            }
+        }
+        Model::Flame | Model::Frost | Model::Heal | Model::Illusion if spell_icon(p, def, &at, s, alpha) => {}
         Model::Flame | Model::Frost | Model::Heal | Model::Illusion => {
             let col = match def.model {
                 Model::Flame => Color32::from_rgb(255, 120, 40),
@@ -225,4 +234,40 @@ pub fn slot_ghost(p: &Painter, rect: Rect, slot: ArmorSlot) {
 /// A two handed weapon fills its set's tile; these are drawn across both halves.
 pub fn wide(def: &ItemDef) -> bool {
     def.hands == items::Hands::Two
+}
+
+/// Icons for the destruction spells that are not a plain orb: Fire Cast (a jet of flame), Meteor (a burning rock
+/// with its tail) and Ice Cone. Returns false for the others.
+fn spell_icon(p: &Painter, def: &ItemDef, at: &dyn Fn(f32, f32) -> Pos2, s: f32, alpha: f32) -> bool {
+    use sim::items::Spell;
+    let sim::items::ItemKind::Spell { spell, .. } = def.kind else { return false };
+    match spell {
+        Spell::FireCast => {
+            // Flames widening from the bottom left to the top right.
+            for k in 0..7 {
+                let t = k as f32 / 6.0;
+                let (x, y) = (-0.7 + t * 1.35, 0.6 - t * 1.15);
+                let col = if k < 2 { Color32::from_rgb(255, 240, 180) } else if k < 4 { Color32::from_rgb(255, 170, 60) } else { Color32::from_rgb(230, 80, 30) };
+                p.circle_filled(at(x, y), s * (0.1 + 0.16 * t), fade(col, alpha * (1.0 - 0.35 * t)));
+            }
+            true
+        }
+        Spell::Meteor => {
+            for k in 0..6 {
+                let t = k as f32 / 5.0;
+                p.circle_filled(at(-0.55 + t * 0.7, -0.55 + t * 0.7), s * (0.06 + 0.12 * t), fade(Color32::from_rgb(255, 150, 50), alpha * (0.3 + 0.5 * t)));
+            }
+            p.circle_filled(at(0.3, 0.3), s * 0.36, fade(Color32::from_rgb(255, 110, 30), alpha));
+            p.circle_filled(at(0.3, 0.3), s * 0.27, fade(Color32::from_rgb(110, 60, 40), alpha));
+            p.circle_filled(at(0.22, 0.24), s * 0.08, fade(Color32::from_rgb(255, 200, 90), alpha));
+            true
+        }
+        Spell::IceCone => {
+            let pts = vec![at(0.75, -0.75), at(-0.55, 0.2), at(-0.2, 0.55)];
+            p.add(engine::egui::Shape::convex_polygon(pts, fade(Color32::from_rgb(150, 220, 255), alpha), Stroke::new(1.2, fade(Color32::from_rgb(40, 90, 140), alpha))));
+            p.line_segment([at(0.7, -0.7), at(-0.35, 0.35)], Stroke::new(s * 0.04, fade(Color32::from_rgb(240, 250, 255), alpha)));
+            true
+        }
+        _ => false,
+    }
 }

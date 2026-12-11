@@ -278,6 +278,42 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
   - The pixie: a 45 cm MakeHuman woman (tools/blender/people/pixie_body.json: pointed ears, pink bob, green and black
     suit), arms lowered, skin under the suit deleted so nothing pokes through, on the puppet's bones (body, head, arms)
     with four glowing veined insect wings. The puppet's shoulders moved to the model's.
+- One continent, cities, roads and the country between (2026-12-11).
+  - Terrain (`generate.rs`): one continent with open sea all around (its coast a wandering radius with bays and
+    capes; smaller islands are sunk). No more cone rising to the middle: lowlands and uplands with a gentle rise
+    inland, hills in some country, winding valleys. Mountains stand in three kinds of places: ranges right behind parts
+    of the coast (facing the sea), one long range off the middle, and scattered massifs.
+  - Gorges: in hilly country some rivers cut 15 to 25 m below the land, with a narrow floor and cliff walls following
+    the river (measured from each river piece, not the grid). The cut fades in from any lake or the sea so water never
+    stands above the river leaving it, and tributaries ease down into a gorge at a steady grade.
+  - Cities (`settlement::found_cities`): every human capital and town the society planned gets a walled town near
+    where it was planned (capitals four streets), at least 1.4 km apart; 10 to 12 per 8 km world. Towns that do not
+    fit stay on the political map only.
+  - Roads (`roads.rs`): a path search over a 16 m grid that weighs slope, never wades (a cell is wet if water stands
+    anywhere in it), follows roads already laid, keeps out of walls and camps, and bridges rivers and gorges with a
+    stone bridge (tall arches over a gorge, like a viaduct). Human towns and dwarven holds are joined by dirt roads
+    (a spanning tree plus shortcuts that close loops); orc strongholds by trampled tracks and goblin coves by muddy
+    ones, to each other and out to the nearest road; elven cities by flagstone paths only where the forest joins
+    them. Roads are graded into the ground (cut and fill). About 25 roads, 30 tracks and 30 bridges per world.
+  - Mountain trails: up to the great summits (the highest point for 500 m around, 1.3 km apart), each a spiral around
+    the mountain, straight up the fall line or switchbacks, with a trail from its foot to the nearest road.
+  - Hamlets (`settlement::hamlets`): five to eight houses either side of the road between towns, a well, a field or
+    two and sometimes a windmill; each takes over a village or hamlet the society planned nearby, with its people
+    and its name. 9 to 19 per world.
+  - Farmland (`settlement::farmland`): 22 to 30 ploughed fields outside each town's wall, mostly along the roads out
+    of its gates, farmhouses at their ends and one to three windmills on the rises. Fields are ground marks: furrows
+    along the field with wheat, green crops, barley or bare earth on the ridges, blurring to their average far off.
+  - Windmills: a whitewashed or stone tower mill with a shingled cap, door, windows and four lattice sails (most with
+    canvas) turning slowly.
+  - Bridges have colliders; houses and props are drawn within a distance by their size (walls, towers, bridges and
+    holds to the horizon), which won back some of the cost of the extra towns.
+  - Two sim tests updated for the world having more towns (a letter's recipient may live in another town; the lone
+    oak for the collision test stands on level ground). A worldgen test checks one continent, a road to every walled
+    town, no road under water off its bridges, bridges and trails.
+  - Frame rate on the laptop (perf pass): town 71 fps (108 before), plains 60 (89), mountain 50 (65); the forest and
+    river views now land in dense forest and are tree bound (31 and 27 fps).
+  - Not done: elven paths are rare (most worlds have one elven realm); hills and gorge rims show the 8 m terrain grid
+    as a slight sawtooth; humped bridge decks still step.
 - Steampunk interface (2026-12-11), replacing the cyberpunk one (circuits, teal glow, hazard stripes, barcodes,
   screens).
   - Art (crates/uiart): polished brass with tarnish and a little verdigris, copper, dark walnut grain, parchment and

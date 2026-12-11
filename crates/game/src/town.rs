@@ -20,6 +20,22 @@ struct Placed {
     mesh: MeshId,
     pos: DVec3,
     rot: Quat,
+    /// Drawn within this many meters: small things (houses, props) a few hundred, walls and towers further.
+    reach: f64,
+}
+
+/// How far away something this size is still worth drawing: about 60 times its size, from 250 m for a barrel to
+/// the full draw distance for a stretch of wall, a bridge or a hold.
+fn reach_of(m: &MeshData) -> f64 {
+    let wide = m.vertices.iter().map(|v| v.pos[0].hypot(v.pos[2])).fold(0.0f32, f32::max);
+    let tall = m.vertices.iter().map(|v| v.pos[1]).fold(0.0f32, f32::max);
+    (wide.max(tall) as f64 * 60.0).clamp(250.0, DRAW_DISTANCE)
+}
+
+/// Uploads a blueprint's mesh and says how far it should be drawn.
+fn upload(renderer: &mut Renderer, bp: &Blueprint) -> (MeshId, f64) {
+    let m = blueprint_mesh(bp);
+    (renderer.upload_mesh(&m), reach_of(&m))
 }
 
 /// Renderable and collidable version of the generated settlements.
@@ -243,15 +259,15 @@ impl Towns {
         for town in &map.settlements {
             for b in &town.buildings {
                 let bp = blueprint::building(b);
-                let mesh = renderer.upload_mesh(&blueprint_mesh(&bp));
-                placed.push(Placed { mesh, pos: b.pos, rot: Quat::from_rotation_y(b.yaw) });
+                let (mesh, reach) = upload(renderer, &bp);
+                placed.push(Placed { mesh, pos: b.pos, rot: Quat::from_rotation_y(b.yaw), reach });
                 add_lights(&mut lights, &bp, b.pos, b.yaw);
             }
 
             for s in &town.structures {
                 let bp = blueprint::structure(s);
-                let mesh = renderer.upload_mesh(&blueprint_mesh(&bp));
-                placed.push(Placed { mesh, pos: s.pos, rot: Quat::from_rotation_y(s.yaw) });
+                let (mesh, reach) = upload(renderer, &bp);
+                placed.push(Placed { mesh, pos: s.pos, rot: Quat::from_rotation_y(s.yaw), reach });
                 add_lights(&mut lights, &bp, s.pos, s.yaw);
                 if matches!(s.kind, worldgen::settlement::StructureKind::Windmill { .. }) {
                     let mesh = renderer.upload_mesh(&blueprint_mesh(&blueprint::windmill_sails(s.seed)));
@@ -266,7 +282,7 @@ impl Towns {
                     let bp = blueprint::prop(p.kind, p.variant);
                     (renderer.upload_mesh(&blueprint_mesh(&bp)), bp)
                 });
-                placed.push(Placed { mesh: *mesh, pos: p.pos, rot: Quat::from_rotation_y(p.yaw) });
+                placed.push(Placed { mesh: *mesh, pos: p.pos, rot: Quat::from_rotation_y(p.yaw), reach: 250.0 });
                 if p.kind == PropKind::Lamp {
                     add_lights(&mut lights, bp, p.pos, p.yaw);
                 }
@@ -275,39 +291,46 @@ impl Towns {
         // Bridges carrying the roads over rivers and gorges.
         for s in &map.roads.bridges {
             let bp = blueprint::structure(s);
-            placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&bp)), pos: s.pos, rot: Quat::from_rotation_y(s.yaw) });
+            let (mesh, reach) = upload(renderer, &bp);
+            placed.push(Placed { mesh, pos: s.pos, rot: Quat::from_rotation_y(s.yaw), reach });
         }
         for c in &map.cities {
             for (bp, pos, yaw) in c.pieces() {
-                placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&bp)), pos, rot: Quat::from_rotation_y(yaw) });
+                let (mesh, reach) = upload(renderer, &bp);
+                placed.push(Placed { mesh, pos, rot: Quat::from_rotation_y(yaw), reach });
                 add_lights(&mut lights, &bp, pos, yaw);
             }
         }
         for c in &map.coves {
             for (bp, pos, yaw) in c.pieces() {
-                placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&bp)), pos, rot: Quat::from_rotation_y(yaw) });
+                let (mesh, reach) = upload(renderer, &bp);
+                placed.push(Placed { mesh, pos, rot: Quat::from_rotation_y(yaw), reach });
                 add_lights(&mut lights, &bp, pos, yaw);
             }
         }
         for w in &map.warcamps {
             for (bp, pos, yaw) in w.pieces() {
-                placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&bp)), pos, rot: Quat::from_rotation_y(yaw) });
+                let (mesh, reach) = upload(renderer, &bp);
+                placed.push(Placed { mesh, pos, rot: Quat::from_rotation_y(yaw), reach });
                 add_lights(&mut lights, &bp, pos, yaw);
             }
         }
         for h in &map.strongholds {
             for bp in h.sections() {
-                placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&bp)), pos: h.origin, rot: h.rot() });
+                let (mesh, reach) = upload(renderer, &bp);
+                placed.push(Placed { mesh, pos: h.origin, rot: h.rot(), reach });
                 add_lights(&mut lights, &bp, h.origin, h.yaw);
             }
         }
         for d in &map.dungeons {
             let crypt = d.crypt();
             let (origin, yaw) = (d.crypt_origin(), d.crypt_yaw());
-            placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&crypt)), pos: origin, rot: Quat::from_rotation_y(yaw) });
+            let (mesh, reach) = upload(renderer, &crypt);
+            placed.push(Placed { mesh, pos: origin, rot: Quat::from_rotation_y(yaw), reach });
             add_lights(&mut lights, &crypt, origin, yaw);
             let under = d.underground();
-            placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&under)), pos: d.origin, rot: d.rot() });
+            let (mesh, reach) = upload(renderer, &under);
+            placed.push(Placed { mesh, pos: d.origin, rot: d.rot(), reach });
             add_lights(&mut lights, &under, d.origin, d.yaw);
         }
         log::info!("towns: {} meshes placed, {} lights, {} windmills", placed.len(), lights.len(), sails.len());
@@ -317,12 +340,12 @@ impl Towns {
     /// Draws everything built near the camera; `time` (seconds) turns the windmills' sails.
     pub fn draw(&self, renderer: &mut Renderer, camera: &Camera, time: f32) {
         for p in &self.placed {
-            if p.pos.distance(camera.pos) < DRAW_DISTANCE {
+            if p.pos.distance(camera.pos) < p.reach {
                 renderer.draw(camera, p.mesh, p.pos, p.rot, Vec3::ONE, Vec4::ONE);
             }
         }
         for &(mesh, hub, yaw, phase) in &self.sails {
-            if hub.distance(camera.pos) < DRAW_DISTANCE {
+            if hub.distance(camera.pos) < 600.0 {
                 // A lazy turn, about one revolution every eight seconds.
                 let rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(-(time * 0.8 + phase));
                 renderer.draw(camera, mesh, hub, rot, Vec3::ONE, Vec4::ONE);

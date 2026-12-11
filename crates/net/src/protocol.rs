@@ -1,7 +1,7 @@
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// The four kinds of quest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,7 +95,7 @@ impl Default for Character {
 pub enum ClientMsg {
     Hello { version: u32, name: String, character: Character },
     /// `view_tick` is the server tick the client is currently rendering, used to rewind targets for melee hits.
-    PlayerState { pos: DVec3, yaw: f32, pitch: f32, sprint: bool, view_tick: f64 },
+    PlayerState { pos: DVec3, yaw: f32, pitch: f32, sprint: bool, crouch: bool, view_tick: f64 },
     Interact { entity: u64 },
     /// Mouse button for a hand went down or up. Hand 0 is left, 1 is right.
     Hand { hand: u8, down: bool },
@@ -157,12 +157,14 @@ pub enum ServerMsg {
     Talk(TalkEvent),
     /// The player's quests and the story of their deeds, oldest first. Sent when anything changes.
     Journal { quests: Vec<QuestInfo>, story: Vec<String> },
+    /// Something burst at a place (a fireball, a meteor), `radius` meters across its reach.
+    Burst { kind: BurstKind, at: DVec3, radius: f32 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GameEvent {
     /// You hit something.
-    Hit { target: u64, damage: f32, head: bool, kill: bool, blocked: bool, stagger: bool },
+    Hit { target: u64, damage: f32, head: bool, kill: bool, blocked: bool, stagger: bool, sneak: bool },
     /// You turned an attack aside with a well timed block.
     Parry { attacker: u64 },
     /// Something hit you.
@@ -206,8 +208,10 @@ pub struct PlayerStatus {
     pub stamina_regen: f32,
     pub mana_regen: f32,
     /// Skill levels and progress to the next level, indexed like `sim::items::Skill::ALL`.
-    pub skills: [u8; 17],
-    pub skill_progress: [f32; 17],
+    pub skills: [u8; 18],
+    pub skill_progress: [f32; 18],
+    /// Something hostile has noticed you (for the sneaking eye).
+    pub seen: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -581,6 +585,21 @@ pub enum ProjectileKind {
     Fear,
     /// A pixie's sting of light.
     Spark,
+    /// A player's ball of fire, bursting where it hits.
+    Fireball,
+    /// A player's heavy cone of ice.
+    IceCone,
+    /// One of a spray of small stones.
+    Stone,
+    /// A burning rock falling from the sky.
+    Meteor,
+}
+
+/// A burst everyone near sees: a fireball's, a meteor's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BurstKind {
+    Fire,
+    Meteor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

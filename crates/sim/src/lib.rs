@@ -1,5 +1,6 @@
 mod ai;
 mod combat;
+pub use combat::{meteor_origin, meteor_target};
 mod folk;
 mod host;
 pub mod items;

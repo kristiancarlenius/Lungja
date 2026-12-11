@@ -12,7 +12,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use glam::{DVec2, DVec3};
+use glam::DVec2;
 
 use crate::biome::Biome;
 use crate::map::{NO_WATER, WorldMap};
@@ -912,14 +912,65 @@ fn spiral(summit: DVec2, foot: DVec2, turn: f64, turns: f64) -> Vec<DVec2> {
     out
 }
 
-/// Where a structure stands, for a quick look (in tests and logs).
-pub fn bridge_spans(map: &WorldMap) -> Vec<(DVec3, f32)> {
-    map.roads
-        .bridges
-        .iter()
-        .filter_map(|b| match &b.kind {
-            StructureKind::Bridge { length, .. } => Some((b.pos, *length)),
-            _ => None,
-        })
-        .collect()
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{WorldConfig, generate};
+
+    #[test]
+    fn one_continent_with_roads_bridges_and_trails() {
+        let map = generate(WorldConfig { seed: 2, ..Default::default() }, &|_, _| {});
+        // One piece of land.
+        let n = map.n;
+        let mut seen = vec![false; n * n];
+        let start = (0..n * n).find(|&k| map.height[k] > 0.0).unwrap();
+        let mut stack = vec![start];
+        seen[start] = true;
+        while let Some(k) = stack.pop() {
+            let (i, j) = (k % n, k / n);
+            for (di, dj) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                let (ni, nj) = (i as i32 + di, j as i32 + dj);
+                if ni >= 0 && nj >= 0 && (ni as usize) < n && (nj as usize) < n {
+                    let nk = nj as usize * n + ni as usize;
+                    if !seen[nk] && map.height[nk] > 0.0 {
+                        seen[nk] = true;
+                        stack.push(nk);
+                    }
+                }
+            }
+        }
+        let land = (0..n * n).filter(|&k| map.height[k] > 0.0).count();
+        assert_eq!(land, seen.iter().filter(|s| **s).count(), "the land is in more than one piece");
+
+        // Every walled town has a road from one of its gates.
+        let towns: Vec<_> = map.settlements.iter().filter(|s| s.wall_radius > 0.0).collect();
+        assert!(towns.len() >= 3, "only {} towns", towns.len());
+        for t in &towns {
+            let reached = map.roads.routes.iter().filter(|r| r.kind == RouteKind::Road).any(|r| [r.points[0], *r.points.last().unwrap()].iter().any(|p| p.distance(t.center) < t.wall_radius + 60.0));
+            assert!(reached, "no road reaches {}", t.name);
+        }
+
+        // Roads never wade: off the bridges, the ground is dry.
+        let mut wet = 0;
+        let mut samples = 0;
+        for r in map.roads.routes.iter().filter(|r| r.kind != RouteKind::Trail) {
+            for (a, b) in r.segments() {
+                let steps = (a.distance(b) / 4.0).ceil() as usize;
+                for s in 0..=steps {
+                    let p = a.lerp(b, s as f64 / steps.max(1) as f64);
+                    samples += 1;
+                    if map.water_at(p.x, p.y).is_some_and(|w| w > map.height_at(p.x, p.y) + 0.3) {
+                        wet += 1;
+                    }
+                }
+            }
+        }
+        eprintln!("{} routes, {} bridges, {wet} of {samples} road samples under water", map.roads.routes.len(), map.roads.bridges.len());
+        assert!((wet as f64) < samples as f64 * 0.003, "{wet} of {samples} road samples are under water");
+        assert!(!map.roads.bridges.is_empty(), "no bridges");
+
+        // Trails reach summits.
+        let trails: Vec<_> = map.roads.routes.iter().filter(|r| r.kind == RouteKind::Trail).collect();
+        assert!(!trails.is_empty(), "no mountain trails");
+    }
 }

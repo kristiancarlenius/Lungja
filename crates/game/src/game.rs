@@ -97,6 +97,11 @@ struct Session {
     bob_phase: f32,
     eye: crate::eye::Eye,
     sprinting: bool,
+    /// Crouched (C): slower and lower, and much harder for creatures to notice.
+    crouching: bool,
+    /// How far down into the crouch the view is, 0 to 1.
+    crouch: f32,
+    effects: crate::effects::Effects,
     dash: Option<(Vec3, f32)>,
     dash_cooldown: f32,
     shake: f32,
@@ -375,6 +380,9 @@ impl GameApp {
             bob_phase: 0.0,
             eye,
             sprinting: false,
+            crouching: false,
+            crouch: 0.0,
+            effects: crate::effects::Effects::new(&mut eng.renderer),
             dash: None,
             dash_cooldown: 0.0,
             shake: 0.0,
@@ -451,6 +459,13 @@ impl Session {
         let shift = input.held(KeyCode::ShiftLeft);
         let status = self.status();
         self.sprinting = shift && !self.player.flying && dir != Vec3::ZERO && status.stamina > 1.0 && input.held(KeyCode::KeyW);
+        if !dead && !self.player.flying && eng.mouse_captured() && input.pressed(KeyCode::KeyC) {
+            self.crouching = !self.crouching;
+        }
+        if self.sprinting || self.player.flying || dead || (input.pressed(KeyCode::Space) && self.player.on_ground) {
+            self.crouching = false;
+        }
+        self.crouch += (if self.crouching { 1.0 } else { 0.0 } - self.crouch) * (dt * 10.0).min(1.0);
 
         self.dash_cooldown = (self.dash_cooldown - dt).max(0.0);
         if !dead
@@ -485,7 +500,15 @@ impl Session {
             w
         } else {
             let back = input.held(KeyCode::KeyS) && !input.held(KeyCode::KeyW);
-            let speed = if self.sprinting { RUN_SPEED } else if back { WALK_SPEED * 0.7 } else { WALK_SPEED };
+            let speed = if self.sprinting {
+                RUN_SPEED
+            } else if self.crouching {
+                WALK_SPEED * 0.5
+            } else if back {
+                WALK_SPEED * 0.7
+            } else {
+                WALK_SPEED
+            };
             dir.normalize_or_zero() * speed
         };
         let jump = !dead && input.pressed(KeyCode::Space);
@@ -516,7 +539,7 @@ impl Session {
         }
         let amount = (speed / WALK_SPEED).min(1.4) * if self.player.on_ground { 1.0 } else { 0.0 };
         let bob = (self.bob_phase * 2.0).sin().abs() as f64 * 0.045 * amount as f64;
-        let height = if dead { 0.35 } else { self.player.eye_height() };
+        let height = if dead { 0.35 } else { self.player.eye_height() * (1.0 - 0.33 * self.crouch as f64) };
         self.shake = (self.shake - dt).max(0.0);
         let s = self.shake as f64;
         let shake = DVec3::new((self.time * 61.0).sin() as f64, (self.time * 47.0).cos() as f64, (self.time * 53.0).sin() as f64) * s * 0.12;
@@ -655,7 +678,7 @@ impl Session {
                         let front = pos + (rot * Vec3::Z).as_dvec3() * 2.3;
                         let feet = DVec3::new(front.x, self.map.height_at(front.x, front.z) as f64, front.z);
                         self.look_from(eng, feet, yaw_toward(pos - feet), -0.05);
-                        self.client.send(ClientMsg::PlayerState { pos: self.player.feet, yaw: eng.camera.yaw, pitch: 0.0, sprint: false, view_tick: self.client.render_tick() });
+                        self.client.send(ClientMsg::PlayerState { pos: self.player.feet, yaw: eng.camera.yaw, pitch: 0.0, sprint: false, crouch: false, view_tick: self.client.render_tick() });
                         self.talker.open(&mut self.client, id);
                     }
                     None => log::warn!("nobody to talk to"),
@@ -683,6 +706,8 @@ impl Session {
                 eng.camera.yaw = yaw;
                 eng.camera.pitch = pitch;
             }
+            Step::Pitch(pitch) => eng.camera.pitch = pitch,
+            Step::Crouch(on) => self.crouching = on,
             Step::Journal(open) => self.journal.open = open,
             Step::Pause(open) => {
                 self.pause_requested = open;
@@ -743,8 +768,11 @@ impl Session {
         let level = self.status().level;
         for ev in std::mem::take(&mut self.client.events) {
             match ev {
-                GameEvent::Hit { target, head, kill, blocked, .. } => {
+                GameEvent::Hit { target, head, kill, blocked, sneak, .. } => {
                     self.marker.hit(head, kill, blocked);
+                    if sneak {
+                        self.toast("Sneak attack".into(), egui::Color32::from_rgb(230, 200, 120));
+                    }
                     self.view.impact(if kill { 0.09 } else if blocked { 0.035 } else { 0.06 }, if blocked { 1.4 } else { 1.0 });
                     let found = self.entities.iter().find(|e| e.id == target);
                     let before = self.prev_hp.get(&target).copied();
@@ -866,6 +894,13 @@ impl Session {
             self.placed = true;
         }
         self.handle_events();
+        for (kind, at, radius) in std::mem::take(&mut self.client.bursts) {
+            self.effects.burst(kind, at, radius);
+            let d = at.distance(self.player.eye()) as f32;
+            if d < radius * 8.0 {
+                self.shake = self.shake.max(0.5 * (1.0 - d / (radius * 8.0)) * if kind == net::BurstKind::Meteor { 1.6 } else { 1.0 });
+            }
+        }
         let time_of_day = self.client.latest().map_or(0.35, |s| s.time_of_day);
         for ev in std::mem::take(&mut self.client.talk) {
             self.talker.event(ev, &self.map.society, &mut self.client, &self.player_name, &self.race, time_of_day);
@@ -946,7 +981,7 @@ impl Session {
             self.send_timer = 0.0;
             let cam = &eng.camera;
             let view_tick = self.client.render_tick();
-            self.client.send(ClientMsg::PlayerState { pos: self.player.feet, yaw: cam.yaw, pitch: cam.pitch, sprint: self.sprinting, view_tick });
+            self.client.send(ClientMsg::PlayerState { pos: self.player.feet, yaw: cam.yaw, pitch: cam.pitch, sprint: self.sprinting, crouch: self.crouching, view_tick });
         }
 
         let camera = eng.camera.clone();
@@ -1011,12 +1046,15 @@ impl Session {
                 }
             }
             if let EntityKind::Projectile(kind) = e.kind {
+                self.effects.trail(e.pos, kind, dt);
                 let color = match kind {
                     ProjectileKind::Firebolt => Some((Vec3::new(1.0, 0.5, 0.15) * 2.0, 7.0)),
-                    ProjectileKind::Frost => Some((Vec3::new(0.5, 0.85, 1.0) * 1.5, 5.0)),
+                    ProjectileKind::Fireball => Some((Vec3::new(1.0, 0.5, 0.15) * 2.6, 9.0)),
+                    ProjectileKind::Meteor => Some((Vec3::new(1.0, 0.45, 0.12) * 4.0, 18.0)),
+                    ProjectileKind::Frost | ProjectileKind::IceCone => Some((Vec3::new(0.5, 0.85, 1.0) * 1.5, 5.0)),
                     ProjectileKind::Fear => Some((Vec3::new(0.7, 0.35, 1.0) * 1.5, 5.0)),
                     ProjectileKind::Spark => Some((Vec3::new(1.0, 0.5, 0.95) * 1.5, 4.0)),
-                    ProjectileKind::Arrow | ProjectileKind::Bolt | ProjectileKind::Dart => None,
+                    ProjectileKind::Arrow | ProjectileKind::Bolt | ProjectileKind::Dart | ProjectileKind::Stone => None,
                 };
                 if let Some((color, radius)) = color {
                     dynamic.push(PointLight { pos, color, radius, indoor: false, flicker: true, everywhere: true });
@@ -1025,6 +1063,27 @@ impl Session {
             eng.renderer.draw(&camera, mesh, pos, e.rot, Vec3::ONE, tint);
         }
         self.creatures.end();
+        // Spells being held: the jet of a Fire Cast from the hand, the ring where a Meteor will fall.
+        let status = self.status();
+        let mut aim = None;
+        if !self.dead() && !self.player.flying {
+            match self.view.held_spell() {
+                Some((hand, sim::items::Spell::FireCast)) if status.mana > 0.0 => {
+                    let side = if hand == sim::items::LEFT { -1.0 } else { 1.0 };
+                    let from = camera.pos + (camera.right() * 0.3 * side - Vec3::Y * 0.25 + camera.forward() * 0.75).as_dvec3();
+                    self.effects.flame_jet(from, camera.forward(), dt);
+                    dynamic.push(PointLight { pos: from + camera.forward().as_dvec3() * 2.0, color: Vec3::new(1.0, 0.5, 0.15) * 2.5, radius: 9.0, indoor: false, flicker: true, everywhere: true });
+                }
+                Some((_, sim::items::Spell::Meteor)) => {
+                    let target = sim::meteor_target(&self.map, &self.colliders, camera.pos, camera.forward().as_dvec3());
+                    aim = Some((target, sim::items::Spell::Meteor.burst()));
+                }
+                _ => {}
+            }
+        }
+        self.effects.aim(aim);
+        self.effects.update(dt);
+        dynamic.extend(self.effects.draw(&mut eng.renderer, &camera, self.time));
         if !self.dead() && !self.player.flying && self.talker.convo.is_none() {
             dynamic.extend(self.view.draw(&mut eng.renderer, &camera, self.view_bob()));
         }
@@ -1045,6 +1104,9 @@ impl Session {
         if !self.player.flying {
             let art = self.art.get_or_insert_with(|| hud::Art::load(ctx)).clone();
             hud::vitals(ctx, &status, &art, self.time);
+            if self.crouching && !status.dead {
+                hud::sneak_eye(ctx, status.seen);
+            }
             hud::rolodex(ctx, &status, self.roll, &art);
         }
         self.radar(ctx, eng);
@@ -1114,7 +1176,7 @@ impl Session {
                 &p,
                 egui::Pos2::new(r.center().x, r.bottom() - 130.0),
                 egui::Align2::CENTER_BOTTOM,
-                "Click to play   Mouse: left/right hand   Wheel or 1-6: weapon set   Ctrl: dodge   Tab: inventory   J: journal   M: map   F5: save   Esc: menu",
+                "Click to play   Mouse: left/right hand   Wheel or 1-6: weapon set   Ctrl: dodge   C: crouch   Tab: inventory   J: journal   M: map   F5: save   Esc: menu",
                 egui::FontId::proportional(19.0),
                 crate::theme::LIGHT,
             );
@@ -1519,7 +1581,7 @@ impl GameApp {
                 eng.renderer.set_vsync(eng.settings.vsync);
             }
             ui.separator();
-            ui.label("WASD move   Shift sprint   Space jump   Ctrl dodge   E use");
+            ui.label("WASD move   Shift sprint   Space jump   Ctrl dodge   C crouch   E use");
             ui.label("Left/right mouse: left/right hand   Wheel or 1-6: weapon set");
             ui.label("Tab inventory   F fly   M map   F1 debug   F11 fullscreen");
         });

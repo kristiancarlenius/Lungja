@@ -422,7 +422,7 @@ mod tests {
         let people: Vec<_> = sim.snapshot_near(false).entities.into_iter().filter(|e| matches!(e.kind, EntityKind::Person(_))).collect();
         assert!(people.len() >= 8, "only {} people in town", people.len());
         let p = people[0];
-        client.send(ClientMsg::PlayerState { pos: p.pos + DVec3::new(1.5, 0.0, 0.0), yaw: 0.0, pitch: 0.0, sprint: false, view_tick: 0.0 });
+        client.send(ClientMsg::PlayerState { pos: p.pos + DVec3::new(1.5, 0.0, 0.0), yaw: 0.0, pitch: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
         client.send(ClientMsg::Talk { entity: p.id });
         pump(&mut sim, &mut server);
         let Some(TalkEvent::Opened { opinion, memories, .. }) = talk_events(&mut sim).pop() else { panic!("not opened") };

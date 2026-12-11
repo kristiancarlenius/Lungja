@@ -29,8 +29,63 @@ impl Default for Attributes {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Skills {
+    #[serde(with = "padded")]
     level: [u8; Skill::COUNT],
+    #[serde(with = "padded")]
     xp: [f32; Skill::COUNT],
+}
+
+/// Skill arrays read from saves made before a skill was added: shorter, padded with the defaults (the start level,
+/// no practice).
+mod padded {
+    use serde::de::{Deserializer, SeqAccess, Visitor};
+    use serde::ser::{SerializeTuple, Serializer};
+
+    use super::{START_SKILL, Skill};
+
+    pub trait Pad: Copy + serde::Serialize + for<'de> serde::Deserialize<'de> {
+        fn pad() -> Self;
+    }
+    impl Pad for u8 {
+        fn pad() -> Self {
+            START_SKILL
+        }
+    }
+    impl Pad for f32 {
+        fn pad() -> Self {
+            0.0
+        }
+    }
+
+    pub fn serialize<S: Serializer, T: Pad>(v: &[T; Skill::COUNT], s: S) -> Result<S::Ok, S::Error> {
+        let mut t = s.serialize_tuple(Skill::COUNT)?;
+        for x in v {
+            t.serialize_element(x)?;
+        }
+        t.end()
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Pad>(d: D) -> Result<[T; Skill::COUNT], D::Error> {
+        struct V<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Pad> Visitor<'de> for V<T> {
+            type Value = [T; Skill::COUNT];
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                write!(f, "up to {} skill values", Skill::COUNT)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut out = [T::pad(); Skill::COUNT];
+                let mut k = 0;
+                while let Some(x) = seq.next_element::<T>()? {
+                    if k < Skill::COUNT {
+                        out[k] = x;
+                    }
+                    k += 1;
+                }
+                Ok(out)
+            }
+        }
+        d.deserialize_tuple(Skill::COUNT, V(std::marker::PhantomData))
+    }
 }
 
 impl Default for Skills {
@@ -135,5 +190,20 @@ mod tests {
         let helm = get(find("steel_helm").unwrap()).unwrap();
         assert!(!can_use(helm, &s, 1));
         assert!(can_use(helm, &s, 5));
+    }
+}
+
+#[cfg(test)]
+mod padding_tests {
+    use super::*;
+
+    #[test]
+    fn saves_from_before_a_skill_was_added_still_load() {
+        let old = format!("(level: ({}), xp: ({}))", vec!["30"; 17].join(", "), vec!["1.5"; 17].join(", "));
+        let s: Skills = ron::from_str(&old).expect("an old save's skills load");
+        assert_eq!(s.level(Skill::Destruction), 30);
+        assert_eq!(s.level(Skill::Sneak), START_SKILL);
+        let again: Skills = ron::from_str(&ron::to_string(&s).unwrap()).unwrap();
+        assert_eq!(again, s);
     }
 }

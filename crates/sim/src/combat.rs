@@ -4,6 +4,12 @@ use net::{ClientId, CreatureKind, EntityKind, GameEvent, Hitbox, PlayerStatus, P
 
 use crate::ai::Creature;
 use crate::items::{self, Hands, ItemDef, ItemId, ItemKind, LEFT, Loadouts, Missile, RIGHT, Skill, Spell, Worn};
+use net::BurstKind;
+
+/// Seconds between the damage pulses of a Fire Cast.
+const FIRE_PULSE: f32 = 0.2;
+/// Practice for a blow struck on a creature that never knew you were there.
+const SNEAK_ATTACK_PRACTICE: f32 = 6.0;
 use crate::stats::{self, Attributes, Skills};
 use crate::moves::{Melee, step_damage};
 use crate::world::{NetId, Sim, Transform};
@@ -94,6 +100,8 @@ pub(crate) struct Fighter {
     /// Ticks between the host's present and what this client sees, used to rewind targets.
     pub view_lag: f64,
     pub vel: DVec3,
+    /// Crouched: slower, lower and much harder to notice (see the Sneak skill).
+    pub crouch: bool,
 }
 
 pub fn aim(yaw: f32, pitch: f32) -> DVec3 {
@@ -139,6 +147,7 @@ impl Fighter {
             dodge: 0.0,
             view_lag: 2.0,
             vel: DVec3::ZERO,
+            crouch: false,
         }
     }
 
@@ -214,6 +223,7 @@ impl Fighter {
             mana_regen: self.attr.magic_regen,
             skills: self.skills.levels(),
             skill_progress: self.skills.progresses(),
+            seen: false,
         }
     }
 
@@ -341,6 +351,20 @@ pub(crate) struct Shot {
     pub skill: Option<Skill>,
 }
 
+/// Whether a projectile drops as it flies: arrows, bolts, darts and stones.
+fn falls(kind: ProjectileKind) -> bool {
+    physical(kind) || kind == ProjectileKind::Stone
+}
+
+/// Fireballs and meteors burst where they hit, rather than hurting only what they hit.
+fn bursts(kind: ProjectileKind) -> Option<(BurstKind, f32)> {
+    match kind {
+        ProjectileKind::Fireball => Some((BurstKind::Fire, Spell::Fireball.burst())),
+        ProjectileKind::Meteor => Some((BurstKind::Meteor, Spell::Meteor.burst())),
+        _ => None,
+    }
+}
+
 /// Arrows, bolts and darts fall and stick in things; spells do not.
 fn physical(kind: ProjectileKind) -> bool {
     matches!(kind, ProjectileKind::Arrow | ProjectileKind::Bolt | ProjectileKind::Dart)
@@ -446,6 +470,9 @@ impl Sim {
     fn step_fighters(&mut self, dt: f32) {
         let mut swings: Vec<Swing> = Vec::new();
         let mut shots: Vec<Shot> = Vec::new();
+        // Fire Casts burning this tick: (caster, eye, aim, damage, skill); Meteors called: and the caster's level.
+        let mut flames: Vec<(Entity, DVec3, DVec3, f32, Option<Skill>)> = Vec::new();
+        let mut meteors: Vec<(Entity, DVec3, DVec3, f32, Option<Skill>, u32)> = Vec::new();
         let mut respawned: Vec<(ClientId, Entity)> = Vec::new();
 
         for (e, t, f) in self.world.query_mut::<(Entity, &Transform, &mut Fighter)>() {
@@ -552,16 +579,48 @@ impl Sim {
                                     f.train(def.skill, healed * PRACTICE);
                                 }
                             }
-                            Spell::Firebolt | Spell::Frostbite | Spell::Fear => {
+                            Spell::FireCast => {
+                                // A jet of flame while held, paid by the second; the damage lands in pulses.
+                                if h.held && f.mana > 0.0 {
+                                    f.mana = (f.mana - mana * dt).max(0.0);
+                                    h.draw += dt;
+                                    while h.draw >= FIRE_PULSE {
+                                        h.draw -= FIRE_PULSE;
+                                        flames.push((e, eye, fwd, def.damage() * power * FIRE_PULSE, def.skill));
+                                    }
+                                } else {
+                                    h.draw = 0.0;
+                                }
+                            }
+                            Spell::Meteor => {
+                                // Aimed at the ground while held, called down when let go.
+                                if h.released && h.cooldown <= 0.0 && f.mana >= mana {
+                                    f.mana -= mana;
+                                    h.cooldown = cooldown;
+                                    meteors.push((e, eye, fwd, def.damage() * power, def.skill, f.level));
+                                }
+                            }
+                            Spell::Fireball | Spell::IceCone | Spell::Fear | Spell::Stones => {
                                 if h.held && h.cooldown <= 0.0 && f.mana >= mana {
                                     f.mana -= mana;
                                     h.cooldown = cooldown;
-                                    let (kind, speed) = match spell {
-                                        Spell::Firebolt => (ProjectileKind::Firebolt, 34.0),
-                                        Spell::Frostbite => (ProjectileKind::Frost, 42.0),
-                                        _ => (ProjectileKind::Fear, 30.0),
-                                    };
-                                    shots.push(Shot { kind, from: eye + fwd * 0.6, vel: fwd * speed, damage: def.damage() * power, owner: e, level: f.level, hostile: false, skill: def.skill });
+                                    let shot = |kind, dir: DVec3, speed: f64, damage: f32| Shot { kind, from: eye + fwd * 0.6, vel: dir * speed, damage, owner: e, level: f.level, hostile: false, skill: def.skill };
+                                    match spell {
+                                        Spell::Stones => {
+                                            // A spray in a tight cone: a spiral of directions, so it spreads evenly.
+                                            let right = DVec3::new(-fwd.z, 0.0, fwd.x).normalize_or(DVec3::X);
+                                            let up = right.cross(fwd);
+                                            for k in 0..items::STONES {
+                                                let a = k as f64 * 2.4;
+                                                let r = 0.075 * ((k as f64 + 0.5) / items::STONES as f64).sqrt();
+                                                let dir = (fwd + right * a.cos() * r + up * a.sin() * r).normalize();
+                                                shots.push(shot(ProjectileKind::Stone, dir, 50.0, def.damage() * power / items::STONES as f32));
+                                            }
+                                        }
+                                        Spell::Fireball => shots.push(shot(ProjectileKind::Fireball, fwd, 30.0, def.damage() * power)),
+                                        Spell::IceCone => shots.push(shot(ProjectileKind::IceCone, fwd, 34.0, def.damage() * power)),
+                                        _ => shots.push(shot(ProjectileKind::Fear, fwd, 30.0, def.damage() * power)),
+                                    }
                                 }
                             }
                         },
@@ -579,6 +638,12 @@ impl Sim {
         }
         for s in shots {
             self.spawn_shot(s);
+        }
+        for (attacker, eye, fwd, damage, skill) in flames {
+            self.fire_cast(attacker, eye, fwd, damage, skill);
+        }
+        for (owner, eye, fwd, damage, skill, level) in meteors {
+            self.call_meteor(owner, eye, fwd, damage, skill, level);
         }
 
         for (client, e) in respawned {
@@ -656,7 +721,7 @@ impl Sim {
 
     /// Applies a player's hit to a creature and reports it back to the attacker.
     pub(crate) fn hit_creature(&mut self, target: Entity, hit: HitInfo, attacker: Entity, head_mult: f32) {
-        let Some((client, level)) = self.world.get::<&Fighter>(attacker).ok().map(|f| (f.client, f.level)) else { return };
+        let Some((client, level, crouch, sneak)) = self.world.get::<&Fighter>(attacker).ok().map(|f| (f.client, f.level, f.crouch, f.skills.level(Skill::Sneak))) else { return };
         let target_id = self.world.get::<&NetId>(target).map(|n| n.0).unwrap_or(0);
         let Ok((t, c)) = self.world.query_one_mut::<(&mut Transform, &mut Creature)>(target) else { return };
         if c.dead.is_some() {
@@ -670,6 +735,11 @@ impl Sim {
         let staggered = c.staggered();
         if staggered {
             dmg *= STAGGER_BONUS;
+        }
+        // A sneak attack: crouched, on a creature that has not noticed you. Better with the Sneak skill.
+        let sneak_attack = crouch && c.target.is_none();
+        if sneak_attack {
+            dmg *= 2.0 + 0.5 * sneak as f32 / 100.0;
         }
         let to_attacker = (hit.from - t.pos).with_y(0.0).normalize_or_zero();
         let blocked = c.guarding && !hit.head && c.facing().dot(to_attacker) > 0.3;
@@ -690,8 +760,11 @@ impl Sim {
         self.alert(at, attacker);
         if let Ok(mut f) = self.world.get::<&mut Fighter>(attacker) {
             f.train(hit.skill, if hit.fear > 0.0 { SPELL_PRACTICE } else { dmg * PRACTICE });
+            if sneak_attack {
+                f.train(Some(Skill::Sneak), SNEAK_ATTACK_PRACTICE);
+            }
         }
-        self.outbox.push((client, ServerMsg::Event(GameEvent::Hit { target: target_id, damage: dmg, head: hit.head, kill: killed, blocked, stagger })));
+        self.outbox.push((client, ServerMsg::Event(GameEvent::Hit { target: target_id, damage: dmg, head: hit.head, kill: killed, blocked, stagger, sneak: sneak_attack })));
         if killed && xp > 0 {
             self.reward(attacker, kill_xp(xp, enemy_level, level));
         }
@@ -751,6 +824,7 @@ impl Sim {
         let mut creature_hits: Vec<(Entity, HitInfo, Entity)> = Vec::new();
         let mut player_hits: Vec<(Entity, f32, Entity, DVec3, u32)> = Vec::new();
         let mut gone: Vec<Entity> = Vec::new();
+        let mut burst_at: Vec<(DVec3, BurstKind, f32, f32, Option<Skill>, Entity)> = Vec::new();
         let map = self.map.clone();
         let colliders = self.colliders.clone();
         let colliders = colliders.as_ref();
@@ -768,9 +842,15 @@ impl Sim {
                 gone.push(e);
                 continue;
             }
-            let pad = if physical(p.kind) { 0.04 } else { 0.15 };
+            let pad = match p.kind {
+                ProjectileKind::IceCone => 0.3,
+                ProjectileKind::Meteor => 0.8,
+                ProjectileKind::Fireball => 0.25,
+                k if physical(k) || k == ProjectileKind::Stone => 0.04,
+                _ => 0.15,
+            };
             'sub: for _ in 0..SUBSTEPS {
-                if physical(p.kind) {
+                if falls(p.kind) {
                     p.vel.y -= ARROW_GRAVITY * h;
                 }
                 let from = t.pos;
@@ -809,13 +889,18 @@ impl Sim {
                 }
                 if let Some((d, creature, target, head)) = best {
                     t.pos = from + dir * d;
+                    if let Some((kind, radius)) = bursts(p.kind) {
+                        burst_at.push((t.pos, kind, radius, p.damage, p.skill, p.owner));
+                        gone.push(e);
+                        break 'sub;
+                    }
                     match creature {
                         Some(ce) => creature_hits.push((
                             ce,
                             if p.kind == ProjectileKind::Fear {
                                 HitInfo { damage: 0.0, skill: p.skill, fear: p.damage, head: false, finisher: false, slow: false, from: from - dir * 5.0 }
                             } else {
-                                HitInfo { damage: p.damage, skill: p.skill, fear: 0.0, head, finisher: false, slow: p.kind == ProjectileKind::Frost, from: from - dir * 5.0 }
+                                HitInfo { damage: p.damage, skill: p.skill, fear: 0.0, head, finisher: false, slow: matches!(p.kind, ProjectileKind::Frost | ProjectileKind::IceCone), from: from - dir * 5.0 }
                             },
                             p.owner,
                         )),
@@ -826,7 +911,11 @@ impl Sim {
                 }
                 let in_water = map.water_at(t.pos.x, t.pos.z).is_some_and(|w| t.pos.y < w as f64) && !colliders.underground(t.pos);
                 if t.pos.y < colliders.terrain(&map, t.pos) || colliders.blocks(t.pos) || in_water {
-                    if physical(p.kind) && !in_water {
+                    if let Some((kind, radius)) = bursts(p.kind) {
+                        // Burst just above what it struck, so the blast is not inside the ground.
+                        burst_at.push((from, kind, radius, p.damage, p.skill, p.owner));
+                        gone.push(e);
+                    } else if physical(p.kind) && !in_water {
                         p.stuck = true;
                         p.life = 0.0;
                     } else {
@@ -849,5 +938,102 @@ impl Sim {
         for e in gone {
             let _ = self.world.despawn(e);
         }
+        for (at, kind, radius, damage, skill, owner) in burst_at {
+            self.burst(at, kind, radius, damage, skill, owner);
+        }
+    }
+
+    /// Creatures that can be hurt, with their place, turn and kind.
+    fn targets(&mut self) -> Vec<(Entity, DVec3, Quat, CreatureKind)> {
+        self.world
+            .query_mut::<(Entity, &Transform, &Creature)>()
+            .into_iter()
+            .filter(|(_, _, c)| c.dead.is_none() && !c.spawn.ally)
+            .map(|(e, t, c)| (e, t.pos, t.rot, c.kind))
+            .collect()
+    }
+
+    /// A burst: everything within `radius` takes `damage`, down to 40% at the edge; everyone near sees it.
+    pub(crate) fn burst(&mut self, at: DVec3, kind: BurstKind, radius: f32, damage: f32, skill: Option<Skill>, owner: Entity) {
+        let r = radius as f64;
+        let mut hit = Vec::new();
+        for (e, pos, rot, ck) in self.targets() {
+            if pos.distance(at) > r + ck.extent() + 1.0 {
+                continue;
+            }
+            let near = world_boxes(ck, pos, rot).map(|(c, rr, _)| (c.distance(at) - rr).max(0.0)).fold(f64::MAX, f64::min);
+            if near < r {
+                hit.push((e, near));
+            }
+        }
+        for (e, d) in hit {
+            let falloff = 1.0 - 0.6 * (d / r) as f32;
+            let info = HitInfo { damage: damage * falloff, skill, fear: 0.0, head: false, finisher: kind == BurstKind::Meteor, slow: false, from: at };
+            self.hit_creature(e, info, owner, 1.0);
+        }
+        let clients: Vec<ClientId> = self.world.query_mut::<(&Transform, &Fighter)>().into_iter().filter(|(t, _)| t.pos.distance(at) < 400.0).map(|(_, f)| f.client).collect();
+        for c in clients {
+            self.outbox.push((c, ServerMsg::Burst { kind, at, radius }));
+        }
+    }
+
+    /// One pulse of a Fire Cast: everything in the cone in front of the caster, in reach and in sight, burns.
+    fn fire_cast(&mut self, attacker: Entity, eye: DVec3, fwd: DVec3, damage: f32, skill: Option<Skill>) {
+        let map = self.map.clone();
+        let colliders = self.colliders.clone();
+        let reach = items::FIRE_CAST_REACH;
+        let mut hit = Vec::new();
+        for (e, pos, rot, ck) in self.targets() {
+            if pos.distance(eye) > reach + ck.extent() + 1.0 {
+                continue;
+            }
+            let caught = world_boxes(ck, pos, rot).any(|(c, r, _)| {
+                let d = c - eye;
+                let along = d.dot(fwd);
+                let across = (d - fwd * along).length();
+                along > 0.0 && along < reach + r && across < along * items::FIRE_CAST_CONE.tan() + r + 0.3 && colliders.trace(&map, eye, c, 0.4).is_none()
+            });
+            if caught {
+                hit.push(e);
+            }
+        }
+        for e in hit {
+            let info = HitInfo { damage, skill, fear: 0.0, head: false, finisher: false, slow: false, from: eye };
+            self.hit_creature(e, info, attacker, 1.0);
+        }
+    }
+
+    /// Calls a Meteor down where the caster aims: on the ground (or floor) in reach, falling from high in the sky,
+    /// or indoors from just under the ceiling.
+    fn call_meteor(&mut self, owner: Entity, eye: DVec3, fwd: DVec3, damage: f32, skill: Option<Skill>, level: u32) {
+        let target = meteor_target(&self.map, &self.colliders, eye, fwd);
+        let (from, speed) = meteor_origin(&self.colliders, eye, target);
+        let vel = (target - from).normalize_or(DVec3::NEG_Y) * speed;
+        self.spawn_shot(Shot { kind: ProjectileKind::Meteor, from, vel, damage, owner, level, hostile: false, skill });
+    }
+}
+
+/// Where a Meteor aimed from `eye` along `fwd` lands: the first ground, floor or wall in reach, or the ground under
+/// the end of its reach.
+pub fn meteor_target(map: &worldgen::WorldMap, colliders: &crate::physics::Colliders, eye: DVec3, fwd: DVec3) -> DVec3 {
+    let far = eye + fwd * items::METEOR_REACH;
+    match colliders.trace(map, eye, far, 0.5) {
+        Some(t) => eye.lerp(far, t) - fwd * 0.3,
+        None => DVec3::new(far.x, colliders.terrain(map, far).max(map.height_at(far.x, far.z) as f64), far.z),
+    }
+}
+
+/// Where a Meteor starts and how fast it falls: high in the sky beyond the target, so it comes in on a slant the
+/// caster can watch; under a roof or in a dungeon, just below the ceiling, and slower.
+pub fn meteor_origin(colliders: &crate::physics::Colliders, eye: DVec3, target: DVec3) -> (DVec3, f64) {
+    let beyond = (target - eye).with_y(0.0).normalize_or_zero();
+    let up = target + DVec3::Y * 0.5;
+    let sky = up + DVec3::Y * 60.0 + beyond * 30.0;
+    match colliders.ceiling(up, 60.0) {
+        Some(c) => {
+            let room = (c - up.y - 1.2).max(1.5);
+            (up + DVec3::Y * room + beyond * (room * 0.3).min(4.0), 20.0)
+        }
+        None => (sky, 60.0),
     }
 }

@@ -506,6 +506,32 @@ pub fn banner(ctx: &egui::Context, text: &str, t: f32) {
     theme::shadowed(&p, r.center() - Vec2::new(0.0, 140.0), Align2::CENTER_CENTER, text, theme::title_font(42.0), BRASS.gamma_multiply(a));
 }
 
+/// While crouched: an eye under the place name, shut and brass while nothing has noticed you, open and red once
+/// something has.
+pub fn sneak_eye(ctx: &egui::Context, seen: bool) {
+    let p = painter(ctx, "sneak eye");
+    let c = Pos2::new(ctx.content_rect().center().x, 82.0);
+    let (w, h) = (30.0, if seen { 13.0 } else { 3.0 });
+    let lid = |sign: f32| -> Vec<Pos2> { (0..=16).map(|k| { let t = k as f32 / 16.0 * 2.0 - 1.0; c + Vec2::new(t * w, sign * h * (1.0 - t * t)) }).collect() };
+    let ink = if seen { OXBLOOD } else { BRASS };
+    let mut outline = lid(-1.0);
+    outline.extend(lid(1.0).into_iter().rev());
+    p.add(egui::Shape::convex_polygon(outline.clone(), Color32::from_rgba_unmultiplied(20, 12, 6, 150), Stroke::NONE));
+    if seen {
+        p.circle_filled(c, 9.0, OXBLOOD);
+        p.circle_filled(c, 4.0, Color32::from_rgb(20, 8, 4));
+    }
+    p.add(egui::Shape::line(lid(-1.0), Stroke::new(2.5, ink)));
+    p.add(egui::Shape::line(lid(1.0), Stroke::new(2.5, ink)));
+    if !seen {
+        for k in [-0.6f32, -0.2, 0.2, 0.6] {
+            let x = c.x + k * w;
+            p.line_segment([Pos2::new(x, c.y + 2.0), Pos2::new(x + k * 3.0, c.y + 7.0)], Stroke::new(1.5, ink));
+        }
+    }
+    theme::shadowed(&p, c + Vec2::new(0.0, 18.0), Align2::CENTER_TOP, if seen { "Seen" } else { "Hidden" }, theme::heading_font(15.0), if seen { Color32::from_rgb(240, 120, 100) } else { LIGHT });
+}
+
 pub fn hurt(ctx: &egui::Context, amount: f32) {
     if amount <= 0.0 {
         return;
@@ -539,7 +565,10 @@ pub fn describe(d: &ItemDef) -> String {
         ItemKind::Shooter { reload, .. } => format!("{:.0} dmg  reload {:.1} s", d.damage(), reload),
         ItemKind::Spell { spell: Spell::Heal, .. } => format!("{:.0} health/s", d.damage()),
         ItemKind::Spell { spell: Spell::Fear, .. } => format!("flee {:.0} s", d.damage()),
-        ItemKind::Spell { .. } => format!("{:.0} dmg", d.damage()),
+        ItemKind::Spell { spell: Spell::FireCast, .. } => format!("{:.0} dmg/s  {:.0} m", d.damage(), items::FIRE_CAST_REACH),
+        ItemKind::Spell { spell: Spell::Stones, .. } => format!("{} x {:.0} dmg", items::STONES, d.damage() / items::STONES as f32),
+        ItemKind::Spell { spell: spell @ (Spell::Fireball | Spell::Meteor), .. } => format!("{:.0} dmg  {:.0} m burst", d.damage(), spell.burst()),
+        ItemKind::Spell { spell: Spell::IceCone, .. } => format!("{:.0} dmg, slows", d.damage()),
         ItemKind::Shield { .. } => format!("blocks {:.0}%", d.block().unwrap_or(0.0) * 100.0),
         ItemKind::Armor { .. } => format!("armor {:.0}", d.armor().map_or(0.0, |a| a.1)),
     }

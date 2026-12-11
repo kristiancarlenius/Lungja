@@ -249,6 +249,8 @@ pub(crate) struct Creature {
     pub stats: Stats,
     /// Its death has been counted for quests.
     pub fallen: bool,
+    /// Seconds a sneaking target has been out of reach; at four it is lost.
+    pub lost: f32,
 }
 
 impl Creature {
@@ -281,6 +283,7 @@ impl Creature {
             burrowed: spawn.kind == CreatureKind::Serpent,
             stats: s,
             fallen: false,
+            lost: 0.0,
         }
     }
 
@@ -429,7 +432,25 @@ struct Seen {
     entity: Entity,
     pos: DVec3,
     vel: DVec3,
+    /// How noticeable: 1 walking, more sprinting, much less crouched (less still with the Sneak skill).
+    hide: f32,
 }
+
+/// How noticeable a player is, as a share of a creature's waking distance.
+fn noticeable(f: &crate::combat::Fighter) -> f32 {
+    if f.crouch {
+        let skill = f.skills.level(crate::items::Skill::Sneak) as f32 / 100.0;
+        let still = if f.vel.length() < 0.3 { 0.8 } else { 1.0 };
+        ((0.55 - 0.4 * skill) * still).max(0.1)
+    } else if f.sprint {
+        1.25
+    } else {
+        1.0
+    }
+}
+
+/// Practice for each second spent crouched within reach of a creature that has not noticed you.
+const SNEAK_PRACTICE: f32 = 0.6;
 
 /// The bestiary (LUNGJA_GALLERY=bestiary): every kind of creature lined up for review, in rows going away from the
 /// spawn: (row, kind, where, facing). Row 0 beasts, row 1 trolls and dragons, rows 2 to 4 the races' warriors, mages
@@ -707,7 +728,7 @@ impl Sim {
             .query_mut::<(Entity, &Transform, &Fighter)>()
             .into_iter()
             .filter(|(_, _, f)| f.dead.is_none())
-            .map(|(e, t, f)| Seen { entity: e, pos: t.pos, vel: f.vel })
+            .map(|(e, t, f)| Seen { entity: e, pos: t.pos, vel: f.vel, hide: noticeable(f) })
             .collect();
         // Battles: each side's soldiers look for the other side; the enemy army also goes for players.
         let mut armies: std::collections::HashMap<u32, (Vec<Seen>, Vec<Seen>)> = std::collections::HashMap::new();
@@ -716,7 +737,7 @@ impl Sim {
                 && c.dead.is_none()
             {
                 let sides = armies.entry(q).or_insert_with(|| (Vec::new(), players.clone()));
-                let seen = Seen { entity: e, pos: t.pos, vel: DVec3::ZERO };
+                let seen = Seen { entity: e, pos: t.pos, vel: DVec3::ZERO, hide: 1.0 };
                 if c.spawn.ally {
                     sides.1.push(seen)
                 } else {
@@ -733,6 +754,7 @@ impl Sim {
         let mut shots: Vec<Shot> = Vec::new();
         let mut despawn: Vec<(Entity, Spawn)> = Vec::new();
         let mut alerts: Vec<(DVec3, Entity)> = Vec::new();
+        let mut sneakers: std::collections::HashSet<Entity> = std::collections::HashSet::new();
         let mut fallen: Vec<(Group, bool)> = Vec::new();
         let rng = &mut self.rng;
 
@@ -804,11 +826,23 @@ impl Sim {
                 c.target = None;
                 c.ai = Ai::Chase;
             }
+            // How far this creature notices someone: shorter for the sneaking, shorter still behind its back.
+            let (facing, here) = (c.facing(), t.pos);
+            let notices = |p: &Seen| {
+                let behind = p.hide < 1.0 && facing.dot((p.pos - here).with_y(0.0).normalize_or_zero()) < 0.0;
+                wake * p.hide as f64 * if behind { 0.7 } else { 1.0 }
+            };
             if c.target.is_none() {
                 let found = pool
                     .iter()
-                    .filter(|p| valid(p) && p.pos.distance(t.pos) < wake && (dungeon.is_none() || sees(eye, p.pos + DVec3::Y * 1.5)))
+                    .filter(|p| valid(p) && p.pos.distance(t.pos) < notices(p) && ((dungeon.is_none() && p.hide >= 1.0) || sees(eye, p.pos + DVec3::Y * 1.0)))
                     .min_by(|a, b| a.pos.distance(t.pos).total_cmp(&b.pos.distance(t.pos)));
+                // Crouched near and unnoticed: practice.
+                if found.is_none() && soldier.is_none() {
+                    for p in pool.iter().filter(|p| p.hide < 1.0 && valid(p) && p.pos.distance(t.pos) < wake) {
+                        sneakers.insert(p.entity);
+                    }
+                }
                 if let Some(p) = found {
                     c.target = Some(p.entity);
                     c.awake = true;
@@ -818,6 +852,18 @@ impl Sim {
                         alerts.push((t.pos, p.entity));
                     }
                 }
+            }
+            // A sneaking player who slips well out of reach and stays there is lost.
+            match c.target.and_then(|te| pool.iter().find(|p| p.entity == te)) {
+                Some(p) if p.hide < 1.0 && c.since_hit > 3.0 && p.pos.distance(t.pos) > notices(p) * 1.8 => {
+                    c.lost += dt;
+                    if c.lost > 4.0 {
+                        c.target = None;
+                        c.ai = Ai::Chase;
+                        c.lost = 0.0;
+                    }
+                }
+                _ => c.lost = 0.0,
             }
             if c.target.is_none() && c.since_hit > 6.0 {
                 c.health = (c.health + st.health * 0.1 * dt).min(st.health);
@@ -1051,6 +1097,11 @@ impl Sim {
         }
 
         self.separate();
+        for e in sneakers {
+            if let Ok(mut f) = self.world.get::<&mut crate::combat::Fighter>(e) {
+                f.train(Some(crate::items::Skill::Sneak), SNEAK_PRACTICE * dt);
+            }
+        }
         for (at, who) in alerts {
             self.alert(at, who);
         }

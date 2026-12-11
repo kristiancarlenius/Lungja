@@ -87,6 +87,26 @@ impl Meshes {
         add(EntityKind::Projectile(ProjectileKind::Spark), MeshData::icosphere(0.09, rgb(0xff9af0)).glowing());
         add(EntityKind::Projectile(ProjectileKind::Firebolt), MeshData::icosphere(0.2, rgb(0xff8a2a)).glowing());
         add(EntityKind::Projectile(ProjectileKind::Frost), MeshData::icosphere(0.15, rgb(0x9ae6ff)).scaled(Vec3::new(1.0, 1.0, 2.2)).glowing());
+        add(EntityKind::Projectile(ProjectileKind::Fireball), {
+            let mut m = MeshData::icosphere(0.34, rgb(0xff7a20)).glowing();
+            m.append(&MeshData::icosphere(0.2, rgb(0xfff0a0)).glowing());
+            m
+        });
+        add(EntityKind::Projectile(ProjectileKind::IceCone), {
+            // A long cone of ice, point first (+z), with a pale core.
+            let mut m = MeshData::default();
+            let cone = MeshData::frustum(8, 0.26, 0.0, 1.3, rgb(0xa8e4ff));
+            m.append_transformed(&cone, engine::glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), 1.0, Vec3::new(0.0, 0.0, -0.65), Vec3::ONE);
+            let core = MeshData::frustum(6, 0.12, 0.0, 1.0, rgb(0xeaf8ff));
+            m.append_transformed(&core, engine::glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), 1.0, Vec3::new(0.0, 0.0, -0.45), Vec3::ONE);
+            m.glowing()
+        });
+        add(EntityKind::Projectile(ProjectileKind::Stone), MeshData::icosphere(0.075, rgb(0x6e665c)).scaled(Vec3::new(1.0, 0.8, 1.2)));
+        add(EntityKind::Projectile(ProjectileKind::Meteor), {
+            let mut m = MeshData::icosphere(0.95, rgb(0xff5a18)).glowing();
+            m.append(&MeshData::icosphere(0.7, rgb(0xffd070)).glowing());
+            m
+        });
         add(EntityKind::Prop(PropKind::Crate), crate_box());
         add(EntityKind::Prop(PropKind::Pillar), pillar());
         add(EntityKind::Prop(PropKind::Pine), pine());
