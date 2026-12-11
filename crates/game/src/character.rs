@@ -380,6 +380,9 @@ impl Model {
     }
 }
 
+/// The idle clips people and monsters stand in (creatures.rs), which their hitboxes are fitted to.
+pub const FIT_CLIPS: [&str; 3] = ["Idle", "2H_Melee_Idle", "Unarmed_Idle"];
+
 pub struct Library {
     pub models: HashMap<String, Model>,
     pub items: HashMap<String, Item>,
@@ -387,8 +390,9 @@ pub struct Library {
     pub weapons: HashMap<String, MeshId>,
     /// First person arms by race and side (`("human", "r")`), in their hand slot's frame, like the weapons.
     pub arms: HashMap<(String, String), MeshId>,
-    /// Hitboxes fitted to each people model standing idle, in the model's own units, with its height.
-    pub fits: HashMap<String, (Vec<net::Hitbox>, f32)>,
+    /// Hitboxes fitted to each people model standing in each of the idle clips the game uses (`FIT_CLIPS`), keyed by
+    /// (model, clip), in the model's own units, with the model's height.
+    pub fits: HashMap<(String, String), (Vec<net::Hitbox>, f32)>,
 }
 
 /// What a swatch of the models' palette is made of, from its color: skin tones, grey and pale metal, dark browns and
@@ -523,10 +527,12 @@ impl Library {
                 head,
                 retarget: Some(p.retarget),
             };
-            let globals = model.globals(&Animator::new("Idle"));
-            let joints: Vec<Mat4> = model.rig.joints.iter().zip(&model.rig.inverse_bind).map(|(&j, ib)| globals[j] * *ib).collect();
             let names: Vec<String> = model.rig.joints.iter().map(|&j| model.rig.names[j].clone()).collect();
-            self.fits.insert(name.clone(), (crate::hitfit::fit(&p.mesh, &joints, &names, 1.0), model.height));
+            for clip in FIT_CLIPS {
+                let globals = model.globals(&Animator::new(clip));
+                let joints: Vec<Mat4> = model.rig.joints.iter().zip(&model.rig.inverse_bind).map(|(&j, ib)| globals[j] * *ib).collect();
+                self.fits.insert((name.clone(), clip.to_string()), (crate::hitfit::fit(&p.mesh, &joints, &names, 1.0), model.height));
+            }
             self.models.insert(name, model);
         }
         for (name, mut m) in weapons {

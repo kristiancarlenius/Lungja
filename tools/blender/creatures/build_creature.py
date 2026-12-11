@@ -253,6 +253,8 @@ def skin(objects, bones, segments, blend=0.05, keep=None):
     bpy.ops.object.mode_set(mode="OBJECT")
     segs = {k: [(V(a), V(b)) for a, b in v] for k, v in segments.items()}
     for ob in objects:
+        if ob.get("custom"):
+            continue
         for name, _, _ in bones:
             ob.vertex_groups.new(name=name)
         fixed = ob.get("bone")
@@ -862,6 +864,183 @@ def serpent():
     preview(body, 5.0)
 
 
+# --- pixie ---------------------------------------------------------------------------------------------------------
+
+PIXIE_CENTER = (0.0, 1.55, 0.0)
+
+
+def wing(name, root, length, width, bone, seed):
+    """An insect wing along +x from `root` (puppet): a long rounded membrane, two sided, with darker veins."""
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    nu, nv = 14, 6
+    rows = []
+    for i in range(nu + 1):
+        u = i / nu
+        # Narrow at the root, widest past the middle, rounded tip.
+        half = width * math.sin(math.pi * min(1.0, u * 1.05)) ** 0.7 * (0.35 + 0.65 * u ** 0.5)
+        sweep = -0.25 * width * u * u
+        row = []
+        for j in range(nv + 1):
+            v = j / nv * 2 - 1
+            p = (root[0] + u * length, root[1] + 0.004 * math.sin(u * 3 + v), root[2] + sweep + v * half)
+            row.append(bm.verts.new(V(p)))
+        rows.append(row)
+    for i in range(nu):
+        for j in range(nv):
+            bm.faces.new([rows[i][j], rows[i + 1][j], rows[i + 1][j + 1], rows[i][j + 1]])
+    back = bmesh.ops.duplicate(bm, geom=bm.faces[:])["geom"]
+    bmesh.ops.reverse_faces(bm, faces=[g for g in back if isinstance(g, bmesh.types.BMFace)])
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.new(name, me)
+    scene.collection.objects.link(ob)
+    ob["bone"] = bone
+    ob["material"] = "GLOW"
+    rnd = random.Random(seed)
+    lines = [rnd.uniform(-0.8, 0.8) for _ in range(4)]
+
+    def veins(p, n):
+        u = max(0.0, (p[0] - root[0]) / length)
+        v = (p[2] - root[2]) / max(width, 1e-6)
+        near = min(abs(v - l * (0.3 + 0.7 * u)) for l in lines + [0.0])
+        dark = 1.0 if near < 0.05 else 0.0
+        edge = 1.0 if abs(v) > 0.85 * (0.35 + 0.65 * u ** 0.5) else 0.0
+        c = (0.72, 0.86, 0.95)
+        k = 1.0 - 0.45 * max(dark, edge)
+        return (c[0] * k, c[1] * k, c[2] * k)
+
+    paint(ob, veins)
+    return ob
+
+
+def pixie():
+    """A pixie: a tiny MakeHuman woman (tools/blender/people/pixie_body.json, 45 cm) with her arms lowered, on the
+    puppet's pixie bones (beasts.rs, draw_pixie): body, head (moving with the body, so hitboxes know the head), arm_n
+    and arm_p, and four glowing insect wings."""
+    src = os.environ.get("LUNGJA_PIXIE_BODY", os.path.join(SOURCES, "build", "pixie_body.glb"))
+    bpy.ops.import_scene.gltf(filepath=src)
+    rig = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    # Skin under the suit, found in the rest pose (a ray out along the normal meets the suit): deleted, so it
+    # cannot poke through once the arms are lowered.
+    from mathutils.bvhtree import BVHTree
+    dg = bpy.context.evaluated_depsgraph_get()
+    meshes = [o for o in bpy.data.objects if o.type == "MESH" and o.parent == rig]
+    suits = [o for o in meshes if "suit" in o.name]
+    trees = []
+    for o in suits:
+        me = bpy.data.meshes.new_from_object(o.evaluated_get(dg))
+        me.transform(o.matrix_world)
+        trees.append(BVHTree.FromPolygons([v.co.copy() for v in me.vertices], [list(p.vertices) for p in me.polygons]))
+    covered = set()
+    body_ob = next(o for o in meshes if o.name.endswith(".body"))
+    me = bpy.data.meshes.new_from_object(body_ob.evaluated_get(dg))
+    me.transform(body_ob.matrix_world)
+    for v in me.vertices:
+        n = v.normal
+        if any(t.ray_cast(v.co + n * 1e-5, n, 0.012)[0] is not None for t in trees):
+            covered.add(v.index)
+    print("PIXIE covered skin", len(covered), "of", len(me.vertices))
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="POSE")
+    # Arms down at the sides, a little out from the body: turn each upper arm about the forward axis.
+    for side in ("l", "r"):
+        pb = rig.pose.bones[f"upperarm_{side}"]
+        head = pb.head.copy()
+        out = 1.0 if (rig.matrix_world @ head).x > 0 else -1.0
+        turn = Matrix.Translation(head) @ Matrix.Rotation(math.radians(80) * out, 4, "Y") @ Matrix.Translation(-head)
+        pb.matrix = turn @ pb.matrix
+        bpy.context.view_layer.update()
+        for bone in (f"lowerarm_{side}",):
+            p2 = rig.pose.bones[bone]
+            p2.rotation_mode = "XYZ"
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.context.view_layer.update()
+    shoulders = {}
+    for side in ("l", "r"):
+        h = rig.matrix_world @ rig.pose.bones[f"upperarm_{side}"].head
+        shoulders["p" if h.x > 0 else "n"] = h
+    # The puppet's center (where the body hangs between the wings) is at her waist.
+    lift = PIXIE_CENTER[1] - 0.27
+    arm_groups = {side: {f"{b}_{s}" for b in ("upperarm", "lowerarm", "hand") for s in (side,)} | {f"{f}_0{k}_{side}" for f in ("index", "middle", "ring", "pinky", "thumb") for k in (1, 2, 3)} for side in ("l", "r")}
+    dg = bpy.context.evaluated_depsgraph_get()
+    parts = []
+    for o in [o for o in bpy.data.objects if o.type == "MESH" and o.parent == rig]:
+        names = {g.index: g.name for g in o.vertex_groups}
+        weights = []
+        for v in o.data.vertices:
+            w = {"l": 0.0, "r": 0.0, "head": 0.0}
+            for g in v.groups:
+                n = names.get(g.group)
+                if n == "head":
+                    w["head"] += g.weight
+                for side in ("l", "r"):
+                    if n in arm_groups[side]:
+                        w[side] += g.weight
+            weights.append(w)
+        me = bpy.data.meshes.new_from_object(o.evaluated_get(dg))
+        me.transform(o.matrix_world)
+        me.transform(Matrix.Translation((0, 0, lift)))
+        new = bpy.data.objects.new(o.name + ".pixie", me)
+        scene.collection.objects.link(new)
+        new.data.materials.clear()
+        for m in o.data.materials:
+            if o.name.endswith(".body"):
+                m.name = "mat_SKIN"
+            new.data.materials.append(m)
+        for g in ("body", "head", "arm_n", "arm_p", "wing_n_0", "wing_n_1", "wing_p_0", "wing_p_1"):
+            new.vertex_groups.new(name=g)
+        for i, w in enumerate(weights):
+            # Which side's "l" is depends on where it stands: +x is arm_p.
+            wl, wr = w["l"], w["r"]
+            pl = "arm_p" if shoulders.get("p") is not None and (rig.matrix_world @ rig.pose.bones["upperarm_l"].head).x > 0 else "arm_n"
+            pr = "arm_n" if pl == "arm_p" else "arm_p"
+            arm = min(1.0, wl + wr)
+            head = min(w["head"], 1.0 - arm)
+            if head > 0:
+                new.vertex_groups["head"].add([i], head, "REPLACE")
+            if wl > 0:
+                new.vertex_groups[pl].add([i], min(1.0, wl), "REPLACE")
+            if wr > 0:
+                new.vertex_groups[pr].add([i], min(1.0, wr), "REPLACE")
+            new.vertex_groups["body"].add([i], 1.0 - arm - head, "REPLACE")
+        if o is body_ob and covered:
+            bm = bmesh.new()
+            bm.from_mesh(new.data)
+            bm.verts.ensure_lookup_table()
+            bmesh.ops.delete(bm, geom=[bm.verts[i] for i in covered], context="VERTS")
+            bm.to_mesh(new.data)
+            bm.free()
+        new["custom"] = True
+        new["material"] = None
+        for p in new.data.polygons:
+            p.use_smooth = True
+        parts.append(new)
+    for o in [o for o in bpy.data.objects if o not in parts]:
+        bpy.data.objects.remove(o)
+    keep = {o.name: list(o.data.materials) for o in parts}
+    c = PIXIE_CENTER
+    roots = {}
+    for side, s in (("n", -1), ("p", 1)):
+        for k, (y, length, width) in enumerate(((0.06, 0.2, 0.06), (-0.02, 0.15, 0.045))):
+            root = (c[0] + s * 0.02, c[1] + y, c[2] - 0.05)
+            roots[(side, k)] = root
+            parts.append(wing(f"wing{side}{k}", root, length, width, f"wing_{side}_{k}", hash((side, k)) & 0xffff))
+    sh = {side: (v.x, v.z + lift, -v.y) for side, v in shoulders.items()}
+    print("PIXIE shoulders", {k: tuple(round(x, 4) for x in v) for k, v in sh.items()}, "relative", {k: tuple(round(v[i] - c[i], 4) for i in range(3)) for k, v in sh.items()})
+    # The head turns about the body's pivot: the puppet poses both alike.
+    bones = [("body", c, (c[0], c[1] + 0.2, c[2])), ("head", c, (c[0], c[1] + 0.1, c[2] + 0.05))]
+    for side in ("n", "p"):
+        a = sh[side]
+        bones.append((f"arm_{side}", a, (a[0], a[1] - 0.12, a[2])))
+        for k in (0, 1):
+            r = roots[(side, k)]
+            bones.append((f"wing_{side}_{k}", r, (r[0] + 0.15, r[1], r[2])))
+    rig2, body = skin(parts, bones, {}, keep=keep)
+    export(rig2, body)
+    preview(body, 0.7)
+
+
 BUILDERS = {
     "wolf": lambda: canine(),
     "dire_wolf": lambda: canine(dire=True),
@@ -870,6 +1049,7 @@ BUILDERS = {
     "rat": lambda: rat(),
     "giant_rat": lambda: rat(giant=True),
     "serpent": serpent,
+    "pixie": pixie,
 }
 for _breed in DRAGONS:
     BUILDERS[f"dragon_{_breed}"] = (lambda b: lambda: dragon(b))(_breed)

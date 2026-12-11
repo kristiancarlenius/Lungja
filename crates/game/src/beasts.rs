@@ -635,6 +635,13 @@ impl Puppet<'_> {
     }
 
     /// One body part: the bone `name` of a rigged model, or else the part's own mesh.
+    /// Records a bone only a model has (nothing is drawn for it by the puppet).
+    fn mark(&mut self, name: &str, at: Vec3, rot: Quat) {
+        if let Some(rec) = &mut self.rec {
+            rec.insert(name.to_string(), (at, rot));
+        }
+    }
+
     fn part(&mut self, name: String, mesh: MeshId, at: Vec3, rot: Quat) {
         match &mut self.rec {
             Some(rec) => {
@@ -1003,6 +1010,7 @@ fn draw_pixie(p: &mut Puppet, px: &Pixie, pose: &Pose, time: f32, id: u64, state
     let center = Vec3::new((t * 0.9).sin() * 0.05, 1.55 + (t * 3.0).sin() * 0.06, 0.0);
     let tilt = rx(0.35 * pose.stride - 0.3 * pose.crouch);
     p.part("body".into(), px.body, center, tilt);
+    p.mark("head", center, tilt);
     let flap = (t * 38.0).sin() * 0.7;
     for side in [-1.0f32, 1.0] {
         for (k, (y, spread)) in [(0.06f32, 0.25f32), (-0.02, -0.15)].into_iter().enumerate() {
@@ -1011,7 +1019,8 @@ fn draw_pixie(p: &mut Puppet, px: &Pixie, pose: &Pose, time: f32, id: u64, state
             let w = tilt * base * Quat::from_rotation_y(-0.5 - k as f32 * 0.2) * Quat::from_rotation_z(spread + flap);
             p.part(format!("wing_{}_{k}", if side < 0.0 { "n" } else { "p" }), px.wing, root, w);
         }
-        let shoulder = center + tilt * Vec3::new(side * 0.06, 0.06, 0.0);
+        // Where the model's shoulders are (assets/models/creatures/pixie.glb).
+        let shoulder = center + tilt * Vec3::new(side * 0.044, 0.087, 0.005);
         let casting = state & (FLAG_DRAW | FLAG_ATTACK) != 0;
         let arm = tilt * rx(if casting { -1.5 } else { 0.2 + (t * 2.0).sin() * 0.1 }) * Quat::from_rotation_z(side * 0.3);
         p.part(format!("arm_{}", if side < 0.0 { "n" } else { "p" }), px.arm, shoulder, arm);

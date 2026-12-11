@@ -113,7 +113,8 @@ pub fn fit(mesh: &SkinnedMeshData, joints: &[Mat4], names: &[String], scale: f32
         }
         let (a, b) = (a + axis * (r * 0.6), b - axis * (r * 0.6));
         let span = (b - a).length();
-        let n = ((span / (r * 0.9)).ceil() as usize).max(1);
+        // Spheres a little over a radius apart: the waist between two is still 0.8 of the radius.
+        let n = ((span / (r * 1.2)).ceil() as usize).max(1);
         for k in 0..=n {
             out.push(Hitbox::new(a.lerp(b, k as f32 / n as f32), r, head));
         }

@@ -1,0 +1,105 @@
+{
+ "name": "pixie_body",
+ "height_m": 0.45,
+ "phenotype": {
+  "gender": 0.0,
+  "age": 0.4,
+  "muscle": 0.35,
+  "weight": 0.2,
+  "height": 0.4,
+  "proportions": 1.0,
+  "cupsize": 0.35,
+  "firmness": 0.6,
+  "race": {
+   "caucasian": 0.7,
+   "african": 0.1,
+   "asian": 0.2
+  }
+ },
+ "targets": [
+  {
+   "target": "l-ear-shape-pointed",
+   "value": 1.0
+  },
+  {
+   "target": "r-ear-shape-pointed",
+   "value": 1.0
+  },
+  {
+   "target": "l-ear-scale-vert-incr",
+   "value": 1.0
+  },
+  {
+   "target": "r-ear-scale-vert-incr",
+   "value": 1.0
+  },
+  {
+   "target": "l-ear-rot-backward",
+   "value": 0.6
+  },
+  {
+   "target": "r-ear-rot-backward",
+   "value": 0.6
+  },
+  {
+   "target": "head-oval",
+   "value": 0.6
+  },
+  {
+   "target": "chin-width-decr",
+   "value": 0.5
+  },
+  {
+   "target": "nose-scale-horiz-decr",
+   "value": 0.4
+  },
+  {
+   "target": "l-eye-scale-incr",
+   "value": 0.5
+  },
+  {
+   "target": "r-eye-scale-incr",
+   "value": 0.5
+  },
+  {
+   "target": "neck-scale-vert-incr",
+   "value": 0.3
+  }
+ ],
+ "skin": "young_caucasian_female/young_caucasian_female.mhmat",
+ "skin_tint": {
+  "color": [
+   0.92,
+   0.98,
+   0.9
+  ],
+  "amount": 0.25,
+  "contrast": 1.0
+ },
+ "eyes": "ice",
+ "hair": "bob02/bob02.mhclo",
+ "hair_color": [
+  0.95,
+  0.42,
+  0.72
+ ],
+ "hair_amount": 0.95,
+ "eyebrows": "eyebrow012/eyebrow012.mhclo",
+ "clothes": [
+  "culturalibre_heroine_suit_2/culturalibre_heroine_suit_2.mhclo"
+ ],
+ "textures": {
+  "culturalibre_heroine_suit_2": [
+   {
+    "op": "recolor",
+    "color": [
+     0.4,
+     0.66,
+     0.32
+    ],
+    "amount": 0.85,
+    "contrast": 1.15
+   }
+  ]
+ }
+}

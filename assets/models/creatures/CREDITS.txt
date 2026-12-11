@@ -7,3 +7,8 @@ its tail straightened, rigged and decimated by the build script; its color textu
 wolf, dire_wolf, bear, polar_bear, dragon_* and serpent are modelled by the build script itself (metaball bodies,
 generated horns, claws, teeth and wing membranes) for this project; no third party assets. Their fur, hide and horn
 surfaces are the game's own photo materials (assets/textures/CREDITS.txt).
+
+pixie.glb: a MakeHuman person made with MPFB (tools/blender/people/pixie_body.json): the MakeHuman base mesh and young
+caucasian female skin, bob02 hair, eyebrow012, eyelashes01 and the "heroine suit 2" by culturalibre (recolored green),
+all CC0 from the MakeHuman asset packs. Arms lowered, skin under the suit removed, re-rigged to the pixie's bones and
+given four insect wings by the build script.

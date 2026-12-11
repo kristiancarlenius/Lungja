@@ -503,23 +503,23 @@ impl Creatures {
         for race in Race::ALL {
             // Drawn at the race's height, which `CreatureKind::scale` already is relative to 1.8 m.
             let Some(model) = lib.person(race.name(), false, "warrior") else { continue };
-            let Some((boxes, height)) = lib.fits.get(&model) else { continue };
-            let fitted = scaled(boxes, 1.8 / height.max(0.1));
             for class in Class::ALL {
-                net::fit_hitboxes(CreatureKind::Fighter(race, class), fitted.clone());
+                let idle = fighter_look(race, class).2.idle;
+                let Some((boxes, height)) = lib.fits.get(&(model.clone(), idle.to_string())) else { continue };
+                net::fit_hitboxes(CreatureKind::Fighter(race, class), scaled(boxes, 1.8 / height.max(0.1)));
             }
         }
         let own = [
-            (CreatureKind::Troll(TrollAge::Young), "troll_young"),
-            (CreatureKind::Troll(TrollAge::Teen), "troll_teen"),
-            (CreatureKind::Troll(TrollAge::Adult), "troll_adult"),
-            (CreatureKind::Troll(TrollAge::King), "troll_king"),
-            (CreatureKind::Ghoul, "ghoul"),
-            (CreatureKind::Warden, "seraph_warden"),
+            (CreatureKind::Troll(TrollAge::Young), "troll_young", "Unarmed_Idle"),
+            (CreatureKind::Troll(TrollAge::Teen), "troll_teen", "Unarmed_Idle"),
+            (CreatureKind::Troll(TrollAge::Adult), "troll_adult", "Unarmed_Idle"),
+            (CreatureKind::Troll(TrollAge::King), "troll_king", "2H_Melee_Idle"),
+            (CreatureKind::Ghoul, "ghoul", "Unarmed_Idle"),
+            (CreatureKind::Warden, "seraph_warden", "2H_Melee_Idle"),
         ];
-        for (kind, model) in own {
+        for (kind, model, idle) in own {
             // Drawn at the model's own size; hitboxes are scaled by the kind's scale on top.
-            if let Some((boxes, _)) = lib.fits.get(model) {
+            if let Some((boxes, _)) = lib.fits.get(&(model.to_string(), idle.to_string())) {
                 net::fit_hitboxes(kind, scaled(boxes, 1.0 / kind.scale()));
             }
         }

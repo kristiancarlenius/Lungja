@@ -105,12 +105,13 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `LUNGJA_GALLERY=quests` with `LUNGJA_CAPTURE` talks to people in town, takes the quests they offer, and captures the dialog box, the journal, the map pin and the compass marker.
 - `LUNGJA_GALLERY=pause` with `LUNGJA_CAPTURE` captures the Escape menu over the world.
 - `LUNGJA_GALLERY=looks` with `LUNGJA_CAPTURE` captures a town, the market, a room, the inn, the plains, a forest, a lake shore, a mountain and a snowfield with photo textures (`LUNGJA_LOOKS=all` adds painted and pixel art). `LUNGJA_GALLERY=lake` captures one lake shore.
-- Creature models (`tools/blender/creatures/build_creature.py`, `build_all.sh`) and first person arms (`tools/blender/build_arms.py`) are built with the same Blender; credits in `assets/models/creatures/CREDITS.txt` (the rat is Poly Haven's CC0 Street Rat).
+- Creature models (`tools/blender/creatures/build_creature.py`, `build_all.sh`) and first person arms (`tools/blender/build_arms.py`) are built with the same Blender; credits in `assets/models/creatures/CREDITS.txt` (the rat is Poly Haven's CC0 Street Rat, the pixie a MakeHuman CC0 person from `tools/blender/people/pixie_body.json`).
 - People and weapon models are built with Blender 4.5 and MPFB2 from `tools/blender/` (see the script docstrings); credits are in `assets/models/people/CREDITS.txt` and `assets/models/weapons/CREDITS.txt` (the four historical swords are CC-BY 3.0, "Swords by Clint Bellanger", which the game's credits must name).
 - `LUNGJA_TEXTURES=0|1|2` overrides the Surfaces setting (painted, photo textures, pixel art; photo is the default). The photos are CC0 from Poly Haven and ambientCG, listed in `assets/textures/CREDITS.txt`; which material uses which is in `crates/game/src/textures.rs`.
 - `LUNGJA_GALLERY=inventory` with `LUNGJA_CAPTURE` captures the equipment screen as a new character sees it and after a few drags.
 - `LUNGJA_GALLERY=seams` with `LUNGJA_CAPTURE` checks where built things meet the ground: streets and footpaths, the plaza, the town wall's walkway, the gate, the bridge, the town from afar, an elven city, an orc camp and a goblin cove.
 - `LUNGJA_PERF=1` with `LUNGJA_CAPTURE` measures frame rate and draw counts in the town, a forest, by a river and on a mountain, with culling off and on, and writes them to the log (lines starting with PERF).
+- `LUNGJA_HITBOXES=1` draws every creature's hitboxes (fitted to its model at startup) as rings, gold for the head.
 - `LUNGJA_ALL_ITEMS=1` starts you with every item, every skill at 100 and level 25, for trying out gear.
 - `LUNGJA_CAPTURE=maps/capture` runs an automated screenshot pass: the window opens off screen without focus, equips every weapon type, swings, casts, opens each inventory tab and the map, saves a PNG of each into that folder, and quits. The steps are in `crates/game/src/capture.rs`.
 

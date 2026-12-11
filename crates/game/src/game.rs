@@ -341,7 +341,17 @@ impl GameApp {
             colliders,
             meshes,
             creatures,
-            hitbox_ring: std::env::var_os("LUNGJA_HITBOXES").map(|_| eng.renderer.upload_mesh(&engine::mesh::MeshData::frustum(32, 1.0, 1.0, 0.02, Vec3::ONE).translated(Vec3::Y * -0.01).glowing())),
+            hitbox_ring: std::env::var_os("LUNGJA_HITBOXES").map(|_| {
+                // A thin flat ring of radius 1, seen from both sides.
+                let mut m = engine::mesh::MeshData::default();
+                for k in 0..40 {
+                    let (a0, a1) = (k as f32 / 40.0 * std::f32::consts::TAU, (k + 1) as f32 / 40.0 * std::f32::consts::TAU);
+                    let p = |a: f32, r: f32| Vec3::new(a.cos() * r, 0.0, a.sin() * r);
+                    m.quad(p(a0, 1.0), p(a1, 1.0), p(a1, 0.95), p(a0, 0.95), Vec3::ONE);
+                    m.quad(p(a0, 0.95), p(a1, 0.95), p(a1, 1.0), p(a0, 1.0), Vec3::ONE);
+                }
+                eng.renderer.upload_mesh(&m.glowing())
+            }),
             view,
             player,
             send_timer: 0.0,
@@ -965,7 +975,7 @@ impl Session {
                             for h in kind.hitboxes() {
                                 let c = e.pos + (e.rot * (h.center * s)).as_dvec3();
                                 let tint = if h.head { Vec4::new(1.0, 0.8, 0.2, 1.0) } else { Vec4::new(0.2, 0.9, 1.0, 1.0) };
-                                for turn in [Quat::IDENTITY, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)] {
+                                for turn in [engine::glam::Quat::IDENTITY, engine::glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), engine::glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)] {
                                     eng.renderer.draw_no_shadow(&camera, ring, c, e.rot * turn, Vec3::splat(h.radius * s), tint);
                                 }
                             }
