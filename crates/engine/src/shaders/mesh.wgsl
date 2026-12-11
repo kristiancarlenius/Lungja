@@ -1124,6 +1124,7 @@ fn ground_mark(f: vec4<f32>, world: vec3<f32>, aa: f32) -> Mark {
         case 3u: { o.color = lin(110.0, 90.0, 68.0); o.material = 2u; rough = 0.7; }
         case 4u: { o.color = lin(207.0, 201.0, 186.0); o.material = 19u; rough = 0.04; }
         case 5u: { o.color = lin(74.0, 66.0, 50.0); o.material = 2u; rough = 0.6; }
+        case 7u: { o.color = lin(104.0, 82.0, 56.0); o.material = 2u; rough = 0.9; }
         default: { o.color = lin(140.0, 118.0, 84.0); o.material = 2u; rough = 0.22; }
     }
     let edge = (vnoise(world.xz * 1.1) - 0.5) * rough + (vnoise(world.xz * 3.7) - 0.5) * rough * 0.45;
@@ -1144,6 +1145,29 @@ fn ground_mark(f: vec4<f32>, world: vec3<f32>, aa: f32) -> Mark {
     }
     if (k == 5u) {
         o.color *= 0.9 + 0.2 * vnoise(world.xz * 0.7);
+    }
+    if (k == 7u && f.z >= 0.0) {
+        // Ploughed rows along the field, a crop on each ridge: ripe wheat, young green, barley or a fallow
+        // field of bare earth, by field (from a slow noise over the land).
+        let row = abs(fract(f.x / 1.3) - 0.5) * 2.0;
+        let ridge = 1.0 - smoothstep(0.35, 0.75, row);
+        let pick = vnoise(world.xz * 0.004 + vec2<f32>(3.1, 7.7));
+        var crop = lin(196.0, 160.0, 76.0);
+        if (pick < 0.3) {
+            crop = lin(108.0, 136.0, 52.0);
+        } else if (pick < 0.45) {
+            crop = lin(170.0, 150.0, 96.0);
+        } else if (pick > 0.85) {
+            crop = lin(112.0, 88.0, 60.0);
+        }
+        let speck = 0.85 + 0.3 * vnoise(world.xz * vec2<f32>(5.3, 4.1));
+        // Rows narrower than a few pixels blur into their average, so far fields do not shimmer.
+        let detail = 1.0 - smoothstep(0.12, 0.4, aa);
+        let rows = mix(0.55, ridge, detail);
+        o.color = mix(o.color * mix(0.92, 0.85 + 0.15 * row, detail), crop * mix(1.0, speck, detail), rows * 0.9);
+        // Furrows fade into the soil toward the field's edge, so it ends in a headland.
+        let edge = smoothstep(-1.6, -0.2, d);
+        o.color = mix(o.color, lin(110.0, 90.0, 62.0), edge * 0.6);
     }
     return o;
 }

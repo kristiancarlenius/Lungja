@@ -93,6 +93,8 @@ impl Script {
                 perf_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("weather") {
                 weather_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("country") {
+                country_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("sky") {
                 sky_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("nature") {
@@ -224,6 +226,31 @@ fn sky_steps() -> Vec<Step> {
     ];
     for (name, kind, time, yaw, pitch) in views {
         v.extend([Sky(Some(kind)), Time(time), View(yaw, pitch), Wait(1.5), Shot(name)]);
+    }
+    v.push(Quit);
+    v
+}
+
+/// The country between the towns: farmland and a windmill, a hamlet, a road bridge from beside and on it, a gorge,
+/// a mountain trail and a coastal range. LUNGJA_ONLY=<name> keeps the views whose name has it.
+fn country_steps() -> Vec<Step> {
+    use crate::gallery::{CountrySpot as C, Spot};
+    use Step::*;
+    let only = std::env::var("LUNGJA_ONLY").ok();
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(3.0), Time(0.45), Sky(Some(worldgen::weather::Sky::Sunny))];
+    for (spot, name) in [
+        (C::Farms, "c_farms"),
+        (C::Windmill, "c_windmill"),
+        (C::Hamlet, "c_hamlet"),
+        (C::Bridge, "c_bridge"),
+        (C::OnBridge, "c_on_bridge"),
+        (C::Gorge, "c_gorge"),
+        (C::Trail, "c_trail"),
+        (C::Coast, "c_coast"),
+    ] {
+        if only.as_deref().is_none_or(|o| name.contains(o)) {
+            v.extend([Spot(Spot::Country(spot)), Wait(5.0), Shot(name)]);
+        }
     }
     v.push(Quit);
     v

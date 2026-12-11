@@ -2,6 +2,7 @@ use glam::{DVec2, DVec3, Vec2};
 
 use crate::biome::Biome;
 use crate::map::{NO_WATER, WorldMap};
+use crate::society::data::SiteKind;
 use crate::names;
 use crate::noise::smoothstep;
 use crate::rng::Rng;
@@ -144,6 +145,46 @@ pub struct Road {
     pub b: DVec2,
     /// Cobbled inside the town walls, dirt outside.
     pub paved: bool,
+    /// False for a stretch of the road network kept here only so houses stay off it (it is drawn as a route).
+    pub shown: bool,
+}
+
+/// A ploughed field: a rectangle `length` long along `dir` (the way the furrows run) and `half` wide either side.
+#[derive(Debug, Clone)]
+pub struct Field {
+    pub center: DVec2,
+    pub dir: DVec2,
+    pub length: f64,
+    pub half: f64,
+}
+
+impl Field {
+    pub fn contains(&self, p: DVec2, margin: f64) -> bool {
+        let d = p - self.center;
+        d.dot(self.dir).abs() <= self.length / 2.0 + margin && d.perp_dot(self.dir).abs() <= self.half + margin
+    }
+
+    fn corners(&self, margin: f64) -> [DVec2; 4] {
+        let (u, v) = (self.dir * (self.length / 2.0 + margin), self.dir.perp() * (self.half + margin));
+        [self.center - u - v, self.center + u - v, self.center + u + v, self.center - u + v]
+    }
+}
+
+/// Whether two convex quads overlap (separating axes).
+fn quads_overlap(a: &[DVec2; 4], b: &[DVec2; 4]) -> bool {
+    for poly in [a, b] {
+        for i in 0..4 {
+            let e = poly[(i + 1) % 4] - poly[i];
+            let axis = DVec2::new(-e.y, e.x);
+            let proj = |c: &[DVec2; 4]| c.iter().map(|p| p.dot(axis)).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            let (a0, a1) = proj(a);
+            let (b0, b1) = proj(b);
+            if a1 < b0 || b1 < a0 {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Big pieces built around a town: its wall, towers and gates, a bridge over the nearest river and a mine.
@@ -171,7 +212,12 @@ pub enum StructureKind {
     Bridge { length: f32, ground: Vec<f32>, wet: (f32, f32) },
     /// A mine entrance dug into a hillside that rises towards -z.
     Mine,
+    /// A stone tower mill with a turning cap and four sails facing +z. `low` is the lowest ground around it.
+    Windmill { low: f32 },
 }
+
+/// Where a windmill's sails turn, in its local frame, and the axis they turn about (local +z).
+pub const WINDMILL_HUB: glam::Vec3 = glam::Vec3::new(0.0, 10.4, 3.1);
 
 impl Structure {
     pub fn to_world(&self, local: glam::Vec3) -> DVec3 {
@@ -183,6 +229,7 @@ impl Structure {
         match &self.kind {
             StructureKind::Mine => 16.0,
             StructureKind::Bridge { length, .. } => *length as f64 / 2.0 + 6.0,
+            StructureKind::Windmill { .. } => 10.0,
             _ => 0.0,
         }
     }
@@ -199,8 +246,10 @@ pub struct Settlement {
     pub roads: Vec<Road>,
     pub props: Vec<TownProp>,
     pub structures: Vec<Structure>,
-    /// Radius of the town wall's ring, 0 if there is none.
+    /// Radius of the town wall's ring, 0 if there is none (a hamlet).
     pub wall_radius: f64,
+    /// Fields around the town.
+    pub fields: Vec<Field>,
 }
 
 fn seg_dist(p: DVec2, a: DVec2, b: DVec2) -> f64 {
@@ -241,6 +290,8 @@ impl Settlement {
         }
         self.road_distance(x, z) < ROAD_WIDTH as f64 / 2.0 + 1.5
             || self.structures.iter().any(|s| s.clearance() > 0.0 && DVec2::new(s.pos.x, s.pos.z).distance(p) < s.clearance())
+            || self.fields.iter().any(|f| f.contains(p, 2.0))
+            || (d > self.radius && self.buildings.iter().any(|b| b.contains(x, z, 3.0)))
     }
 }
 
@@ -250,6 +301,34 @@ pub(crate) fn height_range(map: &WorldMap, pts: &[DVec2]) -> (f32, f32) {
 
 pub(crate) fn has_water(map: &WorldMap, p: DVec2) -> bool {
     !map.in_bounds(p.x, p.y) || map.water_at(p.x, p.y).is_some()
+}
+
+/// How good a spot is for a walled town: flat, dry for 80 m, ideally near water. None if it will not do.
+fn town_score(map: &WorldMap, c: DVec2) -> Option<f64> {
+    if !matches!(map.biome_at(c.x, c.y), Biome::Grassland | Biome::Forest | Biome::Steppe | Biome::Taiga) {
+        return None;
+    }
+    let h = map.base_height_at(c.x, c.y);
+    if !(2.0..250.0).contains(&h) {
+        return None;
+    }
+    let mut ring = vec![c];
+    for r in [30.0, 60.0, 100.0] {
+        for k in 0..12 {
+            let a = k as f64 / 12.0 * std::f64::consts::TAU;
+            let p = c + DVec2::new(a.cos(), a.sin()) * r;
+            if r < 80.0 && has_water(map, p) {
+                return None;
+            }
+            ring.push(p);
+        }
+    }
+    let (lo, hi) = height_range(map, &ring);
+    let near_water = (0..16).any(|k| {
+        let a = k as f64 / 16.0 * std::f64::consts::TAU;
+        has_water(map, c + DVec2::new(a.cos(), a.sin()) * 160.0)
+    });
+    Some(-(hi - lo) as f64 + if near_water { 6.0 } else { 0.0 })
 }
 
 fn choose_site(map: &WorldMap) -> Option<DVec2> {
@@ -262,43 +341,43 @@ fn choose_site(map: &WorldMap) -> Option<DVec2> {
         while x < size * 0.8 {
             let c = DVec2::new(x, z);
             x += step;
-            if !matches!(map.biome_at(c.x, c.y), Biome::Grassland | Biome::Forest | Biome::Steppe | Biome::Taiga) {
-                continue;
-            }
-            let h = map.base_height_at(c.x, c.y);
-            if !(2.0..250.0).contains(&h) {
-                continue;
-            }
-            let mut ring = vec![c];
-            let mut wet = false;
-            for r in [30.0, 60.0, 100.0] {
-                for k in 0..12 {
-                    let a = k as f64 / 12.0 * std::f64::consts::TAU;
-                    let p = c + DVec2::new(a.cos(), a.sin()) * r;
-                    if r < 80.0 && has_water(map, p) {
-                        wet = true;
-                    }
-                    ring.push(p);
-                }
-            }
-            if wet {
-                continue;
-            }
-            let (lo, hi) = height_range(map, &ring);
-            let mut near_water = false;
-            for k in 0..16 {
-                let a = k as f64 / 16.0 * std::f64::consts::TAU;
-                if has_water(map, c + DVec2::new(a.cos(), a.sin()) * 160.0) {
-                    near_water = true;
-                }
-            }
+            let Some(score) = town_score(map, c) else { continue };
             let central = c.distance(DVec2::splat(size / 2.0)) / size;
-            let score = -(hi - lo) as f64 + if near_water { 6.0 } else { 0.0 } - central * 20.0;
+            let score = score - central * 20.0;
             if best.is_none_or(|(s, _)| score > s) {
                 best = Some((score, c));
             }
         }
         z += step;
+    }
+    best.map(|(_, c)| c)
+}
+
+/// The best spot for a walled town within `reach` of `near`, clear of the towns, holds and crypts already there.
+fn site_near(map: &WorldMap, near: DVec2, reach: f64) -> Option<DVec2> {
+    let mut best: Option<(f64, DVec2)> = None;
+    let step = 24.0;
+    let n = (reach / step) as i32;
+    for dj in -n..=n {
+        for di in -n..=n {
+            let c = near + DVec2::new(di as f64, dj as f64) * step;
+            let d = c.distance(near);
+            if d > reach || !map.in_bounds(c.x, c.y) {
+                continue;
+            }
+            // Walled towns keep 1.4 km apart, leaving country between them for farms and hamlets.
+            if map.settlements.iter().any(|s| s.center.distance(c) < 1400.0)
+                || map.dungeons.iter().any(|g| DVec2::new(g.origin.x, g.origin.z).distance(c) < 400.0)
+                || map.strongholds.iter().any(|h| DVec2::new(h.origin.x, h.origin.z).distance(c) < 450.0)
+            {
+                continue;
+            }
+            let Some(score) = town_score(map, c) else { continue };
+            let score = score - d / reach * 8.0;
+            if best.is_none_or(|(s, _)| score > s) {
+                best = Some((score, c));
+            }
+        }
     }
     best.map(|(_, c)| c)
 }
@@ -405,13 +484,54 @@ impl Layout<'_> {
     }
 }
 
+/// The first town, where the game starts.
 pub fn generate(map: &mut WorldMap) {
     let Some(center) = choose_site(map) else { return };
     let mut rng = Rng::new(map.cfg.seed ^ 0x70A1);
+    let name = names::town_name(&mut rng);
+    let streets = 3 + (rng.next_u64() % 2) as usize;
+    let (_, spawn) = build_town(map, center, name, rng.next_u64(), streets);
+    map.spawn = spawn;
+    crate::outskirts::carve(map);
+}
+
+/// A walled town at every human capital and town the society planned that has none yet, near where it was
+/// planned. Capitals get four streets.
+pub fn found_cities(map: &mut WorldMap) {
+    let Some(human) = crate::society::data::race_by_name("human") else { return };
+    let mut todo: Vec<usize> = (0..map.society.sites.len())
+        .filter(|&k| {
+            let s = &map.society.sites[k];
+            s.race == human && s.layout.is_none() && matches!(s.kind, SiteKind::Capital | SiteKind::Town)
+        })
+        .collect();
+    todo.sort_by_key(|&k| map.society.sites[k].kind != SiteKind::Capital);
+    for k in todo {
+        let site = &map.society.sites[k];
+        let Some(center) = site_near(map, site.pos, 900.0).or_else(|| (site.kind == SiteKind::Capital).then(|| site_near(map, site.pos, 1800.0)).flatten()) else {
+            log::info!("no room for the town of {}", site.name);
+            continue;
+        };
+        let (name, capital) = (site.name.clone(), site.kind == SiteKind::Capital);
+        let seed = map.cfg.seed ^ (k as u64).wrapping_mul(0x9E37_79B9) ^ 0x7051;
+        let (li, _) = build_town(map, center, name, seed, if capital { 4 } else { 3 });
+        let site = &mut map.society.sites[k];
+        site.layout = Some(li);
+        site.pos = center;
+        log::info!("town of {} at ({:.0}, {:.0})", site.name, center.x, center.y);
+    }
+    crate::outskirts::carve(map);
+}
+
+/// Lays out a walled town of `streets` streets around `center`: its plaza, streets, houses and special buildings,
+/// props, wall, gates, bridge and mine. Returns its index in `map.settlements` and a spot on the road outside the
+/// first gate.
+fn build_town(map: &mut WorldMap, center: DVec2, name: String, seed: u64, streets: usize) -> (usize, [f32; 3]) {
+    let rng = Rng::new(seed);
     let radius = 150.0;
     let ground = flatten(map, center, radius);
     let town = Settlement {
-        name: names::town_name(&mut rng),
+        name,
         center,
         radius,
         plaza_radius: 18.0,
@@ -421,12 +541,13 @@ pub fn generate(map: &mut WorldMap) {
         props: Vec::new(),
         structures: Vec::new(),
         wall_radius: 0.0,
+        fields: Vec::new(),
     };
+    let li = map.settlements.len();
     map.settlements.push(town.clone());
 
-    let mut lay = Layout { map, town, rng, next_id: 0 };
+    let mut lay = Layout { map, town, rng, next_id: li as u32 * 10_000 };
 
-    let streets = 3 + (lay.rng.next_u64() % 2) as usize;
     let base = lay.rng.range(0.0, std::f32::consts::TAU) as f64;
     let mut angles = Vec::new();
     let mut polylines: Vec<Vec<DVec2>> = Vec::new();
@@ -445,7 +566,7 @@ pub fn generate(map: &mut WorldMap) {
             p = q;
         }
         for w in line.windows(2).skip(1) {
-            lay.town.roads.push(Road { a: w[0], b: w[1], paved: true });
+            lay.town.roads.push(Road { a: w[0], b: w[1], paved: true, shown: true });
         }
         polylines.push(line);
     }
@@ -504,7 +625,7 @@ pub fn generate(map: &mut WorldMap) {
     place_props(&mut lay, &angles, &polylines);
     let gates = crate::outskirts::build(&mut lay, &polylines);
 
-    // Spawn on the road outside the first gate, looking at the town.
+    // A spot on the road outside the first gate, looking at the town.
     let first = &polylines[0];
     let (a, b) = (first[first.len() - 2], first[first.len() - 1]);
     let out = match gates.first() {
@@ -514,10 +635,384 @@ pub fn generate(map: &mut WorldMap) {
     let spawn = if has_water(lay.map, out) { b } else { out };
     let spawn_h = lay.map.height_at(spawn.x, spawn.y);
 
-    let town = lay.town;
-    map.settlements[0] = town;
-    map.spawn = [spawn.x as f32, spawn_h, spawn.y as f32];
-    crate::outskirts::carve(map);
+    map.settlements[li] = lay.town;
+    (li, [spawn.x as f32, spawn_h, spawn.y as f32])
+}
+
+// --- the country around the towns --------------------------------------------------------------------------
+
+/// Stretches of road near a point (the town's own and the road network's), for keeping fields and farms off them.
+fn roads_near(map: &WorldMap, c: DVec2, reach: f64) -> Vec<(DVec2, DVec2, f64)> {
+    let mut out: Vec<(DVec2, DVec2, f64)> = Vec::new();
+    for r in &map.roads.routes {
+        for (a, b) in r.segments() {
+            if crate::roads::closest(c, a, b).distance(c) < reach {
+                out.push((a, b, r.kind.half() as f64));
+            }
+        }
+    }
+    for s in &map.settlements {
+        if s.center.distance(c) < reach + s.radius + 300.0 {
+            for r in &s.roads {
+                out.push((r.a, r.b, ROAD_WIDTH as f64 / 2.0));
+            }
+        }
+    }
+    out
+}
+
+/// Whether a rectangle (its corners) keeps `margin` meters off every road.
+fn clear_of_roads(roads: &[(DVec2, DVec2, f64)], corners: &[DVec2; 4], margin: f64) -> bool {
+    let center = (corners[0] + corners[2]) / 2.0;
+    let reach = corners[0].distance(corners[2]) / 2.0;
+    for &(a, b, half) in roads {
+        if crate::roads::closest(center, a, b).distance(center) > reach + half + margin + 30.0 {
+            continue;
+        }
+        // Along the road every few meters: inside the rectangle grown by the margin?
+        let n = (a.distance(b) / 2.0).ceil().max(1.0) as usize;
+        for s in 0..=n {
+            let p = a.lerp(b, s as f64 / n as f64);
+            let inside = (0..4).all(|i| {
+                let (e0, e1) = (corners[i], corners[(i + 1) % 4]);
+                (e1 - e0).perp_dot(p - e0) / (e1 - e0).length() >= -(half + margin)
+            });
+            if inside {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+impl Layout<'_> {
+    /// A field here if the ground allows: dry, gently sloping, off the roads, off other fields and buildings.
+    fn try_field(&mut self, f: Field, roads: &[(DVec2, DVec2, f64)]) -> bool {
+        let corners = f.corners(0.0);
+        let mut pts = corners.to_vec();
+        pts.push(f.center);
+        for i in 0..4 {
+            pts.push((corners[i] + corners[(i + 1) % 4]) / 2.0);
+        }
+        if pts.iter().any(|p| has_water(self.map, *p) || !self.map.in_bounds(p.x, p.y)) {
+            return false;
+        }
+        let (lo, hi) = height_range(self.map, &pts);
+        if hi - lo > 2.0 + f.length.max(f.half * 2.0) as f32 * 0.08 {
+            return false;
+        }
+        let grown = f.corners(3.0);
+        if !clear_of_roads(roads, &corners, 3.0)
+            || self.town.fields.iter().any(|o| quads_overlap(&o.corners(2.0), &grown))
+            || self.town.buildings.iter().any(|b| quads_overlap(&b.corners(2.0), &grown))
+            || self.map.settlements.iter().filter(|s| s.wall_radius <= 0.0 && s.center.distance(f.center) < 200.0).flat_map(|s| &s.buildings).any(|b| quads_overlap(&b.corners(2.0), &grown))
+            || self.town.structures.iter().any(|s| f.contains(DVec2::new(s.pos.x, s.pos.z), s.clearance().max(6.0)))
+            || self.map.settlements.iter().any(|s| s.wall_radius > 0.0 && corners.iter().any(|c| c.distance(s.center) < s.wall_radius + 22.0))
+        {
+            return false;
+        }
+        self.town.fields.push(f);
+        true
+    }
+
+    /// A house standing on its own outside the town, off the roads and fields.
+    fn try_farmhouse(&mut self, center: DVec2, yaw: f32, roads: &[(DVec2, DVec2, f64)]) -> bool {
+        let style = if self.rng.chance(0.5) { HouseStyle::Longhouse } else { HouseStyle::Cottage };
+        let size = style.size(&mut self.rng);
+        let probe = Building { id: 0, kind: BuildingKind::House, style, pos: DVec3::new(center.x, 0.0, center.y), yaw, width: size.0, depth: size.1, foundation: 0.0, door_drop: 0.0, seed: 0 };
+        if !clear_of_roads(roads, &probe.corners(0.0), 2.0) || self.town.fields.iter().any(|f| quads_overlap(&f.corners(1.5), &probe.corners(0.0))) {
+            return false;
+        }
+        self.try_place(BuildingKind::House, style, center, yaw, size)
+    }
+
+    /// A windmill on the highest open ground among `candidates`, clear of roads, fields and buildings.
+    fn windmill(&mut self, candidates: &[DVec2], roads: &[(DVec2, DVec2, f64)]) -> bool {
+        let mut best: Option<(f32, DVec2)> = None;
+        for &c in candidates {
+            let ring: Vec<DVec2> = (0..8).map(|k| c + DVec2::new((k as f64 * 0.785).cos(), (k as f64 * 0.785).sin()) * 5.0).collect();
+            if ring.iter().chain([&c]).any(|p| has_water(self.map, *p)) {
+                continue;
+            }
+            let (lo, hi) = height_range(self.map, &ring);
+            if hi - lo > 1.8 {
+                continue;
+            }
+            let probe = [c + DVec2::new(-6.0, -6.0), c + DVec2::new(6.0, -6.0), c + DVec2::new(6.0, 6.0), c + DVec2::new(-6.0, 6.0)];
+            if !clear_of_roads(roads, &probe, 4.0)
+                || self.town.fields.iter().any(|f| f.contains(c, 9.0))
+                || self.town.buildings.iter().any(|b| b.contains(c.x, c.y, 9.0))
+                || self.town.structures.iter().any(|s| DVec2::new(s.pos.x, s.pos.z).distance(c) < s.clearance() + 12.0)
+            {
+                continue;
+            }
+            // Up on the rise: higher than the ground around it.
+            let around: f32 = (0..8).map(|k| self.map.height_at(c.x + (k as f64 * 0.785).cos() * 40.0, c.y + (k as f64 * 0.785).sin() * 40.0)).sum::<f32>() / 8.0;
+            let score = self.map.height_at(c.x, c.y) - around;
+            if best.is_none_or(|(s, _)| score > s) {
+                best = Some((score, c));
+            }
+        }
+        let Some((_, c)) = best else { return false };
+        let y = self.map.height_at(c.x, c.y);
+        let low = (0..8).map(|k| self.map.height_at(c.x + (k as f64 * 0.785).cos() * 3.6, c.y + (k as f64 * 0.785).sin() * 3.6) - y).fold(0.0f32, f32::min);
+        let yaw = self.rng.range(-0.6, 0.6) + std::f32::consts::FRAC_PI_4;
+        let seed = self.rng.next_u64();
+        self.town.structures.push(Structure { kind: StructureKind::Windmill { low }, pos: DVec3::new(c.x, y as f64, c.y), yaw, seed });
+        true
+    }
+}
+
+/// Fields, farmhouses and windmills outside the walls of every walled town.
+pub fn farmland(map: &mut WorldMap) {
+    for li in 0..map.settlements.len() {
+        if map.settlements[li].wall_radius <= 0.0 {
+            continue;
+        }
+        let town = map.settlements[li].clone();
+        let seed = map.cfg.seed ^ (li as u64).wrapping_mul(0x51F1_E1D5) ^ 0xFA4;
+        let roads = roads_near(map, town.center, town.wall_radius + 420.0);
+        let mut lay = Layout { map, town, rng: Rng::new(seed), next_id: li as u32 * 10_000 + 5_000 };
+        let (c, wall) = (lay.town.center, lay.town.wall_radius);
+        // The roads leaving the town: fields line them.
+        let mut ways: Vec<f64> = lay.town.structures.iter().filter(|s| matches!(s.kind, StructureKind::Gate { .. })).map(|s| (s.pos.z - c.y).atan2(s.pos.x - c.x)).collect();
+        if ways.is_empty() {
+            ways.push(0.0);
+        }
+        let want = 22 + lay.rng.below(10);
+        let mut tries = 0;
+        while lay.town.fields.len() < want && tries < 400 {
+            tries += 1;
+            let a = if lay.rng.chance(0.7) { *lay.rng.pick(&ways) + lay.rng.range(-0.7, 0.7) as f64 } else { lay.rng.range(0.0, std::f32::consts::TAU) as f64 };
+            let r = wall + lay.rng.range(35.0, 330.0) as f64;
+            let center = c + DVec2::new(a.cos(), a.sin()) * r;
+            let radial = DVec2::new(a.cos(), a.sin());
+            let dir = if lay.rng.chance(0.5) { radial } else { radial.perp() };
+            let turn = lay.rng.range(-0.25, 0.25) as f64;
+            let dir = DVec2::new(dir.x * turn.cos() - dir.y * turn.sin(), dir.x * turn.sin() + dir.y * turn.cos());
+            let f = Field { center, dir, length: lay.rng.range(36.0, 70.0) as f64, half: lay.rng.range(9.0, 15.0) as f64 };
+            lay.try_field(f, &roads);
+        }
+        // A farmhouse at the end of some of the fields.
+        let mut houses = 0;
+        let fields = lay.town.fields.clone();
+        for f in &fields {
+            if houses >= 9 || !lay.rng.chance(0.45) {
+                continue;
+            }
+            let end = if lay.rng.chance(0.5) { 1.0 } else { -1.0 };
+            let at = f.center + f.dir * end * (f.length / 2.0 + 9.0) + f.dir.perp() * lay.rng.range(-6.0, 6.0) as f64;
+            let yaw = (f.dir.x * end).atan2(f.dir.y * end) as f32 + std::f32::consts::PI;
+            if lay.try_farmhouse(at, yaw, &roads) {
+                houses += 1;
+            }
+        }
+        // Windmills up on the rises among the fields.
+        let mills = 1 + lay.rng.below(3);
+        for _ in 0..mills {
+            let candidates: Vec<DVec2> = (0..60)
+                .map(|_| {
+                    let a = lay.rng.range(0.0, std::f32::consts::TAU) as f64;
+                    c + DVec2::new(a.cos(), a.sin()) * (wall + lay.rng.range(40.0, 280.0) as f64)
+                })
+                .collect();
+            lay.windmill(&candidates, &roads);
+        }
+        log::info!("{}: {} fields, {} farmhouses, {} windmills", lay.town.name, lay.town.fields.len(), houses, lay.town.structures.iter().filter(|s| matches!(s.kind, StructureKind::Windmill { .. })).count());
+        map.settlements[li] = lay.town;
+    }
+}
+
+/// Hamlets of five to eight houses along the roads between the towns, a well among them and a field or two behind,
+/// sometimes a windmill. Each takes the place of a village or hamlet the society planned nearby, with its people.
+pub fn hamlets(map: &mut WorldMap) {
+    let mut rng = Rng::new(map.cfg.seed ^ 0x4A31E7);
+    // Spots along the roads, every kilometer or so.
+    let mut spots: Vec<(DVec2, DVec2)> = Vec::new();
+    for route in map.roads.routes.iter().filter(|r| r.kind == crate::roads::RouteKind::Road) {
+        let mut next = rng.range(300.0, 600.0) as f64;
+        let mut walked = 0.0;
+        for (w, bridged) in route.points.windows(2).zip(&route.bridged) {
+            let len = w[0].distance(w[1]);
+            while !bridged && walked + len >= next {
+                let t = (next - walked) / len;
+                spots.push((w[0].lerp(w[1], t), (w[1] - w[0]) / len));
+                next += rng.range(450.0, 800.0) as f64;
+            }
+            walked += len;
+            if *bridged {
+                next = next.max(walked + 200.0);
+            }
+        }
+    }
+    let first = map.settlements.len();
+    log::info!("{} spots for hamlets", spots.len());
+    for (p, dir) in spots {
+        if !hamlet_site(map, p, dir) {
+            continue;
+        }
+        let seed = rng.next_u64();
+        build_hamlet(map, p, dir, seed);
+    }
+    let built = map.settlements.len() - first;
+    link_hamlets(map, first);
+    log::info!("{built} hamlets along the roads");
+}
+
+/// Room for a hamlet: dry, fairly level along the road, and away from every other place.
+fn hamlet_site(map: &WorldMap, p: DVec2, dir: DVec2) -> bool {
+    let side = dir.perp();
+    let mut pts = Vec::new();
+    for s in [-50.0, -25.0, 0.0, 25.0, 50.0] {
+        for t in [-22.0, 0.0, 22.0] {
+            pts.push(p + dir * s + side * t);
+        }
+    }
+    if pts.iter().any(|q| has_water(map, *q)) {
+        log::debug!("hamlet at ({:.0}, {:.0}): water", p.x, p.y);
+        return false;
+    }
+    let (lo, hi) = height_range(map, &pts);
+    if hi - lo > 12.0 {
+        log::debug!("hamlet at ({:.0}, {:.0}): {:.1} m of slope", p.x, p.y, hi - lo);
+        return false;
+    }
+    let far = |q: DVec2, d: f64| q.distance(p) > d;
+    let ok = map.settlements.iter().all(|s| far(s.center, s.radius + if s.wall_radius > 0.0 { 300.0 } else { 420.0 }))
+        && map.strongholds.iter().all(|h| far(DVec2::new(h.origin.x, h.origin.z), 400.0))
+        && map.dungeons.iter().all(|d| far(DVec2::new(d.origin.x, d.origin.z), 300.0))
+        && map.warcamps.iter().all(|w| far(DVec2::new(w.center.x, w.center.z), w.radius + 400.0))
+        && map.coves.iter().all(|c| far(DVec2::new(c.center.x, c.center.z), c.radius + 300.0))
+        && map.cities.iter().all(|c| far(DVec2::new(c.center.x, c.center.z), 450.0))
+        && map.roads.bridges.iter().all(|b| far(DVec2::new(b.pos.x, b.pos.z), 90.0));
+    if !ok {
+        log::debug!("hamlet at ({:.0}, {:.0}): too near another place", p.x, p.y);
+    }
+    ok
+}
+
+fn build_hamlet(map: &mut WorldMap, p: DVec2, dir: DVec2, seed: u64) {
+    let mut rng = Rng::new(seed);
+    let name = names::town_name(&mut rng);
+    let roads = roads_near(map, p, 160.0);
+    let town = Settlement {
+        name,
+        center: p,
+        radius: 55.0,
+        plaza_radius: 5.0,
+        ground: map.height_at(p.x, p.y),
+        buildings: Vec::new(),
+        // The road through the hamlet, so houses keep off it and its people walk on it.
+        roads: roads.iter().filter(|(a, b, _)| crate::roads::closest(p, *a, *b).distance(p) < 90.0).map(|&(a, b, _)| Road { a, b, paved: false, shown: false }).collect(),
+        props: Vec::new(),
+        structures: Vec::new(),
+        wall_radius: 0.0,
+        fields: Vec::new(),
+    };
+    let li = map.settlements.len();
+    map.settlements.push(town.clone());
+    let mut lay = Layout { map, town, rng, next_id: li as u32 * 10_000 };
+    let want = 5 + lay.rng.below(4);
+    let mut placed = 0;
+    // Houses either side of the road, outward from the middle.
+    'outer: for s in [0.0, 1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0, -4.0] {
+        for side in [1.0f64, -1.0] {
+            if placed >= want {
+                break 'outer;
+            }
+            let along = s * 13.0 + if side > 0.0 { 0.0 } else { 6.5 };
+            let q = p + dir * along;
+            // The road's own direction where the house stands.
+            let local = lay.town.roads.iter().min_by(|a, b| crate::roads::closest(q, a.a, a.b).distance(q).total_cmp(&crate::roads::closest(q, b.a, b.b).distance(q)));
+            let (q, d) = match local {
+                Some(r) => (crate::roads::closest(q, r.a, r.b), (r.b - r.a).normalize_or(dir)),
+                None => (q, dir),
+            };
+            let normal = d.perp() * side;
+            let style = [HouseStyle::Cottage, HouseStyle::Cottage, HouseStyle::Longhouse, HouseStyle::Townhouse][lay.rng.below(4)];
+            let size = style.size(&mut lay.rng);
+            let c = q + normal * (ROAD_WIDTH as f64 / 2.0 + 3.5 + size.1 as f64 / 2.0);
+            let yaw = (-normal.x).atan2(-normal.y) as f32;
+            if lay.try_place(BuildingKind::House, style, c, yaw, size) {
+                placed += 1;
+            }
+        }
+    }
+    // A well by the road in the middle.
+    let side = dir.perp() * if lay.rng.chance(0.5) { 1.0 } else { -1.0 };
+    let well = p + side * (ROAD_WIDTH as f64 / 2.0 + 2.5) + dir * 3.0;
+    if !lay.town.buildings.iter().any(|b| b.contains(well.x, well.y, 1.5)) {
+        let y = lay.map.height_at(well.x, well.y) as f64;
+        lay.town.props.push(TownProp { kind: PropKind::Well, variant: 0, pos: DVec3::new(well.x, y, well.y), yaw: 0.0 });
+    }
+    // A field or two behind the houses, sometimes a windmill.
+    let road_list = roads.clone();
+    for _ in 0..(2 + lay.rng.below(3)) {
+        let side = if lay.rng.chance(0.5) { 1.0 } else { -1.0 };
+        let center = p + dir * lay.rng.range(-45.0, 45.0) as f64 + dir.perp() * side * lay.rng.range(38.0, 60.0) as f64;
+        let f = Field { center, dir: if lay.rng.chance(0.5) { dir } else { dir.perp() }, length: lay.rng.range(30.0, 50.0) as f64, half: lay.rng.range(8.0, 12.0) as f64 };
+        lay.try_field(f, &road_list);
+    }
+    if lay.rng.chance(0.4) {
+        let candidates: Vec<DVec2> = (0..24)
+            .map(|_| {
+                let a = lay.rng.range(0.0, std::f32::consts::TAU) as f64;
+                p + DVec2::new(a.cos(), a.sin()) * lay.rng.range(45.0, 90.0) as f64
+            })
+            .collect();
+        lay.windmill(&candidates, &road_list);
+    }
+    if placed < 3 {
+        log::debug!("hamlet at ({:.0}, {:.0}): room for {placed} houses", p.x, p.y);
+        // Not enough room after all.
+        map.settlements.pop();
+        return;
+    }
+    map.settlements[li] = lay.town;
+}
+
+/// Ties each new hamlet (from `first` on) to the nearest unbuilt village or hamlet of the human realm it stands in,
+/// which moves there with its people and gives it its name; or makes it a new hamlet of that realm.
+fn link_hamlets(map: &mut WorldMap, first: usize) {
+    let Some(human) = crate::society::data::race_by_name("human") else { return };
+    for li in first..map.settlements.len() {
+        let p = map.settlements[li].center;
+        let Some(owner) = map.society.atlas.owner_at(p).filter(|f| map.society.factions[f.index()].race == human) else { continue };
+        let near = map
+            .society
+            .sites
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.faction == owner && s.layout.is_none() && matches!(s.kind, SiteKind::Village | SiteKind::Hamlet) && s.pos.distance(p) < 3000.0)
+            .min_by(|a, b| a.1.pos.distance(p).total_cmp(&b.1.pos.distance(p)))
+            .map(|(k, _)| k);
+        match near {
+            Some(k) => {
+                let site = &mut map.society.sites[k];
+                site.layout = Some(li);
+                site.pos = p;
+                map.settlements[li].name = site.name.clone();
+            }
+            None => {
+                let id = crate::society::ids::SiteId(map.society.sites.len() as u32);
+                let region = map.society.atlas.region_at(p);
+                map.society.sites.push(crate::society::Site {
+                    id,
+                    name: map.settlements[li].name.clone(),
+                    kind: SiteKind::Hamlet,
+                    faction: owner,
+                    race: human,
+                    pos: p,
+                    region,
+                    coastal: false,
+                    leader: None,
+                    residents: Vec::new(),
+                    layout: Some(li),
+                });
+                map.society.factions[owner.index()].sites.push(id);
+            }
+        }
+    }
 }
 
 fn place_props(lay: &mut Layout, angles: &[f64], polylines: &[Vec<DVec2>]) {

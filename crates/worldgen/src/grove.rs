@@ -17,7 +17,7 @@ use crate::rng::Rng;
 
 /// Height of the platforms and bridges above the city's center ground.
 pub const DECK: f32 = 13.0;
-const RADIUS: f64 = 112.0;
+pub const RADIUS: f64 = 112.0;
 const PATH_WIDTH: f64 = 3.2;
 
 pub(crate) const ELF_WOOD: u32 = 0xd2bc94;

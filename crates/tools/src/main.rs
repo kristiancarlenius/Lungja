@@ -8,6 +8,7 @@ const USAGE: &str = "usage: tools uiart [--out DIR]
        tools worldgen [--seeds 1-4 | --seed N] [--size METERS] [--px PIXELS] [--out DIR] [--all-layers] [--town] [--dungeon] [--society]";
 
 fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("worldgen") => worldgen(&args[1..]),

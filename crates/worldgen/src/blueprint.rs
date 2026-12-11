@@ -1761,7 +1761,76 @@ pub fn structure(s: &Structure) -> Blueprint {
         StructureKind::Gate { low } => gatehouse(*low, s.seed),
         StructureKind::Bridge { length, ground, wet } => bridge(*length, ground, *wet, s.seed),
         StructureKind::Mine => mine(s.seed),
+        StructureKind::Windmill { low } => windmill(*low, s.seed),
     }
+}
+
+const CANVAS: u32 = 0xe4d8bc;
+
+/// A tower mill: a whitewashed tower tapering up from a stone footing, a door and small windows, a turning cap of
+/// shingles and the axle out of its front (+z) where the sails (`windmill_sails`) turn.
+fn windmill(low: f32, seed: u64) -> Blueprint {
+    let mut rng = Rng::new(seed ^ 0x3111);
+    let mut bp = Blueprint::default();
+    let ext = PartKind::Exterior;
+    let lime = if rng.chance(0.5) { PLASTER } else { STONE_WALL };
+    prism(&mut bp, 3.7, low - 1.5, 1.0, STONE, true);
+    // The tower in five courses, each a little narrower.
+    let courses = 5;
+    let top = 9.0f32;
+    for k in 0..courses {
+        let (y0, y1) = (1.0 + (top - 1.0) * k as f32 / courses as f32, 1.0 + (top - 1.0) * (k + 1) as f32 / courses as f32);
+        let r = 3.3 - 0.75 * (k as f32 + 0.5) / courses as f32;
+        prism(&mut bp, r, y0, y1 + 0.01, lime, true);
+    }
+    // A gallery ring under the cap, and the cap itself.
+    prism(&mut bp, 3.1, top - 0.1, top + 0.25, DARK_WOOD, false);
+    bp.add(Shape::Cone { sides: 8, radius: 3.0, height: 3.4 }, Vec3::Y * (top + 0.2), Quat::from_rotation_y(-std::f32::consts::FRAC_PI_8), SHINGLES, false, PartKind::Roof);
+    bp.cube(Vec3::new(-0.08, top + 3.4, -0.08), Vec3::new(0.08, top + 4.2, 0.08), IRON, false, ext);
+    // The axle and its housing out of the cap's front.
+    let hub = crate::settlement::WINDMILL_HUB;
+    bp.cube(Vec3::new(-0.7, hub.y - 0.7, 1.6), Vec3::new(0.7, hub.y + 0.7, 2.7), DARK_WOOD, false, ext);
+    bp.cube(Vec3::new(-0.22, hub.y - 0.22, 2.6), Vec3::new(0.22, hub.y + 0.22, hub.z - 0.1), TIMBER, false, ext);
+    // A door at the back, away from the sails, and small windows up the tower.
+    bp.cube(Vec3::new(-0.6, 1.0, -3.35), Vec3::new(0.6, 3.1, -2.9), DARK_WOOD, false, ext);
+    bp.cube(Vec3::new(-0.75, 3.1, -3.4), Vec3::new(0.75, 3.3, -2.9), TIMBER, false, ext);
+    for (a, y) in [(0.6f32, 4.2f32), (2.4, 5.6), (-1.9, 7.0), (3.4, 7.4)] {
+        let r = 3.3 - 0.75 * (y - 1.0) / (top - 1.0);
+        let c = Vec3::new(a.sin() * (r - 0.05), y, a.cos() * (r - 0.05));
+        bp.rotated(c, Vec3::new(0.32, 0.42, 0.08), a, 0x24201c, false, ext);
+    }
+    bp
+}
+
+/// A windmill's four sails around its hub (the origin), turning about +z: wooden stocks with a lattice of bars and
+/// canvas stretched on one side.
+pub fn windmill_sails(seed: u64) -> Blueprint {
+    let mut rng = Rng::new(seed ^ 0x5A11);
+    let mut bp = Blueprint::default();
+    let ext = PartKind::Exterior;
+    let len = 8.6f32;
+    let canvas = rng.chance(0.75);
+    bp.cube(Vec3::new(-0.35, -0.35, -0.2), Vec3::new(0.35, 0.35, 0.35), DARK_WOOD, false, ext);
+    for k in 0..4 {
+        let a = k as f32 * std::f32::consts::FRAC_PI_2 + 0.3;
+        let rot = Quat::from_rotation_z(a);
+        let at = |x: f32, y: f32, z: f32| rot * Vec3::new(x, y, z);
+        // The stock.
+        bp.add(Shape::Box(Vec3::new(0.12, len / 2.0, 0.1)), at(0.0, len / 2.0 + 0.2, 0.0), rot, TIMBER, false, ext);
+        // The lattice: two rails and bars across.
+        for x in [0.25f32, 1.45] {
+            bp.add(Shape::Box(Vec3::new(0.05, (len - 1.4) / 2.0, 0.05)), at(x, (len + 1.4) / 2.0, 0.08), rot, DARK_WOOD, false, ext);
+        }
+        let bars = 9;
+        for b in 0..bars {
+            let y = 1.5 + (len - 1.6) * b as f32 / (bars - 1) as f32;
+            bp.add(Shape::Box(Vec3::new(0.66, 0.04, 0.04)), at(0.85, y, 0.08), rot, DARK_WOOD, false, ext);
+        }
+        if canvas {
+            bp.add(Shape::Box(Vec3::new(0.58, (len - 1.6) / 2.0, 0.015)), at(0.85, (len + 1.4) / 2.0, 0.13), rot, CANVAS, false, ext);
+        }
+    }
+    bp
 }
 
 /// A stretch of curtain wall with a walkway, a crenellated parapet on the outside and a battered foot. Each piece
@@ -2067,7 +2136,8 @@ fn bridge(length: f32, ground: &[f32], wet: (f32, f32), seed: u64) -> Blueprint 
             let c = (s0 + s1) / 2.0;
             let hw = (s1 - s0) / 2.0;
             let lowest = (0..=8).map(|i| deck(s0 + (s1 - s0) * i as f32 / 8.0)).fold(f32::MAX, f32::min);
-            let rise = hw.min(lowest - 1.0 - spring).max(0.5);
+            // High bridges (over gorges) get tall arches, like a viaduct.
+            let rise = (lowest - 1.0 - spring).min(hw.max((lowest - 1.0 - spring) * 0.75).min(hw * 2.6)).max(0.5);
             (c, hw, rise)
         })
         .collect();

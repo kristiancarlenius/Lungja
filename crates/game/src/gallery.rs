@@ -337,6 +337,161 @@ pub enum Spot {
     Cove(CoveSpot),
     /// Places in the first elven city, see `city_spot`.
     City(CitySpot),
+    /// The country between the towns, see `country_spot`.
+    Country(CountrySpot),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountrySpot {
+    /// Fields and a windmill outside a town's wall, from a little way off.
+    Farms,
+    /// Close by a windmill's sails.
+    Windmill,
+    /// On the road into a hamlet.
+    Hamlet,
+    /// Beside the highest road bridge, looking at its arches.
+    Bridge,
+    /// On the road, crossing that bridge.
+    OnBridge,
+    /// On the rim of a gorge, looking down into it.
+    Gorge,
+    /// Partway up a mountain trail, looking up it.
+    Trail,
+    /// On a beach below a coastal range, looking inland.
+    Coast,
+}
+
+/// Where to stand for each country view.
+fn country_spot(map: &WorldMap, s: CountrySpot) -> Option<(DVec3, f32, f32)> {
+    let ground = |p: DVec2| DVec3::new(p.x, map.height_at(p.x, p.y) as f64, p.y);
+    let dry = |p: DVec2| map.in_bounds(p.x, p.y) && map.water_at(p.x, p.y).is_none_or(|w| w < map.height_at(p.x, p.y) - 0.3);
+    let xz = |v: DVec3| DVec2::new(v.x, v.z);
+    let mills = || map.settlements.iter().flat_map(|t| t.structures.iter().filter(|s| matches!(s.kind, StructureKind::Windmill { .. })).map(move |s| (t, s)));
+    match s {
+        CountrySpot::Farms => {
+            let (t, m) = mills().find(|(t, _)| t.wall_radius > 0.0)?;
+            let mill = xz(m.pos);
+            // Back from the mill, away from the town, so the fields, the mill and the wall line up.
+            let away = (mill - t.center).normalize_or(DVec2::X);
+            let side = away.perp();
+            for k in 0..24 {
+                let a = (k as f64 - 12.0) * 0.12;
+                let at = mill + (away * a.cos() + side * a.sin()) * 110.0;
+                if dry(at) {
+                    return Some((ground(at), yaw_toward((t.center + mill) / 2.0 - at), 0.0));
+                }
+            }
+            None
+        }
+        CountrySpot::Windmill => {
+            let (_, m) = mills().next()?;
+            let front = DVec2::new((m.yaw as f64).sin(), (m.yaw as f64).cos());
+            let at = xz(m.pos) + front * 26.0 + front.perp() * 8.0;
+            Some((ground(at), yaw_toward(xz(m.pos) - at), 0.22))
+        }
+        CountrySpot::Hamlet => {
+            let t = map.settlements.iter().filter(|t| t.wall_radius <= 0.0).max_by_key(|t| t.buildings.len())?;
+            let r = t.roads.first()?;
+            let dir = (r.b - r.a).normalize_or(DVec2::X);
+            let at = t.center + dir * 55.0;
+            Some((ground(at), yaw_toward(t.center - at), -0.03))
+        }
+        CountrySpot::Bridge | CountrySpot::OnBridge => {
+            // The bridge standing highest over its water.
+            let b = map.roads.bridges.iter().max_by(|a, b| {
+                let top = |s: &Structure| match &s.kind {
+                    StructureKind::Bridge { ground, .. } => ground.first().copied().unwrap_or(0.0).max(ground.last().copied().unwrap_or(0.0)),
+                    _ => 0.0,
+                };
+                top(a).total_cmp(&top(b))
+            })?;
+            let StructureKind::Bridge { length, .. } = &b.kind else { return None };
+            let along = DVec2::new((b.yaw as f64).sin(), (b.yaw as f64).cos());
+            let mid = xz(b.pos);
+            if s == CountrySpot::OnBridge {
+                let at = mid - along * (*length as f64 / 2.0 + 12.0);
+                return Some((ground(at), yaw_toward(along), -0.04));
+            }
+            for k in 0..20 {
+                for side in [1.0, -1.0] {
+                    let at = mid + along.perp() * side * (40.0 + k as f64 * 6.0) + along * (k as f64 * 3.0);
+                    if dry(at) {
+                        let look = DVec3::new(mid.x, b.pos.y, mid.y) - ground(at);
+                        let pitch = (look.y.atan2(DVec2::new(look.x, look.z).length())) as f32;
+                        return Some((ground(at), yaw_toward(mid - at), pitch));
+                    }
+                }
+            }
+            None
+        }
+        CountrySpot::Gorge => {
+            // A river cell with high dry ground a few cells to either side.
+            let cell = map.cfg.cell as f64;
+            let mut best: Option<(f32, DVec2, DVec2)> = None;
+            for k in 0..map.river.len() {
+                if map.river[k] <= 0.0 || map.biome[k] == Biome::Lake {
+                    continue;
+                }
+                let p = DVec2::new((k % map.n) as f64 * cell, (k / map.n) as f64 * cell);
+                let Some(w) = map.water_at(p.x, p.y) else { continue };
+                for d in 0..8 {
+                    let a = d as f64 / 8.0 * std::f64::consts::TAU;
+                    let dir = DVec2::new(a.cos(), a.sin());
+                    // A gorge's profile: a narrow floor beside the water, then walls on both sides.
+                    let floor = |s: f64| map.base_height_at(p.x + dir.x * s, p.y + dir.y * s) - w;
+                    let narrow = floor(8.0) < 3.0 && floor(-8.0) < 3.0;
+                    let (rim, far) = (p + dir * 22.0, p - dir * 22.0);
+                    let drop = (map.height_at(rim.x, rim.y) - w).min(map.height_at(far.x, far.y) - w);
+                    if narrow && drop > best.map_or(8.0, |b| b.0) && dry(rim) && dry(far) && dry(rim + dir * 6.0) {
+                        best = Some((drop, rim, p));
+                    }
+                }
+            }
+            let (_, rim, river) = best?;
+            let at = rim + (rim - river).normalize() * 3.0;
+            let look = ground(river) - ground(at);
+            Some((ground(at), yaw_toward(river - at + (river - at).perp() * 0.8), (look.y.atan2(DVec2::new(look.x, look.z).length()) * 0.6) as f32))
+        }
+        CountrySpot::Trail => {
+            let r = map.roads.routes.iter().filter(|r| r.kind == worldgen::roads::RouteKind::Trail).max_by(|a, b| a.length().total_cmp(&b.length()))?;
+            let n = r.points.len();
+            let at = r.points[n / 3];
+            let ahead = r.points[(n / 3 + 6).min(n - 1)];
+            let summit = *r.points.last()?;
+            let look = ground(summit) - ground(at);
+            let _ = ahead;
+            Some((ground(at), yaw_toward(summit - at), (look.y.atan2(DVec2::new(look.x, look.z).length()) * 0.5) as f32))
+        }
+        CountrySpot::Coast => {
+            // A dry spot near the sea with the land rising highest within a kilometer inland.
+            let mut best: Option<(f32, DVec2, DVec2)> = None;
+            let size = map.size() as f64;
+            let step = 48.0;
+            let mut z = step;
+            while z < size {
+                let mut x = step;
+                while x < size {
+                    let p = DVec2::new(x, z);
+                    x += step;
+                    let h = map.height_at(p.x, p.y);
+                    if map.biome_at(p.x, p.y) != Biome::Beach || !(0.5..6.0).contains(&h) || !dry(p) || !(0..8).any(|d| map.is_ocean_at(p.x + (d as f64 * 0.785).cos() * 40.0, p.y + (d as f64 * 0.785).sin() * 40.0)) {
+                        continue;
+                    }
+                    for d in 0..16 {
+                        let a = d as f64 / 16.0 * std::f64::consts::TAU;
+                        let q = p + DVec2::new(a.cos(), a.sin()) * 900.0;
+                        let hq = map.height_at(q.x, q.y);
+                        if best.is_none_or(|b| hq > b.0) {
+                            best = Some((hq, p, q));
+                        }
+                    }
+                }
+                z += step;
+            }
+            let (_, p, q) = best?;
+            Some((ground(p), yaw_toward(q - p), 0.12))
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -720,6 +875,9 @@ pub fn spot(map: &WorldMap, which: Spot) -> Option<(DVec3, f32, f32)> {
     }
     if let Spot::Cove(s) = which {
         return cove_spot(map, s);
+    }
+    if let Spot::Country(s) = which {
+        return country_spot(map, s);
     }
     if let Some(v) = town_spot(map, which) {
         return Some(v);

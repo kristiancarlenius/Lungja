@@ -93,7 +93,7 @@ pub(crate) fn build(lay: &mut Layout, polylines: &[Vec<DVec2>]) -> Vec<(DVec2, D
         if wet(lay.map, at) || blocked || (h(lay.map, at) - h(lay.map, end)).abs() > 6.0 {
             continue;
         }
-        lay.town.roads.push(Road { a: end, b: at, paved: true });
+        lay.town.roads.push(Road { a: end, b: at, paved: true, shown: true });
         let out = dir(angle);
         let mut p = at;
         for _ in 0..3 {
@@ -101,7 +101,7 @@ pub(crate) fn build(lay: &mut Layout, polylines: &[Vec<DVec2>]) -> Vec<(DVec2, D
             if wet(lay.map, q) {
                 break;
             }
-            lay.town.roads.push(Road { a: p, b: q, paved: false });
+            lay.town.roads.push(Road { a: p, b: q, paved: false, shown: true });
             p = q;
         }
         gates.push(Gate { angle, at, out });
@@ -195,31 +195,13 @@ pub(crate) fn build(lay: &mut Layout, polylines: &[Vec<DVec2>]) -> Vec<(DVec2, D
     }
 
     if let Some((a, b, along)) = bridge {
-        let water = (0..=20)
-            .map(|k| lay.map.water_at(a.lerp(b, k as f64 / 20.0).x, a.lerp(b, k as f64 / 20.0).y).unwrap_or(NO_WATER))
-            .fold(NO_WATER, f32::max);
-        let mid = (a + b) / 2.0;
-        let length = a.distance(b);
-        let samples = length.ceil() as usize + 1;
-        let ground: Vec<f32> = (0..samples)
-            .map(|k| {
-                let p = a + along * (k as f64).min(length);
-                let g = h(lay.map, p);
-                if wet(lay.map, p) { g.min(water - 1.5) - water } else { g - water }
-            })
-            .collect();
-        let wet_at: Vec<f64> = (0..samples).filter(|&k| wet(lay.map, a + along * (k as f64).min(length))).map(|k| k as f64 - length / 2.0).collect();
-        let wet_range = (*wet_at.first().unwrap_or(&-2.0) as f32, *wet_at.last().unwrap_or(&2.0) as f32);
         let seed = lay.rng.next_u64();
-        lay.town.structures.push(Structure {
-            kind: StructureKind::Bridge { length: length as f32, ground, wet: wet_range },
-            pos: DVec3::new(mid.x, water as f64, mid.y),
-            yaw: yaw_z(along),
-            seed,
-        });
+        if let Some(s) = bridge_between(lay.map, a, b, seed) {
+            lay.town.structures.push(s);
+        }
         if let Some(g) = nearest_gate(&gates, center, a) {
             road_to(lay, center, radius, g, a - along * 10.0);
-            lay.town.roads.push(Road { a: a - along * 10.0, b: a, paved: false });
+            lay.town.roads.push(Road { a: a - along * 10.0, b: a, paved: false, shown: true });
         }
         let mut p = b;
         for _ in 0..3 {
@@ -227,7 +209,7 @@ pub(crate) fn build(lay: &mut Layout, polylines: &[Vec<DVec2>]) -> Vec<(DVec2, D
             if wet(lay.map, q) {
                 break;
             }
-            lay.town.roads.push(Road { a: p, b: q, paved: false });
+            lay.town.roads.push(Road { a: p, b: q, paved: false, shown: true });
             p = q;
         }
     }
@@ -242,6 +224,34 @@ pub(crate) fn build(lay: &mut Layout, polylines: &[Vec<DVec2>]) -> Vec<(DVec2, D
     }
 
     gates.iter().map(|g| (g.at, g.out)).collect()
+}
+
+/// A stone bridge from one dry bank `a` to the other `b`, over the water between (a river, or the river at the
+/// bottom of a gorge, when the bridge stands high on its arches).
+pub(crate) fn bridge_between(map: &WorldMap, a: DVec2, b: DVec2, seed: u64) -> Option<Structure> {
+    let along = (b - a).normalize_or_zero();
+    if along == DVec2::ZERO {
+        return None;
+    }
+    // Rest a little on each bank.
+    let (a, b) = (a - along * 2.0, b + along * 2.0);
+    let length = a.distance(b);
+    let water = (0..=40).map(|k| a.lerp(b, k as f64 / 40.0)).map(|p| map.water_at(p.x, p.y).unwrap_or(NO_WATER)).fold(NO_WATER, f32::max);
+    if water <= NO_WATER {
+        return None;
+    }
+    let mid = (a + b) / 2.0;
+    let samples = length.ceil() as usize + 1;
+    let ground: Vec<f32> = (0..samples)
+        .map(|k| {
+            let p = a + along * (k as f64).min(length);
+            let g = h(map, p);
+            if wet(map, p) { g.min(water - 1.5) - water } else { g - water }
+        })
+        .collect();
+    let wet_at: Vec<f64> = (0..samples).filter(|&k| wet(map, a + along * (k as f64).min(length))).map(|k| k as f64 - length / 2.0).collect();
+    let wet_range = (*wet_at.first().unwrap_or(&-2.0) as f32, *wet_at.last().unwrap_or(&2.0) as f32);
+    Some(Structure { kind: StructureKind::Bridge { length: length as f32, ground, wet: wet_range }, pos: DVec3::new(mid.x, water as f64, mid.y), yaw: yaw_z(along), seed })
 }
 
 fn nearest_gate(gates: &[Gate], center: DVec2, to: DVec2) -> Option<Gate> {
@@ -266,10 +276,10 @@ fn road_to(lay: &mut Layout, center: DVec2, radius: f64, gate: Gate, target: DVe
         }
         a += turn * 0.12;
         let q = center + dir(a) * ring;
-        lay.town.roads.push(Road { a: p, b: q, paved: false });
+        lay.town.roads.push(Road { a: p, b: q, paved: false, shown: true });
         p = q;
     }
-    lay.town.roads.push(Road { a: p, b: target, paved: false });
+    lay.town.roads.push(Road { a: p, b: target, paved: false, shown: true });
 }
 
 /// The shortest crossing of a river near the town: the two dry ends and the direction from one to the other.

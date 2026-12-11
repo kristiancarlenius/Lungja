@@ -89,10 +89,69 @@ pub fn render(map: &WorldMap, layer: Layer, px: usize) -> Vec<u8> {
             row[x * 4..x * 4 + 4].copy_from_slice(&[c[0].min(255.0) as u8, c[1].min(255.0) as u8, c[2].min(255.0) as u8, 255]);
         }
     });
+    if matches!(layer, Layer::Relief | Layer::Political) {
+        stamp_routes(map, px, &mut out);
+    }
     if matches!(layer, Layer::Political) {
         stamp_markers(map, px, &mut out);
     }
     out
+}
+
+/// Fields (gold), roads (brown), orc tracks (dark brown), goblin tracks (olive), elven paths (white), mountain
+/// trails (red), bridges (black) and the built places (dark red).
+fn stamp_routes(map: &WorldMap, px: usize, out: &mut [u8]) {
+    use crate::roads::RouteKind;
+    let scale = px as f64 / map.cfg.size as f64;
+    let mut put = |p: glam::DVec2, c: u32, r: i64| {
+        let (cx, cy) = ((p.x * scale) as i64, (p.y * scale) as i64);
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let (x, y) = (cx + dx, cy + dy);
+                if x >= 0 && y >= 0 && x < px as i64 && y < px as i64 {
+                    let k = (y as usize * px + x as usize) * 4;
+                    out[k..k + 4].copy_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]);
+                }
+            }
+        }
+    };
+    for t in &map.settlements {
+        for f in &t.fields {
+            let n = (f.length.max(f.half * 2.0) / (0.6 / scale)).ceil() as i32;
+            for a in -n..=n {
+                for b in -n..=n {
+                    let q = f.center + f.dir * (a as f64 / n as f64 * f.length / 2.0) + f.dir.perp() * (b as f64 / n as f64 * f.half);
+                    put(q, 0xd8b840, 0);
+                }
+            }
+        }
+    }
+    for r in &map.roads.routes {
+        let c = match r.kind {
+            RouteKind::Road => 0x7a4a1e,
+            RouteKind::Track => 0x4a2a10,
+            RouteKind::Mire => 0x4a5a20,
+            RouteKind::Elven => 0xf4f4e8,
+            RouteKind::Trail => 0xd03030,
+        };
+        for w in r.points.windows(2) {
+            let n = (w[0].distance(w[1]) * scale * 2.0).ceil().max(1.0) as usize;
+            for s in 0..=n {
+                put(w[0].lerp(w[1], s as f64 / n as f64), c, 0);
+            }
+        }
+    }
+    for b in &map.roads.bridges {
+        put(glam::DVec2::new(b.pos.x, b.pos.z), 0x101010, 1);
+    }
+    for t in &map.settlements {
+        put(t.center, 0x8a1a10, if t.wall_radius > 0.0 { 3 } else { 1 });
+        for s in &t.structures {
+            if matches!(s.kind, crate::settlement::StructureKind::Windmill { .. }) {
+                put(glam::DVec2::new(s.pos.x, s.pos.z), 0xffffff, 1);
+            }
+        }
+    }
 }
 
 fn stamp_markers(map: &WorldMap, px: usize, out: &mut [u8]) {

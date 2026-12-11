@@ -6,5 +6,6 @@ edition.workspace = true
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 rayon = "1.12.0"
+env_logger = "0.11.12"
 uiart = { version = "0.1.0", path = "../uiart" }
 worldgen = { version = "0.1.0", path = "../worldgen" }

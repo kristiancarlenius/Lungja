@@ -29,8 +29,10 @@ pub enum MarkKind {
     Flagstone = 4,
     /// Goblin mud.
     Mud = 5,
-    /// A worn footpath from a door to the street.
+    /// A worn footpath from a door to the street, and mountain trails.
     Footpath = 6,
+    /// A ploughed field: furrows along its length, with a crop on the ridges.
+    Field = 7,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -148,14 +150,21 @@ impl Marks {
 pub fn build(map: &WorldMap) -> Marks {
     let mut list = Vec::new();
     for town in &map.settlements {
+        for f in &town.fields {
+            // Segments paint a half width past each end, so the ends come in by that much.
+            let along = f.dir * (f.length / 2.0 - f.half).max(0.5);
+            list.push(GroundMark::seg(f.center - along, f.center + along, f.half.min(15.5) as f32, MarkKind::Field));
+        }
         for r in &town.roads {
-            if r.a.distance(r.b) < 0.01 {
+            if r.a.distance(r.b) < 0.01 || !r.shown {
                 continue;
             }
             let kind = if r.paved { MarkKind::Cobble } else { MarkKind::DirtRoad };
             list.push(GroundMark::seg(r.a, r.b, ROAD_WIDTH / 2.0, kind));
         }
-        list.push(GroundMark::disc(town.center, town.plaza_radius as f32, MarkKind::Cobble));
+        if town.wall_radius > 0.0 {
+            list.push(GroundMark::disc(town.center, town.plaza_radius as f32, MarkKind::Cobble));
+        }
         // Footpaths worn from each door to the nearest street, wandering a little.
         for bld in &town.buildings {
             let front = bld.to_world(Vec3::new(0.0, 0.0, bld.depth / 2.0 + 0.4));
@@ -198,6 +207,13 @@ pub fn build(map: &WorldMap) -> Marks {
     for c in &map.coves {
         for &(a, b) in &c.paths {
             list.push(GroundMark::seg(a, b, 1.3, MarkKind::Mud));
+        }
+    }
+    for r in &map.roads.routes {
+        for (a, b) in r.segments() {
+            if a.distance(b) > 0.01 {
+                list.push(GroundMark::seg(a, b, r.kind.half(), r.kind.mark()));
+            }
         }
     }
     Marks::new(list)

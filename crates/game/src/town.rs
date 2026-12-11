@@ -26,6 +26,8 @@ struct Placed {
 pub struct Towns {
     placed: Vec<Placed>,
     lights: Vec<PointLight>,
+    /// Windmill sails: the mesh, the hub in the world, the mill's yaw and where in its turn it starts.
+    sails: Vec<(MeshId, DVec3, f32, f32)>,
 }
 
 fn material(s: Surface) -> f32 {
@@ -235,6 +237,7 @@ impl Towns {
     pub fn new(map: &WorldMap, renderer: &mut Renderer) -> Self {
         let mut placed = Vec::new();
         let mut lights = Vec::new();
+        let mut sails = Vec::new();
         let mut prop_meshes: HashMap<(PropKind, u32), (MeshId, Blueprint)> = HashMap::new();
 
         for town in &map.settlements {
@@ -250,6 +253,11 @@ impl Towns {
                 let mesh = renderer.upload_mesh(&blueprint_mesh(&bp));
                 placed.push(Placed { mesh, pos: s.pos, rot: Quat::from_rotation_y(s.yaw) });
                 add_lights(&mut lights, &bp, s.pos, s.yaw);
+                if matches!(s.kind, worldgen::settlement::StructureKind::Windmill { .. }) {
+                    let mesh = renderer.upload_mesh(&blueprint_mesh(&blueprint::windmill_sails(s.seed)));
+                    let hub = s.pos + (Quat::from_rotation_y(s.yaw) * worldgen::settlement::WINDMILL_HUB).as_dvec3();
+                    sails.push((mesh, hub, s.yaw, (s.seed % 628) as f32 / 100.0));
+                }
             }
 
             for p in &town.props {
@@ -263,6 +271,11 @@ impl Towns {
                     add_lights(&mut lights, bp, p.pos, p.yaw);
                 }
             }
+        }
+        // Bridges carrying the roads over rivers and gorges.
+        for s in &map.roads.bridges {
+            let bp = blueprint::structure(s);
+            placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&bp)), pos: s.pos, rot: Quat::from_rotation_y(s.yaw) });
         }
         for c in &map.cities {
             for (bp, pos, yaw) in c.pieces() {
@@ -297,14 +310,22 @@ impl Towns {
             placed.push(Placed { mesh: renderer.upload_mesh(&blueprint_mesh(&under)), pos: d.origin, rot: d.rot() });
             add_lights(&mut lights, &under, d.origin, d.yaw);
         }
-        log::info!("towns: {} meshes placed, {} lights", placed.len(), lights.len());
-        Self { placed, lights }
+        log::info!("towns: {} meshes placed, {} lights, {} windmills", placed.len(), lights.len(), sails.len());
+        Self { placed, lights, sails }
     }
 
-    pub fn draw(&self, renderer: &mut Renderer, camera: &Camera) {
+    /// Draws everything built near the camera; `time` (seconds) turns the windmills' sails.
+    pub fn draw(&self, renderer: &mut Renderer, camera: &Camera, time: f32) {
         for p in &self.placed {
             if p.pos.distance(camera.pos) < DRAW_DISTANCE {
                 renderer.draw(camera, p.mesh, p.pos, p.rot, Vec3::ONE, Vec4::ONE);
+            }
+        }
+        for &(mesh, hub, yaw, phase) in &self.sails {
+            if hub.distance(camera.pos) < DRAW_DISTANCE {
+                // A lazy turn, about one revolution every eight seconds.
+                let rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(-(time * 0.8 + phase));
+                renderer.draw(camera, mesh, hub, rot, Vec3::ONE, Vec4::ONE);
             }
         }
     }

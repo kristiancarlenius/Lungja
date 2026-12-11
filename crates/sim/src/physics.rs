@@ -243,6 +243,9 @@ impl Colliders {
                 c.add_blueprint(&bp, p.pos, p.yaw);
             }
         }
+        for s in &map.roads.bridges {
+            c.add_blueprint(&blueprint::structure(s), s.pos, s.yaw);
+        }
         for city in &map.cities {
             for (bp, pos, yaw) in city.pieces() {
                 c.add_blueprint(&bp, pos, yaw);

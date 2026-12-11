@@ -15,6 +15,7 @@ pub mod noise;
 mod outskirts;
 pub mod preview;
 pub mod rng;
+pub mod roads;
 pub mod settlement;
 pub mod society;
 pub mod tier;
@@ -41,9 +42,18 @@ impl WorldMap {
         let rivers = self.river.iter().filter(|r| **r > 0.0).count();
         parts.push(format!("peak {peak:.0} m"));
         parts.push(format!("river cells {rivers}"));
-        for s in &self.settlements {
-            parts.push(format!("town {} ({} buildings)", s.name, s.buildings.len()));
+        for s in self.settlements.iter().filter(|s| s.wall_radius > 0.0) {
+            parts.push(format!("town {} ({} buildings, {} fields)", s.name, s.buildings.len(), s.fields.len()));
         }
+        let hamlets: Vec<&settlement::Settlement> = self.settlements.iter().filter(|s| s.wall_radius <= 0.0).collect();
+        parts.push(format!("{} hamlets ({} houses)", hamlets.len(), hamlets.iter().map(|s| s.buildings.len()).sum::<usize>()));
+        let mills = self.settlements.iter().flat_map(|s| &s.structures).filter(|s| matches!(s.kind, settlement::StructureKind::Windmill { .. })).count();
+        parts.push(format!("{mills} windmills"));
+        for kind in [roads::RouteKind::Road, roads::RouteKind::Track, roads::RouteKind::Mire, roads::RouteKind::Elven, roads::RouteKind::Trail] {
+            let rs: Vec<&roads::Route> = self.roads.routes.iter().filter(|r| r.kind == kind).collect();
+            parts.push(format!("{} {kind:?} routes {:.1} km", rs.len(), rs.iter().map(|r| r.length()).sum::<f64>() / 1000.0));
+        }
+        parts.push(format!("{} bridges", self.roads.bridges.len()));
         for d in &self.dungeons {
             parts.push(format!("dungeon {} ({} foes)", d.name, d.foes.len()));
         }

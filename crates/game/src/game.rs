@@ -951,7 +951,7 @@ impl Session {
 
         let camera = eng.camera.clone();
         self.terrain.update(&mut eng.renderer, &camera);
-        self.towns.draw(&mut eng.renderer, &camera);
+        self.towns.draw(&mut eng.renderer, &camera, self.time);
         self.draw_weather(&mut eng.renderer, &camera);
         if let Some(g) = &self.gallery {
             g.draw(&mut eng.renderer, &camera);
