@@ -2,6 +2,8 @@ use engine::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stro
 use net::PlayerStatus;
 use sim::items::{self, ItemDef, ItemKind, LEFT, RIGHT, Requirement, SLOTS, Skill, Spell, Tier};
 
+use crate::theme::{self, BRASS, BRASS_DARK, INK, INK_FADED, LIGHT, OXBLOOD};
+
 
 const MARKER_TIME: f32 = 0.28;
 
@@ -71,7 +73,12 @@ fn hud_scale(ctx: &egui::Context) -> f32 {
 }
 
 const FULL_UV: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-const SCREEN_TEXT: Color32 = Color32::from_rgb(120, 240, 230);
+
+/// Letters cut into brass: dark, with a bright lower edge.
+fn engraved(p: &egui::Painter, at: Pos2, anchor: Align2, text: &str, font: FontId) {
+    p.text(at + Vec2::new(0.5, 0.8), anchor, text, font.clone(), Color32::from_rgba_unmultiplied(255, 232, 170, 130));
+    p.text(at, anchor, text, font, Color32::from_rgb(52, 32, 12));
+}
 
 fn image(p: &egui::Painter, tex: &egui::TextureHandle, rect: Rect) {
     p.image(tex.id(), rect, FULL_UV, Color32::WHITE);
@@ -142,7 +149,7 @@ fn fluid(p: &egui::Painter, inner: Rect, level: f32, color: Color32, time: f32, 
     }
 }
 
-/// Health, magic and stamina as fluids in glass tubes on a bronze panel in the bottom left corner.
+/// Health, magic and stamina as fluids in glass vials on a walnut and brass panel in the bottom left corner.
 pub fn vitals(ctx: &egui::Context, s: &PlayerStatus, art: &Art, time: f32) {
     use uiart::layout::*;
     let p = painter(ctx, "vitals");
@@ -153,9 +160,9 @@ pub fn vitals(ctx: &egui::Context, s: &PlayerStatus, art: &Art, time: f32) {
     image(&p, &art.vitals, Rect::from_min_size(origin, Vec2::new(VITALS.0, VITALS.1) * k));
     let low_health = s.health / s.max_health.max(1.0) < 0.25;
     for (i, (label, v, max, color)) in [
-        ("HEALTH", s.health, s.max_health, Color32::from_rgb(225, 24, 30)),
-        ("MAGIC", s.mana, s.max_mana, Color32::from_rgb(40, 95, 255)),
-        ("STAMINA", s.stamina, s.max_stamina, Color32::from_rgb(40, 215, 80)),
+        ("Health", s.health, s.max_health, Color32::from_rgb(200, 22, 26)),
+        ("Magic", s.mana, s.max_mana, Color32::from_rgb(50, 110, 235)),
+        ("Stamina", s.stamina, s.max_stamina, Color32::from_rgb(70, 190, 70)),
     ]
     .into_iter()
     .enumerate()
@@ -167,16 +174,20 @@ pub fn vitals(ctx: &egui::Context, s: &PlayerStatus, art: &Art, time: f32) {
         fluid(&p, inner, v / max.max(1.0), color, time, i as u32 + 1);
         image(&p, &art.tube, tube);
         let lcd = Pos2::new(tube.center().x, at(0.0, LCD_Y + LCD.1 / 2.0).y);
-        p.text(lcd, Align2::CENTER_CENTER, format!("{:.0}", v.max(0.0)), FontId::monospace(13.0 * k), SCREEN_TEXT);
-        p.text(Pos2::new(tube.center().x, at(0.0, LABEL_Y).y), Align2::CENTER_TOP, label, FontId::proportional(9.5 * k), Color32::from_rgb(235, 205, 150));
+        p.text(lcd + Vec2::new(0.0, 0.5 * k), Align2::CENTER_CENTER, format!("{:.0}", v.max(0.0)), FontId::monospace(13.5 * k), INK);
+        engraved(&p, Pos2::new(tube.center().x, at(0.0, LABEL_Y + 4.5).y), Align2::CENTER_CENTER, label, theme::heading_font(11.0 * k));
     }
-    p.text(at(XP_BAR.0, INFO_Y), Align2::LEFT_TOP, format!("LV {}    ARMOR {:.0}", s.level, s.armor), FontId::monospace(11.5 * k), SCREEN_TEXT);
+    let info = at(0.0, INFO_Y + 5.0).y;
+    p.text(Pos2::new(at(XP_BAR.0 + 6.0, 0.0).x, info), Align2::LEFT_CENTER, format!("Level {}", s.level), FontId::monospace(11.5 * k), INK);
+    p.text(Pos2::new(at(XP_BAR.2 - 6.0, 0.0).x, info), Align2::RIGHT_CENTER, format!("Armor {:.0}", s.armor), FontId::monospace(11.5 * k), INK);
     let xp = Rect::from_min_max(at(XP_BAR.0, XP_BAR.1), at(XP_BAR.2, XP_BAR.3));
     let f = (s.xp as f32 / s.xp_next.max(1) as f32).clamp(0.0, 1.0);
     if f > 0.0 {
         let fill = Rect::from_min_size(xp.min, Vec2::new(xp.width() * f, xp.height()));
-        p.rect_filled(fill.expand(1.5), CornerRadius::same(3), Color32::from_rgba_unmultiplied(255, 170, 40, 40));
-        p.rect_filled(fill, CornerRadius::same(2), Color32::from_rgb(255, 180, 60));
+        // Glowing amber in the glass channel.
+        p.rect_filled(fill.expand(1.5), CornerRadius::same(3), Color32::from_rgba_unmultiplied(255, 170, 40, 45));
+        p.rect_filled(fill, CornerRadius::same(2), Color32::from_rgb(240, 160, 50));
+        p.rect_filled(Rect::from_min_size(fill.min + Vec2::new(0.0, 1.0), Vec2::new(fill.width(), fill.height() * 0.3)), CornerRadius::same(1), Color32::from_rgba_unmultiplied(255, 236, 180, 140));
     }
 }
 
@@ -201,20 +212,25 @@ pub fn enemies(ctx: &egui::Context, list: &[EnemyBar], my_level: u32) {
         let fade = e.dead_for.map_or(1.0, |t| (1.0 - t / 2.5).clamp(0.0, 1.0));
         let alpha = |c: Color32| c.gamma_multiply(fade);
         let name = if e.dead_for.is_some() { format!("{} (dead)", e.name) } else { e.name.to_string() };
-        p.text(Pos2::new(x, y), Align2::LEFT_TOP, name, FontId::proportional(15.0), alpha(Color32::from_rgb(240, 230, 210)));
-        p.text(Pos2::new(x + w, y), Align2::RIGHT_TOP, format!("Lv {}", e.level), FontId::proportional(15.0), alpha(level_color(e.level, my_level)));
-        let rect = Rect::from_min_size(Pos2::new(x, y + 20.0), Vec2::new(w, 10.0));
-        p.rect_filled(rect.expand(2.0), CornerRadius::same(2), alpha(Color32::from_black_alpha(170)));
+        theme::shadowed(&p, Pos2::new(x, y), Align2::LEFT_TOP, name, theme::heading_font(17.0), alpha(LIGHT));
+        theme::shadowed(&p, Pos2::new(x + w, y), Align2::RIGHT_TOP, format!("Lv {}", e.level), FontId::monospace(14.0), alpha(level_color(e.level, my_level)));
+        // A brass framed gauge: walnut behind, ivory where health was just lost, red for what is left.
+        let rect = Rect::from_min_size(Pos2::new(x, y + 22.0), Vec2::new(w, 9.0));
+        p.rect_filled(rect.expand(3.0), CornerRadius::same(4), alpha(BRASS_DARK));
+        p.rect_stroke(rect.expand(3.0), CornerRadius::same(4), Stroke::new(1.5, alpha(BRASS)), egui::StrokeKind::Inside);
+        p.rect_filled(rect, CornerRadius::same(2), alpha(Color32::from_rgb(30, 18, 10)));
         let chip = Rect::from_min_size(rect.min, Vec2::new(w * e.chip.clamp(0.0, 1.0), rect.height()));
-        p.rect_filled(chip, CornerRadius::same(2), alpha(Color32::from_rgb(235, 225, 200)));
+        p.rect_filled(chip, CornerRadius::same(2), alpha(Color32::from_rgb(236, 222, 190)));
         let fill = Rect::from_min_size(rect.min, Vec2::new(w * e.hp.clamp(0.0, 1.0), rect.height()));
-        p.rect_filled(fill, CornerRadius::same(2), alpha(Color32::from_rgb(190, 40, 35)));
+        p.rect_filled(fill, CornerRadius::same(2), alpha(Color32::from_rgb(176, 30, 24)));
+        p.rect_filled(Rect::from_min_size(fill.min, Vec2::new(fill.width(), 2.5)), CornerRadius::same(1), alpha(Color32::from_rgba_unmultiplied(255, 190, 170, 90)));
         y += 44.0;
     }
 }
 
-/// The weapon sets as a rolodex on a screen in the bottom right corner: the equipped set in the middle with an
-/// arrow, the previous one above and the next one below dimmed. `roll` (-1 to 1) slides the cards while switching.
+/// The weapon sets as a card file in the bottom right corner: the equipped set's card in the middle of the
+/// parchment window with a brass pointer, the previous one above and the next one below faded. `roll` (-1 to 1)
+/// turns the cards while switching.
 pub fn rolodex(ctx: &egui::Context, s: &PlayerStatus, roll: f32, art: &Art) {
     use uiart::layout::*;
     let p = painter(ctx, "rolodex");
@@ -232,13 +248,13 @@ pub fn rolodex(ctx: &egui::Context, s: &PlayerStatus, roll: f32, art: &Art) {
     for step in -2..=2 {
         let set = (s.active as i32 + step).rem_euclid(n) as usize;
         let pos = step as f32 + roll;
-        let fade = (1.0 - pos.abs() * 0.5).clamp(0.0, 1.0);
+        let fade = (1.0 - pos.abs() * 0.35).clamp(0.0, 1.0);
         if fade <= 0.0 {
             continue;
         }
         let y = mid + pos * row;
         let active = step == 0;
-        let dim = |c: Color32| if active { c } else { Color32::from_rgb(90, 150, 150) };
+        let dim = |c: Color32| if active { c } else { INK_FADED };
         let alpha = |c: Color32| c.gamma_multiply(fade);
         let size = if active { 17.0 } else { 13.5 } * k;
         let slot = s.loadouts[set];
@@ -246,24 +262,30 @@ pub fn rolodex(ctx: &egui::Context, s: &PlayerStatus, roll: f32, art: &Art) {
             (Some(r), l) => (Some(r), l),
             (None, l) => (l, None),
         };
-        clip.text(Pos2::new(x - 10.0 * k, y), Align2::RIGHT_CENTER, format!("{}", set + 1), FontId::monospace(size - 3.0 * k), alpha(SCREEN_TEXT));
+        clip.text(Pos2::new(x - 10.0 * k, y), Align2::RIGHT_CENTER, format!("{}", set + 1), FontId::monospace(size - 3.0 * k), alpha(if active { OXBLOOD } else { INK_FADED }));
         let name = main.map_or_else(|| "Empty hands".to_string(), |d| d.name.clone());
-        let color = main.map_or(Color32::from_gray(150), |d| tier_color(d.tier));
+        let color = main.map_or(INK_FADED, |d| theme::tier_ink(d.tier));
         let line = if off.is_some() { y - 8.0 * k } else { y };
-        clip.text(Pos2::new(x, line), Align2::LEFT_CENTER, name, FontId::proportional(size), alpha(dim(color)));
+        let font = if active { theme::heading_font(size + 1.0 * k) } else { FontId::proportional(size) };
+        clip.text(Pos2::new(x, line), Align2::LEFT_CENTER, name, font, alpha(dim(color)));
         if let Some(o) = off {
-            clip.text(Pos2::new(x, y + 10.0 * k), Align2::LEFT_CENTER, format!("+ {}", o.name), FontId::proportional(size - 4.0 * k), alpha(dim(tier_color(o.tier))));
+            clip.text(Pos2::new(x, y + 10.0 * k), Align2::LEFT_CENTER, format!("and {}", o.name), FontId::proportional(size - 3.0 * k).clone(), alpha(dim(theme::tier_ink(o.tier))));
+        }
+        if active {
+            // A ruled line under the card in use.
+            let rule = y + 21.0 * k;
+            clip.line_segment([Pos2::new(x, rule), Pos2::new(screen.right() - 16.0 * k, rule)], Stroke::new(1.0, Color32::from_rgba_unmultiplied(132, 32, 24, 90)));
         }
     }
-    // The arrow stays put and points at whatever is equipped, glowing like the circuit traces.
-    let tip = Pos2::new(screen.left() - 6.0 * k, mid);
-    let arrow = vec![tip + Vec2::new(-13.0, -10.0) * k, tip, tip + Vec2::new(-13.0, 10.0) * k];
-    p.add(egui::Shape::convex_polygon(arrow.iter().map(|v| *v + Vec2::new(-1.0, 0.0)).collect(), Color32::from_rgba_unmultiplied(40, 240, 230, 50), Stroke::new(4.0 * k, Color32::from_rgba_unmultiplied(40, 240, 230, 40))));
-    p.add(egui::Shape::convex_polygon(arrow, SCREEN_TEXT, Stroke::new(1.0, Color32::from_rgb(20, 60, 60))));
+    // A brass pointer stays put and points at whatever is in use.
+    let tip = Pos2::new(screen.left() + 4.0 * k, mid);
+    let arrow = vec![tip + Vec2::new(-14.0, -7.0) * k, tip, tip + Vec2::new(-14.0, 7.0) * k];
+    p.add(egui::Shape::convex_polygon(arrow.iter().map(|v| *v + Vec2::new(1.0, 1.5) * k).collect(), Color32::from_black_alpha(90), Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(arrow, BRASS, Stroke::new(1.0, Color32::from_rgb(70, 44, 14))));
 }
 
-/// A radar in a compass in the top left. The map turns with you (you are the arrow in the middle, looking up);
-/// the compass ring turns too, so its N always points north.
+/// A map in a brass compass in the top left. The map turns with you (you are the needle in the middle, looking
+/// up); the compass ring turns too, so its N always points north.
 pub struct Radar<'a> {
     pub texture: egui::TextureId,
     pub world_size: f64,
@@ -314,7 +336,8 @@ pub fn radar(ctx: &egui::Context, r: &Radar, art: &Art) {
         let (wx, wz) = (r.pos.x + (rx * sx - fx * sy) * RADAR_RANGE, r.pos.z + (rz * sx - fz * sy) * RADAR_RANGE);
         Pos2::new((wx / r.world_size) as f32, (wz / r.world_size) as f32)
     };
-    let tint = Color32::from_rgb(170, 200, 190);
+    // Sepia, like an old chart.
+    let tint = Color32::from_rgb(222, 200, 156);
     mesh.vertices.push(egui::epaint::Vertex { pos: c, uv: uv(0.0, 0.0), color: tint });
     for i in 0..=segs {
         let a = i as f64 / segs as f64 * std::f64::consts::TAU;
@@ -328,8 +351,11 @@ pub fn radar(ctx: &egui::Context, r: &Radar, art: &Art) {
     for (pos, name) in r.places {
         // Names need room, so only places well inside the disc get one.
         if let Some(at) = to_screen(pos.x, pos.y, 0.7) {
-            p.rect_filled(Rect::from_center_size(at, Vec2::splat(4.5)), CornerRadius::same(1), Color32::WHITE);
-            p.text(at + Vec2::new(0.0, -4.0), Align2::CENTER_BOTTOM, *name, FontId::proportional(10.0), Color32::from_rgb(235, 245, 240));
+            p.rect_filled(Rect::from_center_size(at, Vec2::splat(4.5)), CornerRadius::same(1), INK);
+            for d in [Vec2::new(-0.8, 0.0), Vec2::new(0.8, 0.0), Vec2::new(0.0, -0.8), Vec2::new(0.0, 0.8)] {
+                p.text(at + Vec2::new(0.0, -4.0) + d, Align2::CENTER_BOTTOM, *name, theme::heading_font(11.0), Color32::from_rgba_unmultiplied(244, 232, 200, 170));
+            }
+            p.text(at + Vec2::new(0.0, -4.0), Align2::CENTER_BOTTOM, *name, theme::heading_font(11.0), INK);
         }
     }
     for (pos, color) in r.dots {
@@ -352,11 +378,10 @@ pub fn radar(ctx: &egui::Context, r: &Radar, art: &Art) {
             p.add(egui::Shape::convex_polygon(vec![at + dir * 8.0, at - dir * 4.0 + side * 6.0, at - dir * 4.0 - side * 6.0], crate::journal::GOLD, Stroke::new(1.2, Color32::from_rgb(60, 40, 10))));
         }
     }
-    p.add(egui::Shape::convex_polygon(
-        vec![c + Vec2::new(0.0, -8.0), c + Vec2::new(5.5, 6.0), c + Vec2::new(0.0, 3.0), c + Vec2::new(-5.5, 6.0)],
-        Color32::from_rgb(255, 210, 90),
-        Stroke::new(1.0, Color32::BLACK),
-    ));
+    // You: a brass needle with a red tip, on a pivot.
+    p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(0.0, -10.0), c + Vec2::new(4.0, 0.0), c + Vec2::new(-4.0, 0.0)], OXBLOOD, Stroke::new(1.0, Color32::from_rgb(40, 20, 8))));
+    p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(4.0, 0.0), c + Vec2::new(0.0, 8.0), c + Vec2::new(-4.0, 0.0)], BRASS, Stroke::new(1.0, Color32::from_rgb(40, 20, 8))));
+    p.circle_filled(c, 2.2, BRASS_DARK);
     image(&p, &art.compass, rect);
 
     // The turning ring: north on screen, then ticks and letters clockwise from there.
@@ -375,23 +400,26 @@ pub fn compass_ring(p: &egui::Painter, c: Pos2, k: f32, north: f32) {
         let cardinal = deg % 90 == 0;
         if cardinal {
             let (letter, color) = match deg {
-                0 => ("N", Color32::from_rgb(255, 70, 120)),
-                90 => ("E", Color32::from_rgb(240, 215, 160)),
-                180 => ("S", Color32::from_rgb(240, 215, 160)),
-                _ => ("W", Color32::from_rgb(240, 215, 160)),
+                0 => ("N", OXBLOOD),
+                90 => ("E", INK),
+                180 => ("S", INK),
+                _ => ("W", INK),
             };
             let at = c + dir * (b0 + b1) / 2.0;
-            let galley = p.layout_no_wrap(letter.to_string(), FontId::proportional(14.0 * k), color);
+            let galley = p.layout_no_wrap(letter.to_string(), theme::title_font(15.0 * k), color);
             let shape = egui::epaint::TextShape::new(at, galley, color).with_angle_and_anchor(a + std::f32::consts::FRAC_PI_2, Align2::CENTER_CENTER);
-            if deg == 0 {
-                p.circle_filled(at, 9.0 * k, Color32::from_rgba_unmultiplied(255, 40, 110, 40));
-            }
             p.add(shape);
         } else {
+            // Engraved ticks on the ivory: long every 30 degrees, a diamond at the half winds.
             let major = deg % 30 == 0;
-            let (from, to) = (b1 - if major { 7.0 } else { 4.0 } * k, b1 - 1.5 * k);
-            let color = if major { Color32::from_rgb(120, 240, 230) } else { Color32::from_rgb(150, 130, 100) };
-            p.line_segment([c + dir * from, c + dir * to], Stroke::new(if major { 1.6 } else { 1.0 }, color));
+            let (from, to) = (b1 - if major { 7.5 } else { 4.0 } * k, b1 - 1.0 * k);
+            let color = if major { INK } else { INK_FADED };
+            p.line_segment([c + dir * from, c + dir * to], Stroke::new(if major { 1.5 } else { 0.9 } * k.max(0.7), color));
+            if deg % 45 == 0 {
+                let m = c + dir * ((b0 + b1) / 2.0);
+                let side = Vec2::new(-dir.y, dir.x) * 2.2 * k;
+                p.add(egui::Shape::convex_polygon(vec![m + dir * 4.0 * k, m + side, m - dir * 4.0 * k, m - side], OXBLOOD.gamma_multiply(0.8), Stroke::NONE));
+            }
         }
     }
 }
@@ -448,8 +476,8 @@ pub fn crosshair(ctx: &egui::Context, draw: f32, m: &Marker) {
     }
     if m.parry > 0.0 {
         let f = m.parry / 0.5;
-        p.circle_stroke(c, 18.0 + (1.0 - f) * 40.0, Stroke::new(3.0, Color32::from_rgb(255, 240, 200).gamma_multiply(f)));
-        p.text(c + Vec2::new(0.0, 46.0), Align2::CENTER_CENTER, "PARRY", FontId::proportional(20.0), Color32::from_rgb(255, 235, 190).gamma_multiply(f));
+        p.circle_stroke(c, 18.0 + (1.0 - f) * 40.0, Stroke::new(3.0, Color32::from_rgb(255, 220, 150).gamma_multiply(f)));
+        theme::shadowed(&p, c + Vec2::new(0.0, 46.0), Align2::CENTER_CENTER, "Parry", theme::heading_font(24.0), Color32::from_rgb(255, 225, 160).gamma_multiply(f));
     }
 }
 
@@ -466,7 +494,7 @@ pub fn toasts(ctx: &egui::Context, list: &[Toast]) {
     let mut y = r.bottom() - 110.0;
     for t in list.iter().rev() {
         let a = (t.t / 0.6).clamp(0.0, 1.0);
-        p.text(Pos2::new(r.center().x, y), Align2::CENTER_BOTTOM, &t.text, FontId::proportional(18.0), t.color.gamma_multiply(a));
+        theme::shadowed(&p, Pos2::new(r.center().x, y), Align2::CENTER_BOTTOM, &t.text, FontId::proportional(19.0), t.color.gamma_multiply(a));
         y -= 26.0;
     }
 }
@@ -475,7 +503,7 @@ pub fn banner(ctx: &egui::Context, text: &str, t: f32) {
     let p = painter(ctx, "banner");
     let r = ctx.content_rect();
     let a = (t / 0.8).clamp(0.0, 1.0);
-    p.text(r.center() - Vec2::new(0.0, 140.0), Align2::CENTER_CENTER, text, FontId::proportional(40.0), Color32::from_rgb(240, 210, 120).gamma_multiply(a));
+    theme::shadowed(&p, r.center() - Vec2::new(0.0, 140.0), Align2::CENTER_CENTER, text, theme::title_font(42.0), BRASS.gamma_multiply(a));
 }
 
 pub fn hurt(ctx: &egui::Context, amount: f32) {
@@ -501,7 +529,7 @@ pub fn death(ctx: &egui::Context) {
     let p = painter(ctx, "death");
     let r = ctx.content_rect();
     p.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(60, 0, 0, 110));
-    p.text(r.center(), Align2::CENTER_CENTER, "You died", FontId::proportional(48.0), Color32::from_rgb(230, 210, 200));
+    theme::shadowed(&p, r.center(), Align2::CENTER_CENTER, "You died", theme::title_font(52.0), Color32::from_rgb(232, 206, 190));
 }
 
 pub fn describe(d: &ItemDef) -> String {
@@ -519,25 +547,25 @@ pub fn describe(d: &ItemDef) -> String {
 
 /// Attributes and skills.
 fn character(ui: &mut egui::Ui, s: &PlayerStatus) {
-    ui.heading("Character");
+    theme::section(ui, "Character");
     egui::Grid::new("attributes").show(ui, |ui| {
         for (name, max, regen) in [("Health", s.max_health, s.health_regen), ("Magic", s.max_mana, s.mana_regen), ("Stamina", s.max_stamina, s.stamina_regen)] {
-            ui.label(egui::RichText::new(name).strong());
-            ui.label(format!("{max:.0}"));
-            ui.label(egui::RichText::new(format!("+{regen:.1}/s")).small().color(Color32::from_gray(170)));
+            ui.label(egui::RichText::new(name).strong().color(INK));
+            ui.label(egui::RichText::new(format!("{max:.0}")).font(FontId::monospace(16.0)).color(INK));
+            ui.label(egui::RichText::new(format!("+{regen:.1}/s")).small().color(INK_FADED));
             ui.end_row();
         }
     });
     ui.separator();
-    ui.label(egui::RichText::new("Skills").strong());
+    theme::section(ui, "Skills");
     egui::Grid::new("skills").striped(true).show(ui, |ui| {
         for skill in Skill::ALL {
             let (level, progress) = (s.skills[skill.index()], s.skill_progress[skill.index()]);
-            ui.label(skill.name());
-            ui.label(egui::RichText::new(format!("{level}")).strong());
-            ui.add(egui::ProgressBar::new(progress).desired_width(70.0).desired_height(6.0));
+            ui.label(egui::RichText::new(skill.name()).color(INK));
+            ui.label(egui::RichText::new(format!("{level}")).font(FontId::monospace(16.0)).color(INK));
+            ui.add(egui::ProgressBar::new(progress).desired_width(70.0).desired_height(6.0).fill(Color32::from_rgb(150, 100, 30)));
             let next = Tier::ALL.iter().find(|t| t.skill_needed() > level);
-            ui.label(egui::RichText::new(next.map_or(String::new(), |t| format!("{} at {}", t.name(), t.skill_needed()))).small().color(Color32::from_gray(150)));
+            ui.label(egui::RichText::new(next.map_or(String::new(), |t| format!("{} at {}", t.name(), t.skill_needed()))).small().color(INK_FADED));
             ui.end_row();
         }
     });
@@ -556,10 +584,10 @@ pub const INVENTORY_TABS: [&str; 2] = ["Equipment", "Character"];
 pub fn inventory(ctx: &egui::Context, s: &PlayerStatus, tab: &mut usize, open: &mut bool) -> Option<InventoryAction> {
     let mut request = None;
     let max_h = (ctx.content_rect().height() - 140.0).max(200.0);
-    egui::Window::new("Inventory").open(open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+    theme::window(ctx, "Inventory", open, |ui| {
         ui.horizontal(|ui| {
             for (k, name) in INVENTORY_TABS.iter().enumerate() {
-                ui.selectable_value(tab, k, egui::RichText::new(*name).size(16.0));
+                ui.selectable_value(tab, k, egui::RichText::new(*name).font(theme::heading_font(19.0)));
             }
         });
         ui.separator();

@@ -55,6 +55,10 @@ pub enum Step {
     Save,
     /// Force how hard it rains or snows, or `None` for the world's own weather.
     Weather(Option<f32>),
+    /// Force a kind of sky, or `None` for the world's own.
+    Sky(Option<worldgen::weather::Sky>),
+    /// Look this way (yaw, pitch).
+    View(f32, f32),
     /// Continue the newest save, as the main menu's Continue does.
     LoadLatest,
     Journal(bool),
@@ -89,6 +93,8 @@ impl Script {
                 perf_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("weather") {
                 weather_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("sky") {
+                sky_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("nature") {
                 nature_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("save") {
@@ -193,6 +199,34 @@ fn weather_steps() -> Vec<Step> {
     }
     steps.extend([Weather(Some(0.4)), Wait(2.0), Shot("w_light_snow"), Weather(Some(0.0)), Wait(1.0), Shot("w_clear_snow"), Quit]);
     steps
+}
+
+/// The sky through a day and in each weather: sunny, clear and overcast at noon, a sunny sunset, a clear night with
+/// the moon and the stars, the milky way overhead, an overcast night, and dawn. On the plains, looking east (+x).
+fn sky_steps() -> Vec<Step> {
+    use crate::gallery::Spot;
+    use std::f32::consts::FRAC_PI_2;
+    use worldgen::weather::Sky as K;
+    use Step::*;
+    let (east, west) = (FRAC_PI_2, -FRAC_PI_2);
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(3.0), Spot(Spot::Plains), Wait(4.0)];
+    let views: [(&str, K, f32, f32, f32); 10] = [
+        ("k_sunny_noon", K::Sunny, 0.5, east, 0.25),
+        ("k_clear_noon", K::Clear, 0.5, east, 0.25),
+        ("k_overcast_noon", K::Overcast, 0.5, east, 0.15),
+        ("k_sunny_afternoon", K::Sunny, 0.72, west, 0.12),
+        ("k_sunset", K::Sunny, 0.865, west, 0.08),
+        ("k_dusk", K::Clear, 0.9, west, 0.2),
+        ("k_night_moon", K::Clear, 0.95, east, 0.7),
+        ("k_night_stars", K::Clear, 0.0, 0.0, 1.0),
+        ("k_night_overcast", K::Overcast, 0.0, east, 0.3),
+        ("k_dawn", K::Sunny, 0.13, east, 0.1),
+    ];
+    for (name, kind, time, yaw, pitch) in views {
+        v.extend([Sky(Some(kind)), Time(time), View(yaw, pitch), Wait(1.5), Shot(name)]);
+    }
+    v.push(Quit);
+    v
 }
 
 /// Saving: a new game, a quest taken, a save, and quit (which saves again). Run `load` after it.

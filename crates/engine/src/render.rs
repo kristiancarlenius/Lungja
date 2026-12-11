@@ -41,6 +41,16 @@ pub struct Lighting {
     pub fog_density: f32,
     /// Strength of outdoor point lights; 0 in daylight, 1 at night.
     pub outdoor_lights: f32,
+    /// Where the moon is, and its phase: 0 new, 0.5 full.
+    pub moon_dir: Vec3,
+    pub moon_phase: f32,
+    /// How much the stars show (0 by day, 1 on a dark night), and how far the sky has turned (radians).
+    pub stars: f32,
+    pub star_turn: f32,
+    /// Cloud cover drawn in the sky: 0 clear, about 0.3 fair weather clouds, 1 overcast.
+    pub cloud: f32,
+    /// How far the clouds have drifted (meters, x and z).
+    pub cloud_drift: [f32; 2],
 }
 
 impl Default for Lighting {
@@ -54,6 +64,12 @@ impl Default for Lighting {
             ambient: 0.55,
             fog_density: 0.0006,
             outdoor_lights: 0.0,
+            moon_dir: Vec3::new(-0.4, -0.6, 0.3).normalize(),
+            moon_phase: 0.5,
+            stars: 0.0,
+            star_turn: 0.0,
+            cloud: 0.0,
+            cloud_drift: [0.0; 2],
         }
     }
 }
@@ -85,6 +101,12 @@ struct Globals {
     params: [f32; 4],
     /// Camera position in world space, for patterns that must stay put as you move.
     camera: [f32; 4],
+    /// Stars, cloud cover, moon phase, how far the sky has turned.
+    sky: [f32; 4],
+    /// Moon direction, and cloud drift x (w).
+    moon: [f32; 4],
+    /// Cloud drift z.
+    sky2: [f32; 4],
     light_pos: [[f32; 4]; MAX_LIGHTS],
     light_col: [[f32; 4]; MAX_LIGHTS],
 }
@@ -922,6 +944,9 @@ impl Renderer {
             fog: [l.fog_density, l.ambient, 0.0, 0.0],
             params: [self.started.elapsed().as_secs_f32(), count as f32, l.outdoor_lights, self.texture_style as f32],
             camera: [camera.pos.x as f32, camera.pos.y as f32, camera.pos.z as f32, 0.0],
+            sky: [l.stars, l.cloud, l.moon_phase, l.star_turn],
+            moon: l.moon_dir.normalize_or_zero().extend(l.cloud_drift[0]).into(),
+            sky2: [l.cloud_drift[1], 0.0, 0.0, 0.0],
             light_pos,
             light_col,
         }

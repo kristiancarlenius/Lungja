@@ -47,17 +47,20 @@ thatch, roof tiles, cloth, metal, glass and bark, plus moss or snow on top of an
 downhill and foams at the shore. The props (trees, rocks, logs, barrels, lamps, torches, tables, beds, carpets
 with any colors and five prints, windows, walls) are in `crates/game/src/props.rs`.
 
-## HUD art
+## UI art
 
-The bronze panels, glass tubes and compass are painted by code in `crates/uiart` (shapes lit like metal).
-`cargo run -p tools --release -- uiart` rewrites them into `assets/ui/`. The game loads those PNGs, so you can
-also edit them in any image editor; regenerating overwrites such edits. The fluids, the turning compass ring
-and the radar map are drawn live on top.
+The interface is steampunk: brass and copper riveted over dark walnut, ink on parchment, ivory dials. The
+panels, glass vials, compass, window frame, brass name plate and the parchment tile are painted by code in
+`crates/uiart` (shapes lit like metal). `cargo run -p tools --release -- uiart` rewrites them into
+`assets/ui/`. The game loads those PNGs, so you can also edit them in any image editor; regenerating overwrites
+such edits. The fluids, the turning compass ring, the map in the compass and all the words are drawn live on
+top. Windows and panels are framed with `theme::window` and `theme::panel` (nine slices of the frame over tiled
+parchment).
 
 ## Fonts
 
-Rajdhani (interface), Share Tech Mono (numbers) and Cinzel (titles), all under the SIL Open Font License; the
-license texts are next to the fonts in `assets/fonts/`.
+Alegreya (text), IM Fell English SC (headings) and Cinzel (titles) under the SIL Open Font License, and Special
+Elite (numbers) under the Apache License 2.0; the license texts are next to the fonts in `assets/fonts/`.
 
 ## World content
 
@@ -99,6 +102,8 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `cargo run -p tools --release -- worldgen --seed 1 --town --out maps` writes a plan view of the town.
 - `LUNGJA_GALLERY=1` lays out every prop and material in rows near the spawn. With `LUNGJA_CAPTURE` it becomes an art review: a picture of each row, a river, a swamp, a forest, a mountain, the town by day and night, and a room. `LUNGJA_GALLERY=characters` shows the rigged characters (with `LUNGJA_START_AT=skeletons`, the crypt's skeletons instead). `LUNGJA_GALLERY=bestiary` lines up every kind of enemy near the spawn (they stand still and show their moves) and takes a picture of each beast and monster and of the races' warriors, mages and assassins. `LUNGJA_GALLERY=goblins` reviews the first goblin cove: its props, the gate, the causeway and boardwalks, the boss's shack inside and out, a shack, the pier, workshop and shaman. `LUNGJA_GALLERY=orcs` reviews the first orc stronghold: its props, the gate, the walls, the war fire, the hall and throne, a hut inside and out, the fighting pit, forge and pens. `LUNGJA_GALLERY=city` reviews the first elven city, on the ground, up the trees and across the bridges. `LUNGJA_GALLERY=hold` reviews the first dwarven stronghold, outside and through every hall. `LUNGJA_GALLERY=town` instead reviews the town: house styles, castle pieces and props in rows, then the gate, market, each house style, stairs, inn (down and upstairs), shop, forge, bridge and mine. Add `LUNGJA_ONLY=<name>` (for example `mine`) to take only the pictures whose name contains it.
 - `LUNGJA_GALLERY=talk` with `LUNGJA_CAPTURE` walks up to someone in the town, records their greeting and two answers, then leaves. `cargo run -p dialog --release --example converse -- [seed] [people] [--card]` holds the same kind of scripted conversations in the terminal and prints each person's card, answers, timings and the memory they keep (`LUNGJA_LINES="first|second"` sets what the player says).
+- `LUNGJA_WEATHER=clear|sunny|overcast|rain|snow` holds the sky at one kind of weather instead of the world's own.
+- `LUNGJA_GALLERY=sky` captures the sky through a day and in each weather: sunny, clear and overcast noon, afternoon, sunset, dusk, a moonlit night, the milky way overhead, an overcast night and dawn.
 - `LUNGJA_GALLERY=weather` captures heavy rain on the plains and in town, a blizzard on a snowfield, then light snow and clearing.
 - `LUNGJA_GALLERY=nature` captures thick forest, tall grass plains and a camp fire, each twice a moment apart (wind and flames move).
 - `LUNGJA_GALLERY=save`, then `LUNGJA_GALLERY=load`: a new game that takes quests and saves, then Continue from the menu and the journal after loading. Other capture runs write no saves.

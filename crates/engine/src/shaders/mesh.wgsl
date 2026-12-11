@@ -13,6 +13,9 @@ struct Globals {
     fog: vec4<f32>,
     params: vec4<f32>,
     camera: vec4<f32>,
+    sky: vec4<f32>,
+    moon: vec4<f32>,
+    sky2: vec4<f32>,
     light_pos: array<vec4<f32>, 16>,
     light_col: array<vec4<f32>, 16>,
 };
@@ -1296,12 +1299,118 @@ fn vs_sky(@builtin(vertex_index) id: u32) -> SkyOut {
     return o;
 }
 
+/// Turns a direction about the sky's pole (tilted 35 degrees from straight up), as the stars wheel through the night.
+fn star_frame(dir: vec3<f32>, turn: f32) -> vec3<f32> {
+    let ct = 0.819;
+    let st = 0.574;
+    let d = vec3<f32>(dir.x, dir.y * ct + dir.z * st, -dir.y * st + dir.z * ct);
+    let c = cos(turn);
+    let s = sin(turn);
+    return vec3<f32>(d.x * c - d.z * s, d.y, d.x * s + d.z * c);
+}
+
+/// Stars in one layer of cells on a sphere of radius `scale`: a few cells hold a star near their middle.
+fn star_layer(d: vec3<f32>, scale: f32, share: f32, px: f32) -> vec3<f32> {
+    let p = d * scale;
+    let cell = floor(p);
+    let h = hash3(cell);
+    if (h > share) {
+        return vec3<f32>(0.0);
+    }
+    let jitter = vec3<f32>(hash3(cell + 11.1), hash3(cell + 23.7), hash3(cell + 37.3)) * 0.5 + 0.25;
+    let dist = length(p - (cell + jitter));
+    let size = max(px * scale, 0.03);
+    let core = 1.0 - smoothstep(0.0, size * 1.3, dist);
+    let k = 1.0 - h / share;
+    // Brightness spread like magnitudes: most faint, a few bright; colors from blue white to orange.
+    let bright = pow(k, 4.0) * 2.6 + 0.2;
+    let tint = mix(vec3<f32>(0.75, 0.85, 1.0), vec3<f32>(1.0, 0.82, 0.62), hash3(cell + 5.3));
+    let twinkle = 0.75 + 0.25 * sin(g.params.x * (2.0 + 5.0 * hash3(cell + 2.9)) + h * 400.0);
+    return tint * core * bright * twinkle;
+}
+
+/// The cloud layer along a direction: x its density (0 to 1), y how lit it is (0 to 1).
+fn cloud_at(dir: vec3<f32>) -> vec2<f32> {
+    let cover = g.sky.y;
+    if (cover < 0.01 || dir.y < 0.0) {
+        return vec2<f32>(0.0, 0.0);
+    }
+    // A layer 1.2 km up, seen across a curved world so it meets the horizon.
+    let t = 1200.0 / (dir.y + 0.06);
+    let p = (dir.xz * t + g.camera.xz * 0.15 + vec2<f32>(g.moon.w, g.sky2.x)) / 2600.0;
+    let n = fbm(p) * 0.62 + fbm(p * 3.1 + 4.7) * 0.28 + vnoise(p * 11.0) * 0.1;
+    // Fair weather clouds are scattered heaps; overcast is one grey sheet with lumps.
+    let edge = mix(0.74, 0.2, cover);
+    let soft = mix(0.06, 0.3, cover);
+    var dens = smoothstep(edge - soft * 0.5, edge + soft, n);
+    dens = mix(dens, 1.0, smoothstep(0.7, 1.0, cover) * 0.9);
+    // Thinner toward the horizon, where the haze takes over.
+    dens *= smoothstep(0.0, 0.12, dir.y);
+    // Light: the edges of heaps and the sunward side are bright, the thick middles grey.
+    let toward = max(dot(dir, g.sun_dir.xyz), 0.0);
+    let lit = clamp(0.5 + 0.5 * (1.0 - smoothstep(edge, edge + 0.25, n)) + 0.35 * pow(toward, 6.0) - cover * 0.3, 0.0, 1.0);
+    return vec2<f32>(clamp(dens, 0.0, 1.0), lit);
+}
+
 @fragment
 fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
     let p = g.inv_view_proj * vec4<f32>(i.ndc, 0.5, 1.0);
     let dir = normalize(p.xyz / p.w);
+    // How wide a pixel is, in radians.
+    let px = length(dpdx(dir)) + length(dpdy(dir));
     var c = sky_color(dir);
+    let cloud = cloud_at(dir);
+    let clear = 1.0 - cloud.x;
+    let above = smoothstep(-0.02, 0.06, dir.y);
+    let night = g.sky.x;
+    // Stars and the milky way, wheeling about the pole, fading into the haze low down.
+    if (night > 0.01) {
+        let d = star_frame(dir, g.sky.w);
+        var stars = star_layer(d, 140.0, 0.035, px) + star_layer(d, 320.0, 0.02, px) * 0.6;
+        // The milky way: a band of faint light along a great circle, with dark lanes.
+        let band = exp(-pow(d.x * 0.9 + d.z * 0.42, 2.0) * 22.0);
+        let lanes = fbm(vec2<f32>(atan2(d.y, d.z) * 3.0, d.x * 6.0)) * fbm(vec2<f32>(d.y * 14.0, d.z * 14.0) + 3.0);
+        let milky = band * (0.35 + 1.4 * lanes) * vec3<f32>(0.11, 0.12, 0.16);
+        stars += star_layer(d, 520.0, 0.06, px) * band * 0.5;
+        let low = smoothstep(0.0, 0.35, dir.y);
+        c += (stars + milky) * night * low * clear * above;
+    }
+    // The moon: a disc with its phase, grey seas and a soft halo; hidden behind clouds.
+    let md = g.moon.xyz;
+    let mc = dot(dir, md);
+    let moon_r = 0.026;
+    if (mc > 0.99 && md.y > -0.05) {
+        let right = normalize(cross(md, vec3<f32>(0.0, 1.0, 0.0)));
+        let up = cross(right, md);
+        let q = vec2<f32>(dot(dir, right), dot(dir, up)) / moon_r;
+        let r2 = dot(q, q);
+        let disc = 1.0 - smoothstep(1.0 - px / moon_r * 1.5, 1.0, sqrt(r2));
+        if (disc > 0.0) {
+            let n = vec3<f32>(q, sqrt(max(1.0 - r2, 0.0)));
+            let ph = g.sky.z * 6.2831853;
+            let light = normalize(vec3<f32>(sin(ph), 0.15, -cos(ph)));
+            let lit = smoothstep(-0.05, 0.08, dot(n, light));
+            let seas = 1.0 - 0.32 * smoothstep(0.45, 0.7, fbm(q * 2.2 + 1.7)) - 0.12 * vnoise(q * 9.0);
+            let moon = vec3<f32>(0.96, 0.95, 0.88) * seas * (0.04 + 1.5 * lit);
+            let show = clamp(night * 1.2 + 0.25, 0.0, 1.0) * mix(1.0, 0.08, cloud.x) * above;
+            c = mix(c, moon, disc * show);
+        }
+        let halo = pow(max(mc, 0.0), 2200.0) * 0.12 + pow(max(mc, 0.0), 300.0) * 0.04;
+        let full = 1.0 - abs(g.sky.z - 0.5) * 2.0;
+        c += vec3<f32>(0.6, 0.66, 0.8) * halo * night * (0.3 + 0.7 * full) * (1.0 - cloud.x * 0.6) * above;
+    }
+    // The sun's disc, behind the clouds.
     let s = dot(dir, g.sun_dir.xyz);
-    c += g.sun_color.rgb * smoothstep(0.9994, 0.9997, s) * 4.0;
+    c += g.sun_color.rgb * smoothstep(0.9994, 0.9997, s) * 4.0 * (1.0 - cloud.x * 0.95);
+    // The clouds over everything: white heaps lit by the sun by day, grey underneath; dark by night, pale by the moon.
+    if (cloud.x > 0.0) {
+        let day = clamp(length(g.sun_color.rgb) * 1.4 * (1.0 - night), 0.0, 1.0);
+        let sunlit = mix(vec3<f32>(0.62, 0.64, 0.68), vec3<f32>(1.0, 0.98, 0.95), cloud.y) * (g.sun_color.rgb * 0.6 + g.horizon.rgb * 0.7);
+        let grey = g.horizon.rgb * mix(0.75, 1.05, cloud.y);
+        var col = mix(grey, sunlit, day * (1.0 - g.sky.y * 0.7));
+        let moonlit = vec3<f32>(0.07, 0.08, 0.11) * (0.5 + 0.7 * cloud.y);
+        col = mix(col, max(col, moonlit), night);
+        c = mix(c, col, cloud.x);
+    }
     return vec4<f32>(grade(c), 1.0);
 }

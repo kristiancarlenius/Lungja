@@ -134,7 +134,8 @@ fn compass(dx: f64, dz: f64) -> &'static str {
 
 fn hour_words(t: f32) -> &'static str {
     match (t * 24.0) as u32 {
-        5..=10 => "morning",
+        // The sun rises at three and sets at nine.
+        3..=10 => "morning",
         11..=13 => "midday",
         14..=17 => "afternoon",
         18..=21 => "evening",

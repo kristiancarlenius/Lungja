@@ -58,6 +58,8 @@ struct Sky {
     /// 1 under the open sky, 0 under a roof or underground.
     open: f32,
     wind: [f32; 2],
+    /// How far the clouds have drifted (meters).
+    drift: [f32; 2],
     /// Where it was last worked out: after a long jump (a teleport, a load) the weather is set at once.
     at: Option<DVec3>,
 }
@@ -102,8 +104,8 @@ struct Session {
     /// The weather where the camera is, eased so it never jumps.
     sky: Sky,
     precip_mesh: engine::render::MeshId,
-    /// Weather forced by a capture run: how hard it falls.
-    forced_weather: Option<f32>,
+    /// Weather forced by a capture run or LUNGJA_WEATHER: cloud cover and how hard it falls.
+    forced_weather: Option<(f32, f32)>,
     enemies: Vec<EnemyBar>,
     prev_hp: HashMap<u64, u8>,
     marker: Marker,
@@ -379,7 +381,7 @@ impl GameApp {
             underground: 0.0,
             sky: Sky::default(),
             precip_mesh: eng.renderer.upload_mesh(&engine::mesh::MeshData::precipitation(9000, 0x5EED)),
-            forced_weather: None,
+            forced_weather: std::env::var("LUNGJA_WEATHER").ok().and_then(|s| worldgen::weather::Sky::parse(&s)).map(|k| k.looks()),
             enemies: Vec::new(),
             prev_hp: HashMap::new(),
             marker: Marker::default(),
@@ -666,10 +668,20 @@ impl Session {
             Step::InventoryTab(tab) => self.inventory_tab = tab,
             Step::Map(open) => self.show_map = open,
             Step::Weather(fall) => {
-                self.forced_weather = fall;
+                self.forced_weather = fall.map(|f| ((f * 1.5).min(1.0), f));
                 if let Some(f) = fall {
                     self.sky = Sky { cloud: (f * 1.5).min(1.0), fall: f, ..self.sky };
                 }
+            }
+            Step::Sky(kind) => {
+                self.forced_weather = kind.map(|k| k.looks());
+                if let Some((cloud, fall)) = self.forced_weather {
+                    self.sky = Sky { cloud, fall, ..self.sky };
+                }
+            }
+            Step::View(yaw, pitch) => {
+                eng.camera.yaw = yaw;
+                eng.camera.pitch = pitch;
             }
             Step::Journal(open) => self.journal.open = open,
             Step::Pause(open) => {
@@ -1069,9 +1081,9 @@ impl Session {
         .or_else(|| self.map.warcamps.iter().find(|w| w.contains(p)).map(|w| w.name.clone()))
         .or_else(|| self.map.coves.iter().find(|c| c.contains(p)).map(|c| c.name.clone()));
         if let Some(name) = place {
-            egui::Area::new(egui::Id::unique("place")).anchor(egui::Align2::CENTER_TOP, [0.0, 16.0]).show(ctx, |ui| {
-                ui.label(egui::RichText::new(name).size(22.0).color(egui::Color32::from_rgb(240, 230, 200)));
-            });
+            // The place's name on a brass plate at the top of the screen.
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("place")));
+            crate::theme::plaque(&p, egui::Pos2::new(ctx.content_rect().center().x, 34.0), &name, crate::theme::heading_font(22.0));
         }
 
         if self.journal.open {
@@ -1096,9 +1108,16 @@ impl Session {
         }
 
         if !eng.mouse_captured() && self.joined_at.elapsed().as_secs_f32() < 15.0 && !self.show_inventory {
-            egui::Area::new(egui::Id::unique("hint")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -130.0]).show(ctx, |ui| {
-                ui.label(egui::RichText::new("Click to play   Mouse: left/right hand   Wheel or 1-6: weapon set   Ctrl: dodge   Tab: inventory   J: journal   M: map   F5: save   Esc: menu").size(18.0));
-            });
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("hint")));
+            let r = ctx.content_rect();
+            crate::theme::shadowed(
+                &p,
+                egui::Pos2::new(r.center().x, r.bottom() - 130.0),
+                egui::Align2::CENTER_BOTTOM,
+                "Click to play   Mouse: left/right hand   Wheel or 1-6: weapon set   Ctrl: dodge   Tab: inventory   J: journal   M: map   F5: save   Esc: menu",
+                egui::FontId::proportional(19.0),
+                crate::theme::LIGHT,
+            );
         }
     }
 
@@ -1106,10 +1125,7 @@ impl Session {
     fn update_weather(&mut self, at: DVec3, dt: f32) {
         let secs = self.client.latest().map_or(0.0, |s| s.tick as f64 / self.client.tick_rate);
         let w = worldgen::weather::at(&self.map, at.x, at.z, secs);
-        let (cloud, fall) = match self.forced_weather {
-            Some(f) => ((f * 1.5).min(1.0), f),
-            None => (w.cloud, w.fall),
-        };
+        let (cloud, fall) = self.forced_weather.unwrap_or((w.cloud, w.fall));
         let jumped = self.sky.at.is_none_or(|p| p.distance(at) > 60.0);
         self.sky.at = Some(at);
         let ease = |v: &mut f32, to: f32, rate: f32| *v += (to - *v) * if jumped { 1.0 } else { (dt * rate).min(1.0) };
@@ -1118,6 +1134,15 @@ impl Session {
         ease(&mut self.sky.snowy, if w.snow { 1.0 } else { 0.0 }, 0.5);
         ease(&mut self.sky.open, if self.colliders.sheltered(at) { 0.0 } else { 1.0 }, 5.0);
         self.sky.wind = w.wind;
+        // Winds aloft are stronger: the clouds cross the sky faster than the rain drifts.
+        for k in 0..2 {
+            self.sky.drift[k] = (self.sky.drift[k] + w.wind[k] * 6.0 * dt) % 1.0e5;
+        }
+    }
+
+    /// Seconds into the world's clock (the host's ticks).
+    fn world_secs(&self) -> f64 {
+        self.client.latest().map_or(0.0, |s| s.tick as f64 / self.client.tick_rate)
     }
 
     /// Rain and snow around the camera, lit like the sky.
@@ -1191,10 +1216,11 @@ impl Session {
 
     fn map_window(&mut self, ctx: &egui::Context, eng: &mut Engine) {
         let tex = self.map_texture(ctx);
-        let side = (ctx.content_rect().height() - 120.0).clamp(300.0, 900.0);
+        // Room for the frame, the title plate and the legend.
+        let side = (ctx.content_rect().height() - 260.0).clamp(280.0, 900.0);
         let size = self.map.size() as f64;
         let mut open = self.show_map;
-        egui::Window::new("Map").open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+        crate::theme::window(ctx, "Map", &mut open, |ui| {
             let img = egui::Image::new(egui::load::SizedTexture::new(tex.id(), egui::vec2(side, side))).sense(egui::Sense::click());
             let resp = ui.add(img);
             let rect = resp.rect;
@@ -1284,7 +1310,8 @@ impl Session {
                     self.player.vel = Vec3::ZERO;
                 }
             }
-            ui.label("Red: you   Grey: wolves   White: settlements   Red dots: camps   Green: hunters   Gold: Seraph ruins   Orange: expert   Purple: legendary   Dark squares: crypts   Gold squares: dwarven holds   Green circles: elven cities   Red triangles: orc strongholds   Green diamonds: goblin coves");
+            ui.set_max_width(side);
+            ui.label(egui::RichText::new("Red: you   Grey: wolves   White: settlements   Red dots: camps   Green: hunters   Gold: Seraph ruins   Orange: expert   Purple: legendary   Dark squares: crypts   Gold squares: dwarven holds   Green circles: elven cities   Red triangles: orc strongholds   Green diamonds: goblin coves").size(14.0).color(crate::theme::INK_FADED));
         });
         self.show_map = open;
     }
@@ -1334,7 +1361,9 @@ impl Game for GameApp {
 
         let mut server_time = 0.35;
         let mut under = 0.0;
-        let mut weather = (0.0, 0.0, 0.0);
+        let mut weather = (worldgen::weather::SUNNY, 0.0, 0.0);
+        let mut drift = [0.0; 2];
+        let mut secs = 0.0;
         if let Phase::Playing(session) = &mut self.phase {
             if eng.input.pressed(KeyCode::KeyM) && !session.talker.busy() {
                 session.show_map = !session.show_map;
@@ -1347,8 +1376,11 @@ impl Game for GameApp {
             under = session.underground;
             eng.renderer.overlay_light = session.light_at(session.player.feet);
             weather = (session.sky.cloud, session.sky.fall, session.sky.snowy);
+            drift = session.sky.drift;
+            secs = session.world_secs();
         }
-        let lit = sky::weather(sky::lighting(self.time_override.unwrap_or(server_time), self.fog_density), weather.0, weather.1, weather.2);
+        let time = self.time_override.unwrap_or(server_time);
+        let lit = sky::weather(sky::lighting(time, self.fog_density, sky::moon_phase(secs)), weather.0, weather.1, weather.2, drift);
         eng.renderer.lighting = sky::underground(lit, under);
     }
 

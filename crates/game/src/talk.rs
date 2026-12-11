@@ -10,7 +10,7 @@ use net::{ClientMsg, QuestInfo, TalkAct, TalkEvent};
 use worldgen::society::{Attitude, NpcId, Society};
 
 use crate::client::Client;
-use crate::theme::{BRONZE, BRONZE_DARK, GLASS, TEAL, TEXT, heading_font, title_font};
+use crate::theme::{self, BRASS_INK, INK, INK_FADED, OXBLOOD, VERDIGRIS, heading_font, title_font};
 
 /// Rough budget for the conversation in the model's context, in characters (about 3.5 per token).
 const MAX_CHARS: usize = 11_000;
@@ -266,16 +266,11 @@ impl Talker {
         let mut send = false;
         let width = (ctx.content_rect().width() * 0.5).clamp(520.0, 820.0);
         egui::Area::new(egui::Id::unique("dialog")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -24.0]).show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(GLASS.gamma_multiply(0.92))
-                .stroke(egui::Stroke::new(1.5, BRONZE_DARK))
-                .corner_radius(6.0)
-                .inner_margin(egui::Margin::symmetric(18, 14))
-                .show(ui, |ui| {
+            theme::panel(ui, 0.7, |ui| {
                     ui.set_width(width);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&c.name).font(title_font(22.0)).color(BRONZE));
-                        ui.label(RichText::new(format!("  {}  ·  {}", c.role, mood(c.opinion))).font(heading_font(16.0)).color(TEXT.gamma_multiply(0.7)));
+                        ui.label(RichText::new(&c.name).font(title_font(23.0)).color(Color32::from_rgb(86, 36, 14)));
+                        ui.label(RichText::new(format!("  {}  ·  {}", c.role, mood(c.opinion))).font(heading_font(18.0)).color(INK_FADED));
                     });
                     ui.add_space(6.0);
                     egui::ScrollArea::vertical().max_height(260.0).stick_to_bottom(true).auto_shrink([false, true]).show(ui, |ui| {
@@ -295,23 +290,23 @@ impl Talker {
                                 Status::Failed(e) => format!("The dialog model failed to load: {e}"),
                                 _ => "No dialog model found: put a .gguf model in the models folder.".into(),
                             };
-                            ui.label(RichText::new(why).color(Color32::from_rgb(230, 120, 100)));
+                            ui.label(RichText::new(why).color(OXBLOOD));
                         }
                         if let Some(why) = &c.over {
-                            ui.label(RichText::new(why).italics().color(TEXT.gamma_multiply(0.6)));
+                            ui.label(RichText::new(why).italics().color(INK_FADED));
                         }
                     });
                     for q in &c.offers {
                         ui.add_space(6.0);
                         let taken = c.taken.contains(&q.id);
-                        egui::Frame::new().fill(Color32::from_rgba_unmultiplied(40, 32, 14, 140)).stroke(egui::Stroke::new(1.0, crate::journal::kind_color(q.kind).gamma_multiply(0.7))).corner_radius(4.0).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                        egui::Frame::new().fill(Color32::from_rgba_unmultiplied(140, 96, 40, 34)).stroke(egui::Stroke::new(1.2, crate::journal::kind_color(q.kind).gamma_multiply(0.8))).corner_radius(3.0).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(format!("{}:", q.kind.name())).font(heading_font(15.0)).color(crate::journal::kind_color(q.kind)));
-                                ui.label(RichText::new(&q.title).font(heading_font(17.0)).color(crate::journal::GOLD));
+                                ui.label(RichText::new(format!("{}:", q.kind.name())).font(heading_font(17.0)).color(crate::journal::kind_color(q.kind)));
+                                ui.label(RichText::new(&q.title).font(heading_font(19.0)).color(BRASS_INK));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if taken {
-                                        ui.label(RichText::new("In your journal").italics().color(TEAL));
+                                        ui.label(RichText::new("In your journal").italics().color(VERDIGRIS));
                                     } else if ui.button(RichText::new("Accept").size(15.0)).clicked() {
                                         c.taken.push(q.id);
                                         self.accepted.push(q.id);
@@ -319,10 +314,10 @@ impl Talker {
                                 });
                             });
                             if let Some(l) = &q.line {
-                                ui.label(RichText::new(l).size(13.0).color(crate::journal::GOLD.gamma_multiply(0.85)));
+                                ui.label(RichText::new(l).size(14.0).color(BRASS_INK));
                             }
-                            ui.label(RichText::new(&q.story).size(15.0).color(TEXT.gamma_multiply(0.9)));
-                            ui.label(RichText::new(format!("Danger: {}    Reward: {}", crate::journal::danger(q.danger).name(), q.reward)).size(13.0).color(TEXT.gamma_multiply(0.6)));
+                            ui.label(RichText::new(&q.story).size(16.0).color(INK));
+                            ui.label(RichText::new(format!("Danger: {}    Reward: {}", crate::journal::danger(q.danger).name(), q.reward)).size(14.0).color(INK_FADED));
                         });
                     }
                     ui.add_space(8.0);
@@ -335,7 +330,7 @@ impl Talker {
                         r.request_focus();
                     }
                     ui.add_space(4.0);
-                    ui.label(RichText::new(if c.over.is_none() { "Enter: speak     Esc: leave" } else { "Esc or E: leave" }).size(14.0).color(TEXT.gamma_multiply(0.5)));
+                    ui.label(RichText::new(if c.over.is_none() { "Enter: speak     Esc: leave" } else { "Esc or E: leave" }).size(14.0).color(INK_FADED));
                     if c.over.is_some() && ui.input(|i| i.key_pressed(egui::Key::E)) {
                         leave = true;
                     }
@@ -349,7 +344,7 @@ impl Talker {
 }
 
 fn line(ui: &mut egui::Ui, npc: bool, text: &str) {
-    let (who, color) = if npc { ("", TEXT) } else { ("You:  ", TEAL) };
+    let (who, color) = if npc { ("", INK) } else { ("You:  ", VERDIGRIS) };
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         if !who.is_empty() {

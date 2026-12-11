@@ -8,13 +8,16 @@ use sim::items::{self, ArmorSlot, Hands, ItemDef, LEFT, RIGHT};
 
 use crate::hud::{InventoryAction, describe, missing, tier_color};
 use crate::icons;
+use crate::theme::{self, AMBER, INK, INK_FADED, OXBLOOD, VERDIGRIS};
 
 const TILE: f32 = 58.0;
 const GAP: f32 = 6.0;
 const DOLL: Vec2 = Vec2::new(236.0, 398.0);
 const BRONZE: Color32 = Color32::from_rgb(176, 122, 58);
-const CYAN: Color32 = Color32::from_rgb(90, 230, 220);
-const TILE_BG: Color32 = Color32::from_rgb(20, 24, 26);
+/// Where a dragged item may go glows like gaslight.
+const CYAN: Color32 = AMBER;
+/// Tiles are dark leather lined pockets, so the icons stand out.
+const TILE_BG: Color32 = Color32::from_rgb(52, 34, 22);
 
 /// What is being dragged.
 #[derive(Clone, Copy)]
@@ -63,7 +66,7 @@ fn tile(ui: &mut Ui, rect: Rect, place: Place, item: Option<u16>, s: &PlayerStat
                 p.rect_filled(rect, CornerRadius::same(5), CYAN.gamma_multiply(0.12));
             }
         } else if resp.contains_pointer() {
-            frame = Stroke::new(2.0, Color32::from_rgb(220, 90, 70));
+            frame = Stroke::new(2.0, OXBLOOD);
         }
     } else if resp.hovered() {
         frame = Stroke::new(1.5, BRONZE);
@@ -104,20 +107,20 @@ fn tile(ui: &mut Ui, rect: Rect, place: Place, item: Option<u16>, s: &PlayerStat
 }
 
 fn tooltip(ui: &mut Ui, d: &ItemDef, id: u16, s: &PlayerStatus) {
-    ui.label(egui::RichText::new(&d.name).strong().color(tier_color(d.tier)).size(16.0));
+    ui.label(egui::RichText::new(&d.name).font(theme::heading_font(19.0)).color(theme::tier_ink(d.tier)));
     let kind = match (d.armor(), d.skill) {
         (Some((slot, _)), _) => slot.name().to_string(),
         (_, Some(skill)) => format!("{}, {}", skill.name(), if d.hands == Hands::Two { "two handed" } else if d.hands == Hands::Off { "off hand" } else { "one handed" }),
         _ => String::new(),
     };
-    ui.label(egui::RichText::new(format!("{} {kind}", d.tier.name())).color(Color32::from_gray(190)));
-    ui.label(describe(d));
+    ui.label(egui::RichText::new(format!("{} {kind}", d.tier.name())).color(INK_FADED));
+    ui.label(egui::RichText::new(describe(d)).font(FontId::monospace(15.0)).color(INK));
     if let Some(why) = missing(d, s) {
-        ui.label(egui::RichText::new(why).color(Color32::from_rgb(230, 120, 100)));
+        ui.label(egui::RichText::new(why).color(OXBLOOD));
     }
     let sets: Vec<String> = s.loadouts.iter().enumerate().filter(|(_, l)| l.contains(&Some(id))).map(|(k, _)| (k + 1).to_string()).collect();
     if !sets.is_empty() {
-        ui.label(egui::RichText::new(format!("In weapon set {}", sets.join(", "))).color(CYAN));
+        ui.label(egui::RichText::new(format!("In weapon set {}", sets.join(", "))).color(VERDIGRIS));
     }
 }
 
@@ -125,15 +128,17 @@ fn tooltip(ui: &mut Ui, d: &ItemDef, id: u16, s: &PlayerStatus) {
 fn doll(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
     let (rect, _) = ui.allocate_exact_size(DOLL, Sense::hover());
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, CornerRadius::same(8), Color32::from_rgb(14, 17, 19));
-    p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, BRONZE.gamma_multiply(0.6)), StrokeKind::Inside);
+    // An anatomical plate: an ink drawing on the page inside a ruled border.
+    p.rect_filled(rect, CornerRadius::same(4), Color32::from_rgba_unmultiplied(120, 80, 30, 26));
+    p.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.2, INK_FADED), StrokeKind::Inside);
+    p.rect_stroke(rect.shrink(4.0), CornerRadius::same(3), Stroke::new(0.6, INK_FADED), StrokeKind::Inside);
     let cx = rect.center().x;
     let at = |x: f32, y: f32| Pos2::new(cx + x, rect.top() + y);
     // Each body part is tinted by what is worn on it.
     let part_color = |slot: ArmorSlot| {
-        s.worn[worn_index(slot) as usize].and_then(items::get).map_or(Color32::from_rgb(52, 46, 40), |d| icons::metal(d).gamma_multiply(0.55))
+        s.worn[worn_index(slot) as usize].and_then(items::get).map_or(Color32::from_rgba_unmultiplied(150, 110, 60, 50), |d| icons::metal(d).gamma_multiply(0.7))
     };
-    let edge = Stroke::new(1.5, BRONZE.gamma_multiply(0.8));
+    let edge = Stroke::new(1.4, INK);
     let shape = |pts: Vec<Pos2>, fill: Color32| {
         p.add(egui::Shape::convex_polygon(pts, fill, edge));
     };
@@ -153,11 +158,11 @@ fn doll(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
         p.circle_stroke(at(side * 78.0, 214.0), 12.0, edge);
     }
     shape(vec![at(-52.0, 96.0), at(52.0, 96.0), at(36.0, 200.0), at(-36.0, 200.0)], body);
-    shape(vec![at(-8.0, 76.0), at(8.0, 76.0), at(9.0, 98.0), at(-9.0, 98.0)], Color32::from_rgb(52, 46, 40));
+    shape(vec![at(-8.0, 76.0), at(8.0, 76.0), at(9.0, 98.0), at(-9.0, 98.0)], Color32::from_rgba_unmultiplied(150, 110, 60, 50));
     p.circle_filled(at(0.0, 52.0), 25.0, head);
     p.circle_stroke(at(0.0, 52.0), 25.0, edge);
-    // A cyan circuit line down the figure, in the HUD's style.
-    p.line_segment([at(0.0, 104.0), at(0.0, 190.0)], Stroke::new(1.0, CYAN.gamma_multiply(0.35)));
+    // A faint center line, as on an anatomical plate.
+    p.line_segment([at(0.0, 104.0), at(0.0, 190.0)], Stroke::new(0.8, INK_FADED.gamma_multiply(0.6)));
 
     let t = 50.0;
     let slots = [
@@ -174,20 +179,20 @@ fn doll(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
         if resp.double_clicked() && s.worn[k as usize].is_some() {
             *out = Some(InventoryAction::Move { from: Place::Worn(k), to: None });
         }
-        ui.painter().text(r.center_bottom() + Vec2::new(0.0, 1.0), Align2::CENTER_TOP, slot.name(), FontId::proportional(10.0), Color32::from_gray(150));
+        ui.painter().text(r.center_bottom() + Vec2::new(0.0, 1.0), Align2::CENTER_TOP, slot.name(), theme::heading_font(12.0), INK);
     }
     // The other hand shows a mirror of the gloves.
     if let Some(d) = s.worn[worn_index(ArmorSlot::Gloves) as usize].and_then(items::get) {
         icons::draw(&p, Rect::from_center_size(at(78.0, 214.0), Vec2::splat(26.0)), d, 0.6);
     }
-    p.text(rect.center_bottom() + Vec2::new(0.0, -6.0), Align2::CENTER_BOTTOM, format!("Armor {:.0}   damage taken x{:.2}", s.armor, sim::armor_factor(s.armor)), FontId::proportional(13.0), Color32::from_gray(200));
+    p.text(rect.center_bottom() + Vec2::new(0.0, -8.0), Align2::CENTER_BOTTOM, format!("Armor {:.0}   damage taken x{:.2}", s.armor, sim::armor_factor(s.armor)), FontId::monospace(13.0), INK);
 }
 
 /// The pack grid and the weapon set row under it.
 fn grid(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
     let cols = SETS;
     let width = cols as f32 * TILE + (cols - 1) as f32 * GAP;
-    ui.label(egui::RichText::new("Pack").strong().color(Color32::from_rgb(235, 205, 150)));
+    theme::section(ui, "Pack");
     let rows = s.bag.len().div_ceil(cols).max(PACK / cols);
     let height = rows as f32 * (TILE + GAP) - GAP;
     let view = (3.0 * (TILE + GAP) - GAP).min(height);
@@ -216,8 +221,8 @@ fn grid(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
     });
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("Weapon sets").strong().color(Color32::from_rgb(235, 205, 150)));
-        ui.label(egui::RichText::new("left hand | right hand, click to use").small().color(Color32::from_gray(150)));
+        theme::section(ui, "Weapon sets");
+        ui.label(egui::RichText::new("left hand | right hand, click to use").small().color(INK_FADED));
     });
     let (area, _) = ui.allocate_exact_size(Vec2::new(width, TILE + 14.0), Sense::hover());
     for set in 0..SETS {
@@ -229,7 +234,7 @@ fn grid(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
             Align2::CENTER_TOP,
             format!("{}", set + 1),
             FontId::proportional(12.0),
-            if active { CYAN } else { Color32::from_gray(160) },
+            if active { OXBLOOD } else { INK_FADED },
         );
         let wide = loadout[RIGHT].and_then(items::get).filter(|d| icons::wide(d));
         let halves = [(LEFT, Rect::from_min_max(r.min, Pos2::new(r.center().x - 1.0, r.max.y))), (RIGHT, Rect::from_min_max(Pos2::new(r.center().x + 1.0, r.min.y), r.max))];
@@ -243,7 +248,7 @@ fn grid(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
             if resp.clicked() && !active {
                 *out = Some(InventoryAction::Select(set as u8));
             }
-            ui.painter().text(hr.left_top() + Vec2::new(3.0, 2.0), Align2::LEFT_TOP, if hand == LEFT { "L" } else { "R" }, FontId::proportional(9.0), Color32::from_gray(110));
+            ui.painter().text(hr.left_top() + Vec2::new(3.0, 2.0), Align2::LEFT_TOP, if hand == LEFT { "L" } else { "R" }, FontId::proportional(10.0), Color32::from_rgb(190, 160, 110));
         }
         // A two handed weapon is drawn across both halves, and can be dragged from either.
         if let Some(d) = wide {
@@ -252,7 +257,7 @@ fn grid(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
             icons::draw(&p, r.shrink(r.width() * 0.1), d, if being_dragged { 0.3 } else { 1.0 });
         }
         if active {
-            ui.painter().rect_stroke(r.expand(2.0), CornerRadius::same(6), Stroke::new(2.0, CYAN), StrokeKind::Outside);
+            ui.painter().rect_stroke(r.expand(2.0), CornerRadius::same(6), Stroke::new(2.5, OXBLOOD), StrokeKind::Outside);
         }
     }
 }
@@ -266,7 +271,7 @@ pub fn equipment(ui: &mut Ui, s: &PlayerStatus) -> Option<InventoryAction> {
         ui.vertical(|ui| grid(ui, s, &mut out));
     });
     ui.add_space(4.0);
-    ui.label(egui::RichText::new("Drag items onto the body to wear them, or into a weapon set's hands. One weapon can be in several sets. Drag a weapon out of a set to empty that hand. Double click for a quick equip.").small().color(Color32::from_gray(160)));
+    ui.label(egui::RichText::new("Drag items onto the body to wear them, or into a weapon set's hands. One weapon can be in several sets. Drag a weapon out of a set to empty that hand. Double click for a quick equip.").small().italics().color(INK_FADED));
 
     // Something dragged out of a set and let go anywhere else empties that hand.
     let ctx = ui.ctx().clone();
