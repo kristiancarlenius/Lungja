@@ -1,0 +1,2 @@
+First person arms, cut by tools/blender/build_arms.py from the people models (assets/models/people, see its
+CREDITS.txt): each race's male warrior, fingers curled around a grip, gloved hand and tunic sleeve.

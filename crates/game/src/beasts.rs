@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use engine::camera::Camera;
-use engine::glam::{DVec3, Quat, Vec3, Vec4};
+use engine::glam::{DVec3, Mat4, Quat, Vec3, Vec4};
 use engine::mesh::{MeshData, material as mat};
 use engine::render::{MeshId, Renderer};
 use net::{Breed, CreatureKind, FLAG_ATTACK, FLAG_BURROW, FLAG_DASH, FLAG_DEAD, FLAG_DRAW, FLAG_HURT, FLAG_STAGGER, FLAG_WINDUP, TrollAge};
@@ -609,7 +609,8 @@ fn approach(v: &mut f32, target: f32, rate: f32, dt: f32) {
     *v += (target - *v) * (rate * dt).min(1.0);
 }
 
-/// Places parts of one creature: a point and turn in its own frame, scaled to its size.
+/// Places parts of one creature: a point and turn in its own frame, scaled to its size. With a rigged model
+/// (`rec`) the parts are not drawn but remembered by name, to pose the model's bones of the same names.
 struct Puppet<'a> {
     r: &'a mut Renderer,
     camera: &'a Camera,
@@ -618,17 +619,113 @@ struct Puppet<'a> {
     scale: f32,
     tint: Vec4,
     light: Option<f32>,
+    rec: Option<HashMap<String, (Vec3, Quat)>>,
+    /// Records only, draws nothing (for fitting hitboxes).
+    quiet: bool,
 }
 
 impl Puppet<'_> {
+    /// Draws a mesh that is never part of the rig (fire, a spell, the mound over a burrow).
     fn put(&mut self, mesh: MeshId, at: Vec3, rot: Quat) {
+        if self.quiet {
+            return;
+        }
         let world = self.pos + (self.rot * (at * self.scale)).as_dvec3();
         self.r.draw_lit(self.camera, mesh, world, self.rot * rot, Vec3::splat(self.scale), self.tint, self.light);
     }
+
+    /// One body part: the bone `name` of a rigged model, or else the part's own mesh.
+    fn part(&mut self, name: String, mesh: MeshId, at: Vec3, rot: Quat) {
+        match &mut self.rec {
+            Some(rec) => {
+                rec.insert(name, (at, rot));
+            }
+            None => self.put(mesh, at, rot),
+        }
+    }
+}
+
+/// A creature model from assets/models/creatures, made by tools/blender/creatures: one skinned mesh whose bones
+/// are named after the puppet's parts and stand at their pivots in the rest pose, so the puppet's poses move it.
+struct RigModel {
+    mesh: MeshId,
+    names: Vec<String>,
+    inverse_bind: Vec<Mat4>,
+    /// Each bone's rest turn, from its bind matrix.
+    rest: Vec<Quat>,
+}
+
+impl RigModel {
+    fn load(r: &mut Renderer, path: &std::path::Path) -> anyhow::Result<(RigModel, engine::mesh::SkinnedMeshData)> {
+        let bytes = std::fs::read(path)?;
+        let gltf = gltf::Gltf::from_slice(&bytes)?;
+        let blob: &[u8] = gltf.blob.as_deref().ok_or_else(|| anyhow::anyhow!("no binary chunk"))?;
+        let doc = &gltf.document;
+        let buffers = |b: gltf::Buffer| match b.source() {
+            gltf::buffer::Source::Bin => Some(blob),
+            _ => None,
+        };
+        let rig = crate::character::read_rig(doc, &buffers)?;
+        let mut cache = crate::character::ImageCache::default();
+        let images = cache.add_all(doc, blob);
+        let mut mesh = crate::character::read_skinned(doc, blob, &images, false);
+        if mesh.vertices.is_empty() {
+            anyhow::bail!("no skinned mesh");
+        }
+        let first = cache.flush(r);
+        crate::character::place_layers(&mut mesh, first);
+        let names = rig.joints.iter().map(|&j| rig.names[j].clone()).collect();
+        let rest = rig.inverse_bind.iter().map(|m| Quat::from_mat4(&m.inverse()).normalize()).collect();
+        Ok((RigModel { mesh: r.upload_skinned_mesh(&mesh), names, inverse_bind: rig.inverse_bind.clone(), rest }, mesh))
+    }
+
+    /// Joint matrices from the parts the puppet placed; bones it did not place keep their rest pose.
+    fn joints(&self, rec: &HashMap<String, (Vec3, Quat)>) -> Vec<Mat4> {
+        (0..self.names.len())
+            .map(|j| match rec.get(&self.names[j]) {
+                Some((at, rot)) => Mat4::from_rotation_translation(*rot * self.rest[j], *at) * self.inverse_bind[j],
+                None => Mat4::IDENTITY,
+            })
+            .collect()
+    }
+}
+
+/// The model files a creature kind may use, best first.
+fn model_names(kind: CreatureKind) -> Vec<String> {
+    let mut v: Vec<&str> = match kind {
+        CreatureKind::Wolf => vec!["wolf"],
+        CreatureKind::DireWolf => vec!["dire_wolf", "wolf"],
+        CreatureKind::Bear => vec!["bear"],
+        CreatureKind::PolarBear => vec!["polar_bear", "bear"],
+        CreatureKind::Rat => vec!["rat"],
+        CreatureKind::GiantRat => vec!["giant_rat", "rat"],
+        CreatureKind::Serpent => vec!["serpent"],
+        CreatureKind::Pixie => vec!["pixie"],
+        CreatureKind::Dragon(_) => vec!["dragon"],
+        _ => vec![],
+    };
+    let breed = if let CreatureKind::Dragon(b) = kind { Some(format!("dragon_{}", format!("{b:?}").to_lowercase())) } else { None };
+    let mut out: Vec<String> = breed.into_iter().collect();
+    out.extend(v.drain(..).map(String::from));
+    out
+}
+
+fn creature_dir() -> Option<std::path::PathBuf> {
+    let mut roots = vec![std::path::PathBuf::from(".")];
+    if let Ok(exe) = std::env::current_exe() {
+        roots.extend(exe.ancestors().skip(1).map(std::path::Path::to_path_buf));
+    }
+    roots.into_iter().map(|r| r.join("assets/models/creatures")).find(|p| p.is_dir())
+}
+
+fn key(name: &str, k: usize) -> String {
+    format!("{name}_{k}")
 }
 
 pub struct Beasts {
     bodies: HashMap<CreatureKind, Body>,
+    /// Rigged models, when there is one for the kind (else the puppet's own parts are drawn).
+    rigs: HashMap<CreatureKind, Option<RigModel>>,
     poses: HashMap<u64, Pose>,
     time: f32,
 }
@@ -641,7 +738,7 @@ impl Default for Beasts {
 
 impl Beasts {
     pub fn new() -> Self {
-        Self { bodies: HashMap::new(), poses: HashMap::new(), time: 0.0 }
+        Self { bodies: HashMap::new(), rigs: HashMap::new(), poses: HashMap::new(), time: 0.0 }
     }
 
     pub fn begin(&mut self, dt: f32) {
@@ -673,17 +770,76 @@ impl Beasts {
         )
     }
 
-    pub fn draw(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32, light: Option<f32>) {
-        if !self.bodies.contains_key(&kind) {
-            let body = match kind {
-                CreatureKind::Pixie => Body::Pixie(pixie(r)),
-                CreatureKind::Ghoul | CreatureKind::Troll(_) => Body::Biped(biped(r, kind)),
-                CreatureKind::Dragon(b) => Body::Dragon(dragon(r, b)),
-                CreatureKind::Serpent => Body::Worm(worm(r)),
-                _ => Body::Quad(quad(r, kind)),
-            };
-            self.bodies.insert(kind, body);
+    /// Loads every kind that has a model, so their fitted hitboxes reach the host before anyone fights them.
+    pub fn prepare(&mut self, r: &mut Renderer, camera: &Camera) {
+        use net::Breed;
+        let kinds = [
+            CreatureKind::Wolf,
+            CreatureKind::DireWolf,
+            CreatureKind::Bear,
+            CreatureKind::PolarBear,
+            CreatureKind::Rat,
+            CreatureKind::GiantRat,
+            CreatureKind::Serpent,
+            CreatureKind::Pixie,
+            CreatureKind::Dragon(Breed::Ruby),
+            CreatureKind::Dragon(Breed::Emerald),
+            CreatureKind::Dragon(Breed::Sapphire),
+            CreatureKind::Dragon(Breed::Golden),
+        ];
+        for kind in kinds {
+            self.ensure(r, camera, kind);
         }
+    }
+
+    /// Builds a kind's puppet and loads its model on first use; fits its hitboxes to the model in the idle pose.
+    fn ensure(&mut self, r: &mut Renderer, camera: &Camera, kind: CreatureKind) {
+        if self.bodies.contains_key(&kind) {
+            return;
+        }
+        let body = match kind {
+            CreatureKind::Pixie => Body::Pixie(pixie(r)),
+            CreatureKind::Ghoul | CreatureKind::Troll(_) => Body::Biped(biped(r, kind)),
+            CreatureKind::Dragon(b) => Body::Dragon(dragon(r, b)),
+            CreatureKind::Serpent => Body::Worm(worm(r)),
+            _ => Body::Quad(quad(r, kind)),
+        };
+        let loaded = creature_dir().and_then(|dir| {
+            model_names(kind).into_iter().map(|n| dir.join(format!("{n}.glb"))).find(|p| p.is_file()).and_then(|p| match RigModel::load(r, &p) {
+                Ok(m) => {
+                    log::info!("creature model {}", p.display());
+                    Some(m)
+                }
+                Err(e) => {
+                    log::warn!("could not load {}: {e:#}", p.display());
+                    None
+                }
+            })
+        });
+        if let Some((model, mesh)) = &loaded {
+            // The idle pose: standing (a worm risen out of the ground), nothing happening.
+            let pose = Pose { rise: 1.0, ..Default::default() };
+            let mut p = Puppet { r, camera, pos: DVec3::ZERO, rot: Quat::IDENTITY, scale: 1.0, tint: Vec4::ONE, light: None, rec: Some(HashMap::new()), quiet: true };
+            match &body {
+                Body::Quad(q) => draw_quad(&mut p, q, &pose, 0.0, 0),
+                Body::Biped(b) => draw_biped(&mut p, b, &pose, 0.0, 0),
+                Body::Pixie(px) => draw_pixie(&mut p, px, &pose, 0.0, 0, 0),
+                Body::Dragon(d) => draw_dragon(&mut p, d, &pose, 0.0, 0),
+                Body::Worm(w) => draw_worm(&mut p, w, &pose, 0.0, 0),
+            }
+            if let Some(rec) = p.rec.take() {
+                let boxes = crate::hitfit::fit(mesh, &model.joints(&rec), &model.names, 1.0);
+                log::info!("{}: {} hitboxes fitted to its model", kind.name(), boxes.len());
+                net::fit_hitboxes(kind, boxes);
+            }
+        }
+        self.bodies.insert(kind, body);
+        self.rigs.insert(kind, loaded.map(|(m, _)| m));
+    }
+
+    pub fn draw(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32, light: Option<f32>) {
+        self.ensure(r, camera, kind);
+        let rig = self.rigs.get(&kind).and_then(Option::as_ref);
         let time = self.time;
         let s = e.state;
         let pose = self.poses.entry(e.id).or_default();
@@ -713,7 +869,7 @@ impl Beasts {
             }
         }
         let body = &self.bodies[&kind];
-        let mut p = Puppet { r, camera, pos, rot, scale, tint, light };
+        let mut p = Puppet { r, camera, pos, rot, scale, tint, light, rec: rig.map(|_| HashMap::new()), quiet: false };
         match body {
             Body::Quad(q) => {
                 let stride_len = q.look.stride * scale;
@@ -737,6 +893,12 @@ impl Beasts {
                 draw_worm(&mut p, w, pose, time, s);
             }
         }
+        if let (Some(m), Some(rec)) = (rig, p.rec.take())
+            && !rec.is_empty()
+        {
+            let joints = m.joints(&rec);
+            p.r.draw_skinned(p.camera, m.mesh, p.pos, p.rot, Vec3::splat(p.scale), p.tint, &joints, p.light);
+        }
     }
 }
 
@@ -751,17 +913,17 @@ fn draw_quad(p: &mut Puppet, q: &Quad, pose: &Pose, time: f32, id: u64) {
     let hip = Vec3::new(0.0, l.hip.y, l.hip.z);
     let shift = Vec3::new(0.0, bob + breathe - 0.05 * pose.crouch, 0.3 * pose.lunge * l.shoulder.z.abs() * 2.0);
     let at = |v: Vec3| hip + body_rot * (v - hip) + shift;
-    p.put(q.torso, at(Vec3::ZERO), body_rot);
+    p.part("torso".into(), q.torso, at(Vec3::ZERO), body_rot);
     // Head: lower when lunging, up when rearing, a little wag.
     let head_rot = body_rot * rx(0.25 * pose.lunge - 0.15 * pose.crouch + 0.6 * pose.rear) * Quat::from_rotation_y((time * 1.3 + id as f32).sin() * 0.08 * (1.0 - st));
     let neck = at(l.neck);
-    p.put(q.head, neck, head_rot);
+    p.part("head".into(), q.head, neck, head_rot);
     let jaw_at = match l.snout {
         Snout::Wolf => Vec3::new(0.0, -0.01, 0.2) * l.head,
         Snout::Bear => Vec3::new(0.0, -0.03, 0.08) * l.head,
         Snout::Rat => Vec3::new(0.0, -0.03, 0.14) * l.head,
     };
-    p.put(q.jaw, neck + head_rot * jaw_at, head_rot * rx(0.55 * pose.jaw));
+    p.part("jaw".into(), q.jaw, neck + head_rot * jaw_at, head_rot * rx(0.55 * pose.jaw));
     // Legs: a trot, front left with back right.
     for (k, side) in [-1.0f32, 1.0].into_iter().enumerate() {
         for front in [true, false] {
@@ -780,10 +942,11 @@ fn draw_quad(p: &mut Puppet, q: &Quad, pose: &Pose, time: f32, id: u64) {
             }
             let leg_rot = body_rot * rx(swing - pitch * (1.0 - pose.rear));
             let (thigh, shin) = if front { (q.thigh, q.shin) } else { (q.back_thigh, q.back_shin) };
-            p.put(thigh, root, leg_rot);
+            let leg = format!("leg_{}_{}", if front { "front" } else { "back" }, if side < 0.0 { "n" } else { "p" });
+            p.part(key(&leg, 0), thigh, root, leg_rot);
             let knee = root + leg_rot * Vec3::new(0.0, -l.thigh, 0.0);
             let shin_rot = leg_rot * rx(if front { -bend } else { bend });
-            p.put(shin, knee, shin_rot);
+            p.part(key(&leg, 1), shin, knee, shin_rot);
         }
     }
     // Tail: a chain, swaying.
@@ -791,7 +954,7 @@ fn draw_quad(p: &mut Puppet, q: &Quad, pose: &Pose, time: f32, id: u64) {
     let mut tail_rot = body_rot * rx(if l.snout == Snout::Rat { 0.15 } else { 0.5 - 0.3 * st });
     for k in 0..l.tail_n {
         tail_rot *= Quat::from_rotation_y((time * 3.0 + k as f32 * 0.7 + id as f32).sin() * 0.18) * rx(if l.snout == Snout::Rat { 0.06 } else { 0.0 });
-        p.put(q.tail, at_tail, tail_rot);
+        p.part(key("tail", k), q.tail, at_tail, tail_rot);
         at_tail += tail_rot * Vec3::new(0.0, 0.0, -l.tail_seg);
     }
 }
@@ -839,19 +1002,19 @@ fn draw_pixie(p: &mut Puppet, px: &Pixie, pose: &Pose, time: f32, id: u64, state
     let t = time + id as f32 * 0.37;
     let center = Vec3::new((t * 0.9).sin() * 0.05, 1.55 + (t * 3.0).sin() * 0.06, 0.0);
     let tilt = rx(0.35 * pose.stride - 0.3 * pose.crouch);
-    p.put(px.body, center, tilt);
+    p.part("body".into(), px.body, center, tilt);
     let flap = (t * 38.0).sin() * 0.7;
     for side in [-1.0f32, 1.0] {
         for (k, (y, spread)) in [(0.06f32, 0.25f32), (-0.02, -0.15)].into_iter().enumerate() {
             let root = center + tilt * Vec3::new(side * 0.02, y, -0.05);
             let base = if side > 0.0 { Quat::IDENTITY } else { Quat::from_rotation_y(PI) };
             let w = tilt * base * Quat::from_rotation_y(-0.5 - k as f32 * 0.2) * Quat::from_rotation_z(spread + flap);
-            p.put(px.wing, root, w);
+            p.part(format!("wing_{}_{k}", if side < 0.0 { "n" } else { "p" }), px.wing, root, w);
         }
         let shoulder = center + tilt * Vec3::new(side * 0.06, 0.06, 0.0);
         let casting = state & (FLAG_DRAW | FLAG_ATTACK) != 0;
         let arm = tilt * rx(if casting { -1.5 } else { 0.2 + (t * 2.0).sin() * 0.1 }) * Quat::from_rotation_z(side * 0.3);
-        p.put(px.arm, shoulder, arm);
+        p.part(format!("arm_{}", if side < 0.0 { "n" } else { "p" }), px.arm, shoulder, arm);
     }
     if state & FLAG_DRAW != 0 {
         let glow = 0.6 + pose.crouch * 1.2;
@@ -866,7 +1029,7 @@ fn draw_dragon(p: &mut Puppet, d: &DragonBody, pose: &Pose, time: f32, state: u1
     let bob = (pose.phase * 2.0).sin().abs() * 0.06 * st;
     let breathe = (time * 1.1).sin() * 0.04;
     let lift = Vec3::new(0.0, bob + breathe - 0.15 * pose.crouch, 0.4 * pose.lunge);
-    p.put(d.torso, lift, Quat::IDENTITY);
+    p.part("torso".into(), d.torso, lift, Quat::IDENTITY);
     // Neck: three links from the shoulders up to the head, drawn back while it takes a breath, thrust out to bite.
     let breathing = state & FLAG_DRAW != 0;
     let draw_back = pose.crouch * if breathing { 1.0 } else { 0.4 };
@@ -874,13 +1037,13 @@ fn draw_dragon(p: &mut Puppet, d: &DragonBody, pose: &Pose, time: f32, state: u1
     let mut rot = rx(-0.55 + 0.5 * draw_back - 0.35 * pose.lunge);
     for k in 0..3 {
         rot *= Quat::from_rotation_y((time * 0.7 + k as f32).sin() * 0.06) * rx(0.12 - 0.2 * draw_back * (k == 2) as u8 as f32);
-        p.put(d.neck, at, rot);
+        p.part(key("neck", k), d.neck, at, rot);
         at += rot * Vec3::new(0.0, 0.0, 1.0);
     }
     let head_rot = rot * rx(0.5 - 0.35 * draw_back + 0.3 * pose.lunge);
-    p.put(d.head, at, head_rot);
+    p.part("head".into(), d.head, at, head_rot);
     let open = if breathing { 0.2 + 0.6 * pose.crouch } else { pose.jaw * 0.7 };
-    p.put(d.jaw, at + head_rot * Vec3::new(0.0, -0.08, 0.25), head_rot * rx(open));
+    p.part("jaw".into(), d.jaw, at + head_rot * Vec3::new(0.0, -0.08, 0.25), head_rot * rx(open));
     if state & FLAG_ATTACK != 0 && pose.wings > 0.3 {
         p.put(d.fire, at + head_rot * Vec3::new(0.0, 0.0, 1.2), head_rot);
     }
@@ -889,7 +1052,7 @@ fn draw_dragon(p: &mut Puppet, d: &DragonBody, pose: &Pose, time: f32, state: u1
     let mut rot = rx(0.18);
     for (k, seg) in d.tail.iter().enumerate() {
         rot *= Quat::from_rotation_y((time * 1.4 - k as f32 * 0.6).sin() * 0.14) * rx(-0.03);
-        p.put(*seg, at, rot);
+        p.part(key("tail", k), *seg, at, rot);
         at += rot * Vec3::new(0.0, 0.0, -0.8);
     }
     // Legs.
@@ -899,9 +1062,10 @@ fn draw_dragon(p: &mut Puppet, d: &DragonBody, pose: &Pose, time: f32, state: u1
             let ph = pose.phase + if front == (k == 0) { 0.0 } else { PI };
             let swing = -ph.sin() * 0.45 * st;
             let leg = rx(swing);
-            p.put(d.thigh, root, leg);
+            let name = format!("leg_{}_{}", if front { "front" } else { "back" }, if side < 0.0 { "n" } else { "p" });
+            p.part(key(&name, 0), d.thigh, root, leg);
             let knee = root + leg * Vec3::new(0.0, -0.8, 0.0);
-            p.put(d.shin, knee, leg * rx(if front { -0.2 } else { 0.25 } * (1.0 + ph.cos().max(0.0) * st)));
+            p.part(key(&name, 1), d.shin, knee, leg * rx(if front { -0.2 } else { 0.25 } * (1.0 + ph.cos().max(0.0) * st)));
         }
         // Wings: folded along the back at rest, spread and beating when roused. The left one mirrors the right.
         let spread = pose.wings;
@@ -910,10 +1074,11 @@ fn draw_dragon(p: &mut Puppet, d: &DragonBody, pose: &Pose, time: f32, state: u1
         let root = Vec3::new(side * 0.6, 2.75, 0.8) + lift;
         let arm_rot = Quat::from_rotation_y(-m * 1.25 * (1.0 - spread)) * Quat::from_rotation_z(m * (0.25 * (1.0 - spread) + 0.3 * spread + beat));
         let i = (side < 0.0) as usize;
-        p.put(d.wing_arm[i], root, arm_rot);
+        let wing = format!("wing_{}", if side < 0.0 { "n" } else { "p" });
+        p.part(key(&wing, 0), d.wing_arm[i], root, arm_rot);
         let wrist = root + arm_rot * Vec3::new(m * 1.8, 0.0, 0.0);
         let hand_rot = arm_rot * Quat::from_rotation_y(-m * 1.9 * (1.0 - spread)) * Quat::from_rotation_z(-m * (0.3 * spread + beat * 0.6 + 0.35 * (1.0 - spread)));
-        p.put(d.wing_hand[i], wrist, hand_rot);
+        p.part(key(&wing, 1), d.wing_hand[i], wrist, hand_rot);
     }
 }
 
@@ -943,11 +1108,11 @@ fn draw_worm(p: &mut Puppet, w: &Worm, pose: &Pose, time: f32, state: u16) {
             continue;
         }
         let dir = (b - a).normalize_or(Vec3::Y);
-        p.put(w.rings[k], a, Quat::from_rotation_arc(Vec3::Y, dir));
+        p.part(key("ring", k), w.rings[k], a, Quat::from_rotation_arc(Vec3::Y, dir));
     }
     let tip = point(1.0);
     let dir = (tip - point(0.92)).normalize_or(Vec3::Y);
     if tip.y > -0.2 {
-        p.put(w.head, tip, Quat::from_rotation_arc(Vec3::Y, dir) * Quat::from_rotation_y(time * 0.5));
+        p.part("head".into(), w.head, tip, Quat::from_rotation_arc(Vec3::Y, dir) * Quat::from_rotation_y(time * 0.5));
     }
 }

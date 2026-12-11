@@ -1,0 +1,151 @@
+{
+ "name": "seraph_warden",
+ "height_m": 2.3,
+ "phenotype": {
+  "gender": 0.6,
+  "age": 0.5,
+  "muscle": 0.75,
+  "weight": 0.35,
+  "height": 1.0,
+  "proportions": 1.0,
+  "cupsize": 0.5,
+  "firmness": 0.5,
+  "race": {
+   "caucasian": 0.6,
+   "african": 0.2,
+   "asian": 0.2
+  }
+ },
+ "targets": [
+  {
+   "target": "upperlegs-height-incr",
+   "value": 0.7
+  },
+  {
+   "target": "lowerlegs-height-incr",
+   "value": 0.6
+  },
+  {
+   "target": "neck-scale-vert-incr",
+   "value": 0.6
+  },
+  {
+   "target": "measure-upperarm-length-incr",
+   "value": 0.5
+  },
+  {
+   "target": "measure-lowerarm-length-incr",
+   "value": 0.4
+  },
+  {
+   "target": "head-oval",
+   "value": 0.7
+  },
+  {
+   "target": "l-cheek-bones-incr",
+   "value": 0.6
+  },
+  {
+   "target": "r-cheek-bones-incr",
+   "value": 0.6
+  },
+  {
+   "target": "nose-scale-horiz-decr",
+   "value": 0.4
+  },
+  {
+   "target": "chin-height-incr",
+   "value": 0.3
+  },
+  {
+   "target": "head-fat-decr",
+   "value": 0.4
+  }
+ ],
+ "skin": "young_caucasian_male/young_caucasian_male.mhmat",
+ "skin_tint": {
+  "color": [
+   0.82,
+   0.88,
+   1.0
+  ],
+  "amount": 0.65,
+  "contrast": 0.85
+ },
+ "eyes": "ice",
+ "eyebrows": "eyebrow012/eyebrow012.mhclo",
+ "hair_color": [
+  0.92,
+  0.92,
+  0.95
+ ],
+ "clothes": [
+  "rehmanpolanski_viking_tunic/rehmanpolanski_viking_tunic.mhclo",
+  "rehmanpolanski_viking_pants/rehmanpolanski_viking_pants.mhclo",
+  "rehmanpolanski_viking_boots/rehmanpolanski_viking_boots.mhclo",
+  "culturalibre_hero-heroine_gloves_1/culturalibre_hero-heroine_gloves_1.mhclo",
+  "grinsegold_corinthian_helmet/grinsegold_corinthian_helmet.mhclo"
+ ],
+ "textures": {
+  "rehmanpolanski_viking_tunic": [
+   {
+    "op": "recolor",
+    "color": [
+     0.88,
+     0.8,
+     0.56
+    ],
+    "amount": 0.85,
+    "contrast": 1.2
+   }
+  ],
+  "rehmanpolanski_viking_pants": [
+   {
+    "op": "recolor",
+    "color": [
+     0.9,
+     0.88,
+     0.82
+    ],
+    "amount": 0.85,
+    "contrast": 0.9
+   }
+  ],
+  "rehmanpolanski_viking_boots": [
+   {
+    "op": "recolor",
+    "color": [
+     0.75,
+     0.62,
+     0.36
+    ],
+    "amount": 0.7,
+    "contrast": 1.1
+   }
+  ],
+  "culturalibre_hero-heroine_gloves_1": [
+   {
+    "op": "recolor",
+    "color": [
+     0.75,
+     0.62,
+     0.36
+    ],
+    "amount": 0.7,
+    "contrast": 1.1
+   }
+  ],
+  "grinsegold_corinthian_helmet": [
+   {
+    "op": "recolor",
+    "color": [
+     0.8,
+     0.66,
+     0.38
+    ],
+    "amount": 0.6,
+    "contrast": 1.1
+   }
+  ]
+ }
+}

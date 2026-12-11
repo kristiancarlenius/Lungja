@@ -254,6 +254,28 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
 
 - Clean seams where built things meet the ground (2026-12-10). Roads, streets, the plaza, door footpaths, elven paths, orc yards and goblin mud are no longer separate meshes draped over the terrain (they had gaps, terrain poking through, flicker in the distance and wedges at bends). `worldgen::marks` collects them as segments and discs with a grid index, and each terrain vertex carries the frame of the two nearest marks: signed distance across and along a straight segment, which interpolates exactly across a triangle of any size. The shader paints them per pixel with antialiased edges (ragged for dirt, wheel ruts and a grassy hump on roads, darker border setts on paved streets), so they stay sharp at every level of detail. Terrain skirts take the color, material and marks of the ground they hang from and point their normals up, so cracks between detail levels no longer show as dark lines. Every blueprint part grows by its own 1 to 8 mm, so coplanar faces of different parts never fight and touching parts overlap. Town walls build their body, walkway and parapet as unbroken runs over pieces of equal height. The shader's thin lines (cracks, mortar, joints, seams, veins) are drawn with `aa_step`, never thinner than a pixel and fading as they shrink below it, which removes the dotted lines up close and crawling streaks far away. Sky light in the shade is toned halfway to grey so shaded ledges no longer paint blue stripes. LUNGJA_GALLERY=seams reviews streets, plaza, wall top, gate, bridge, a far view, an elven city, an orc camp and a goblin cove.
 
+- Realistic creatures, Seraph wardens and first person arms (2026-12-11).
+  - Creatures:
+    - Eleven models in assets/models/creatures: wolf, dire wolf, bear, polar bear, rat, giant rat, serpent and the four dragon breeds. Built by tools/blender/creatures/build_creature.py (build_all.sh rebuilds them and the arms).
+    - Wolves, bears, dragons and the serpent are sculpted from metaballs (ellipsoids and capsules melting like muscle groups), then voxel remeshed, smoothed, roughened and decimated (16k to 38k triangles).
+    - Eyes, nose, ears, jaw, teeth, claws, horns, back spikes and wing membranes are separate pieces.
+    - Surfaces are tagged by material name (mat_FUR, mat_SKIN, mat_BONE, mat_HIDE, mat_GLOW) for the game's photo materials and tinted by vertex colors (dark back, pale belly and chest, dark muzzle).
+    - The rat is Poly Haven's CC0 Street Rat scan, scaled up, tail straightened, rigged and decimated.
+    - Searched first: no free realistic rigged animals exist without a login; the rigged free ones are low poly.
+  - How they move:
+    - Every bone is named after a part of the creature's puppet in beasts.rs (torso, head, jaw, leg_front_n_0, tail_2, wing_p_1, neck_1, ring_4...).
+    - The puppet still works out its pose (trot, lunge, a bear rearing, wing beats, the worm's strike), but with a model it records each part's place and turn instead of drawing it.
+    - The joints come from those records: placed part times the bone's rest turn times its inverse bind. A bone's rest pivot only has to agree with its own mesh, so chains like the worm can be modelled straight.
+    - Kinds without a model (the pixie) keep their puppet. Fire, the pixie's orb and the worm's mound are still drawn as meshes.
+    - Skinned meshes now read vertex colors and material tags (`read_skinned`).
+  - Seraph wardens:
+    - A new creature kind, `CreatureKind::Warden` (protocol 13), that Seraph ruins spawn instead of skeleton stand-ins. Stats a little above the Barrow Lord; a heavy fighter with a greatsword.
+    - Drawn with a MakeHuman model (tools/blender/people/seraph_warden.json): 2.3 m, pale blue-white skin, ice eyes, pale gold mail tunic, ivory trousers, gold boots and gloves, a bronze Corinthian helmet.
+  - First person arms:
+    - tools/blender/build_arms.py takes each race's male warrior, curls the fingers into a grip, bakes it, and keeps the gloved hand and sleeve to mid forearm (about 2k triangles, left and right).
+    - The game moves them into the frame of the model's hand slot (where held weapons sit), so they grip the realistic weapons exactly as the people do. They replace the box fist and sleeve; the player's race picks the arms.
+  - The Blender toolchain also runs on the laptop: portable Blender 4.5.17 in ~/.local/opt, MPFB 2.0.18 and the seven MakeHuman CC0 packs in ~/.local/share/lungja-assets (a rebuilt person matched the committed file to within 140 bytes).
+  - Not done: a realistic pixie.
 - Variety and delving (2026-12-10).
   - Questlines differ from world to world. Each line's dice come from the world seed and its key:
     - organizations get 2 to 6 chapters, factions always 5;

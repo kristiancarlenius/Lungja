@@ -1,7 +1,7 @@
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// The four kinds of quest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,6 +289,8 @@ pub enum CreatureKind {
     Serpent,
     /// A person of one of the playable races, fighting as a warrior, mage or assassin.
     Fighter(Race, Class),
+    /// A guardian the Seraphine left in their ruins: tall, pale, armored, with a greatsword.
+    Warden,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -370,6 +372,33 @@ pub struct Hitbox {
 
 const fn hb(x: f32, y: f32, z: f32, radius: f32, head: bool) -> Hitbox {
     Hitbox { center: Vec3::new(x, y, z), radius, head }
+}
+
+impl Hitbox {
+    pub fn new(center: Vec3, radius: f32, head: bool) -> Hitbox {
+        Hitbox { center, radius, head }
+    }
+}
+
+/// Hitboxes fitted to the models (by the game, as it loads them), used instead of the hand placed ones below.
+static FITTED: std::sync::OnceLock<std::sync::RwLock<std::collections::HashMap<CreatureKind, &'static [Hitbox]>>> = std::sync::OnceLock::new();
+
+/// Replaces a kind's hitboxes with ones fitted to its model, in its frame and units (before `scale`).
+pub fn fit_hitboxes(kind: CreatureKind, boxes: Vec<Hitbox>) {
+    if boxes.is_empty() {
+        return;
+    }
+    let map = FITTED.get_or_init(Default::default);
+    if let Ok(mut m) = map.write()
+        && !m.contains_key(&kind)
+    {
+        m.insert(kind, Box::leak(boxes.into_boxed_slice()));
+    }
+}
+
+/// Whether a kind's hitboxes were fitted to its model.
+pub fn hitboxes_fitted(kind: CreatureKind) -> bool {
+    FITTED.get().and_then(|m| m.read().ok().map(|m| m.contains_key(&kind))).unwrap_or(false)
 }
 
 const HUMANOID: [Hitbox; 6] = [
@@ -459,6 +488,7 @@ impl CreatureKind {
             CreatureKind::Dragon(Breed::Sapphire) => "Sapphire Dragon",
             CreatureKind::Dragon(Breed::Golden) => "Golden Dragon",
             CreatureKind::Serpent => "Serpent Worm",
+            CreatureKind::Warden => "Seraph Warden",
             CreatureKind::Fighter(race, class) => match (race, class) {
                 (Race::Human, Class::Warrior) => "Human Warrior",
                 (Race::Human, Class::Mage) => "Human Mage",
@@ -490,6 +520,7 @@ impl CreatureKind {
             CreatureKind::Troll(TrollAge::Adult) => 3.3,
             CreatureKind::Troll(TrollAge::King) => 4.5,
             CreatureKind::Dragon(Breed::Golden) => 1.3,
+            CreatureKind::Warden => 2.3 / 1.85,
             CreatureKind::Fighter(race, _) => race.build().0 / 1.8,
             _ => 1.0,
         }
@@ -502,6 +533,9 @@ impl CreatureKind {
     }
 
     pub fn hitboxes(self) -> &'static [Hitbox] {
+        if let Some(fitted) = FITTED.get().and_then(|m| m.read().ok().and_then(|m| m.get(&self).copied())) {
+            return fitted;
+        }
         match self {
             CreatureKind::Wolf | CreatureKind::DireWolf => &WOLF,
             CreatureKind::Bear | CreatureKind::PolarBear => &BEAR,

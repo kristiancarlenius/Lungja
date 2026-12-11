@@ -80,14 +80,14 @@ pub struct Clip {
 
 /// The node hierarchy shared by a model's skin and clips.
 #[derive(Clone)]
-struct Rig {
-    names: Vec<String>,
+pub(crate) struct Rig {
+    pub(crate) names: Vec<String>,
     parent: Vec<Option<usize>>,
     rest: Vec<Trs>,
     /// Parents before children.
     order: Vec<usize>,
-    joints: Vec<usize>,
-    inverse_bind: Vec<Mat4>,
+    pub(crate) joints: Vec<usize>,
+    pub(crate) inverse_bind: Vec<Mat4>,
 }
 
 impl Rig {
@@ -385,6 +385,10 @@ pub struct Library {
     pub items: HashMap<String, Item>,
     /// Realistic held things for the people models, by name (`Sword`), in the frame described in `read_weapon`.
     pub weapons: HashMap<String, MeshId>,
+    /// First person arms by race and side (`("human", "r")`), in their hand slot's frame, like the weapons.
+    pub arms: HashMap<(String, String), MeshId>,
+    /// Hitboxes fitted to each people model standing idle, in the model's own units, with its height.
+    pub fits: HashMap<String, (Vec<net::Hitbox>, f32)>,
 }
 
 /// What a swatch of the models' palette is made of, from its color: skin tones, grey and pale metal, dark browns and
@@ -426,7 +430,7 @@ fn models_dir() -> Option<PathBuf> {
 impl Library {
     /// Loads every model in assets/models/kaykit. Missing files are logged and skipped.
     pub fn load(r: &mut Renderer) -> Self {
-        let mut lib = Library { models: HashMap::new(), items: HashMap::new(), weapons: HashMap::new() };
+        let mut lib = Library { models: HashMap::new(), items: HashMap::new(), weapons: HashMap::new(), arms: HashMap::new(), fits: HashMap::new() };
         let Some(dir) = models_dir() else {
             log::warn!("assets/models/kaykit not found; characters fall back to simple shapes");
             return lib;
@@ -472,7 +476,38 @@ impl Library {
                 Err(e) => log::warn!("could not load {}: {e:#}", path.display()),
             }
         }
+        // First person arms (assets/models/arms, made by tools/blender/build_arms.py): cut from a race's warrior in its
+        // rest pose, moved here into the frame of its hand slot, where the weapons are held.
+        let mut arms = Vec::new();
+        for (race, person) in people.iter().filter_map(|(n, p)| n.strip_suffix("_male_warrior").map(|r| (r.to_string(), p))) {
+            let globals = person.rig.globals(&person.rig.rest);
+            for side in ["l", "r"] {
+                let path = root.join("arms").join(format!("{race}_{side}.glb"));
+                let Some(slot) = person.rig.find(&format!("handslot.{side}")) else { continue };
+                if !path.is_file() {
+                    continue;
+                }
+                match read_weapon(&path, &mut cache) {
+                    Ok(mut m) => {
+                        let to_slot = globals[slot].inverse();
+                        for v in &mut m.vertices {
+                            v.pos = to_slot.transform_point3(Vec3::from(v.pos)).into();
+                            v.normal = to_slot.transform_vector3(Vec3::from(v.normal)).normalize_or_zero().into();
+                            if v.material == mat::METAL {
+                                v.material = mat::CLOTH;
+                            }
+                        }
+                        arms.push(((race.clone(), side.to_string()), m));
+                    }
+                    Err(e) => log::warn!("could not load {}: {e:#}", path.display()),
+                }
+            }
+        }
         let first = cache.flush(r);
+        for (key, mut m) in arms {
+            place_layers(&mut m, first);
+            self.arms.insert(key, r.upload_skinned_mesh(&m));
+        }
         let clips = source.clips.clone();
         for (name, mut p) in people {
             place_layers(&mut p.mesh, first);
@@ -488,6 +523,10 @@ impl Library {
                 head,
                 retarget: Some(p.retarget),
             };
+            let globals = model.globals(&Animator::new("Idle"));
+            let joints: Vec<Mat4> = model.rig.joints.iter().zip(&model.rig.inverse_bind).map(|(&j, ib)| globals[j] * *ib).collect();
+            let names: Vec<String> = model.rig.joints.iter().map(|&j| model.rig.names[j].clone()).collect();
+            self.fits.insert(name.clone(), (crate::hitfit::fit(&p.mesh, &joints, &names, 1.0), model.height));
             self.models.insert(name, model);
         }
         for (name, mut m) in weapons {
@@ -571,14 +610,14 @@ fn held_weapon(kaykit: &str) -> Option<&'static str> {
 /// Image textures shared by the people and weapon models: each distinct image becomes one texture layer, all of
 /// them uploaded at once when loading is done.
 #[derive(Default)]
-struct ImageCache {
+pub(crate) struct ImageCache {
     by_hash: HashMap<u64, u32>,
     pending: Vec<engine::textures::Layer>,
 }
 
 impl ImageCache {
     /// Every image of a glTF binary, in order: its index among the pending layers, or None if it would not decode.
-    fn add_all(&mut self, doc: &gltf::Document, blob: &[u8]) -> Vec<Option<u32>> {
+    pub(crate) fn add_all(&mut self, doc: &gltf::Document, blob: &[u8]) -> Vec<Option<u32>> {
         use std::hash::{Hash, Hasher};
         let views: Vec<Option<&[u8]>> = doc
             .images()
@@ -614,7 +653,7 @@ impl ImageCache {
     }
 
     /// Uploads the images; returns the texture layer of the first.
-    fn flush(&mut self, r: &mut Renderer) -> u32 {
+    pub(crate) fn flush(&mut self, r: &mut Renderer) -> u32 {
         let first = r.append_texture_layers(&self.pending);
         self.pending.clear();
         first
@@ -623,7 +662,7 @@ impl ImageCache {
 
 /// The skinned triangles of a glTF document (meshes on skinned nodes, or with `rigid` every mesh, moved by its node
 /// and bound to joint 0). `uv.z` holds 1 + the image's index in `images` until the layers are known.
-fn read_skinned(doc: &gltf::Document, blob: &[u8], images: &[Option<u32>], rigid: bool) -> SkinnedMeshData {
+pub(crate) fn read_skinned(doc: &gltf::Document, blob: &[u8], images: &[Option<u32>], rigid: bool) -> SkinnedMeshData {
     let buffers = |b: gltf::Buffer| match b.source() {
         gltf::buffer::Source::Bin => Some(blob),
         _ => None,
@@ -637,7 +676,7 @@ fn read_skinned(doc: &gltf::Document, blob: &[u8], images: &[Option<u32>], rigid
         if !rigid && node.skin().is_none() {
             continue;
         }
-        let body = node.name().is_some_and(|n| n.ends_with(".body"));
+        let body = node.name().is_some_and(|n| n.ends_with(".body") || n.contains(".body."));
         for prim in mesh.primitives() {
             let reader = prim.reader(buffers);
             let pos: Vec<[f32; 3]> = reader.read_positions().map(|it| it.collect()).unwrap_or_default();
@@ -651,7 +690,19 @@ fn read_skinned(doc: &gltf::Document, blob: &[u8], images: &[Option<u32>], rigid
             let pbr = prim.material().pbr_metallic_roughness();
             let factor = pbr.base_color_factor();
             let image = pbr.base_color_texture().and_then(|t| images.get(t.texture().source().index()).copied().flatten());
-            let material = if body { mat::SKIN } else if image.is_some() { mat::CLOTH } else { mat::PLAIN };
+            let tagged = prim.material().name().and_then(|n| n.strip_prefix("mat_")).map(|n| n.split('.').next().unwrap_or(n).to_string());
+            let material = match tagged.as_deref() {
+                Some("FUR") => mat::FUR,
+                Some("SKIN") => mat::SKIN,
+                Some("BONE") => mat::BONE,
+                Some("HIDE") => mat::HIDE,
+                Some("GLOW") | Some("PLAIN") => mat::PLAIN,
+                _ if body => mat::SKIN,
+                _ if image.is_some() => mat::CLOTH,
+                _ => mat::PLAIN,
+            };
+            let glow = tagged.as_deref() == Some("GLOW");
+            let colors: Vec<[f32; 3]> = reader.read_colors(0).map(|it| it.into_rgb_f32().collect()).unwrap_or_default();
             let base = out.vertices.len() as u32;
             for k in 0..pos.len() {
                 let (p, n) = if rigid {
@@ -662,8 +713,8 @@ fn read_skinned(doc: &gltf::Document, blob: &[u8], images: &[Option<u32>], rigid
                 out.vertices.push(SkinVertex {
                     pos: p,
                     normal: n,
-                    color: [factor[0], factor[1], factor[2]],
-                    light: 1.0,
+                    color: colors.get(k).map_or([factor[0], factor[1], factor[2]], |c| [c[0] * factor[0], c[1] * factor[1], c[2] * factor[2]]),
+                    light: if glow { 2.0 } else { 1.0 },
                     material,
                     joints: if rigid { [0.0; 4] } else { joints[k].map(|j| j as f32) },
                     weights: if rigid { [1.0, 0.0, 0.0, 0.0] } else { weights[k] },
@@ -678,7 +729,7 @@ fn read_skinned(doc: &gltf::Document, blob: &[u8], images: &[Option<u32>], rigid
 }
 
 /// Moves pending image indices in `uv.z` to their texture layers once the cache is flushed.
-fn place_layers(mesh: &mut SkinnedMeshData, first: u32) {
+pub(crate) fn place_layers(mesh: &mut SkinnedMeshData, first: u32) {
     for v in &mut mesh.vertices {
         if v.uv[2] > 0.5 {
             v.uv[2] += first as f32;
@@ -732,7 +783,7 @@ fn read_weapon(path: &Path, cache: &mut ImageCache) -> Result<SkinnedMeshData> {
 }
 
 /// The node hierarchy and skin of a glTF document.
-fn read_rig<'a>(doc: &gltf::Document, buffers: &impl Fn(gltf::Buffer) -> Option<&'a [u8]>) -> Result<Rig> {
+pub(crate) fn read_rig<'a>(doc: &gltf::Document, buffers: &impl Fn(gltf::Buffer) -> Option<&'a [u8]>) -> Result<Rig> {
     // Nodes and hierarchy.
     let n = doc.nodes().len();
     let mut names = vec![String::new(); n];

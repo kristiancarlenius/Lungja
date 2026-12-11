@@ -1,0 +1,9 @@
+Creature models in this folder, built by tools/blender/creatures/build_creature.py (tools/blender/creatures/build_all.sh
+rebuilds them all).
+
+rat.glb, giant_rat.glb: "Street Rat" by Sean Buckley, Poly Haven (https://polyhaven.com/a/street_rat), CC0. Scaled,
+its tail straightened, rigged and decimated by the build script; its color texture resized to 1024 pixels.
+
+wolf, dire_wolf, bear, polar_bear, dragon_* and serpent are modelled by the build script itself (metaball bodies,
+generated horns, claws, teeth and wing membranes) for this project; no third party assets. Their fur, hide and horn
+surfaces are the game's own photo materials (assets/textures/CREDITS.txt).

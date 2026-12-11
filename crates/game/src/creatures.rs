@@ -436,6 +436,11 @@ impl Creatures {
                 };
                 (model, if king { &["2H_Axe"] } else { &[] }, moves)
             }
+            CreatureKind::Warden => (
+                "seraph_warden",
+                &["2H_Sword"],
+                Moves { attack: "2H_Melee_Attack_Chop", idle: "2H_Melee_Idle", walk: "Walking_A", run: "Running_A", ..MOVES },
+            ),
             CreatureKind::Ghoul => ("ghoul", &[], Moves { attack: "Unarmed_Melee_Attack_Punch_B", idle: "Unarmed_Idle", walk: "Walking_C", run: "Running_B", death: "Death_B", ..MOVES }),
             _ => return false,
         };
@@ -487,6 +492,37 @@ impl Creatures {
         r.draw(camera, self.chest_base, e.pos, e.rot, Vec3::ONE, Vec4::ONE);
         let hinge = e.pos + (e.rot * Vec3::new(0.0, 0.6, -0.4)).as_dvec3();
         r.draw(camera, self.chest_lid, hinge, e.rot * Quat::from_rotation_x(-1.9 * a.lid), Vec3::ONE, Vec4::ONE);
+    }
+
+    /// Fits every kind's hitboxes to its model, for the host: beasts in their puppet's idle pose, people, trolls, the
+    /// ghoul and wardens in their idle clip. Kinds without a model keep their hand placed hitboxes.
+    pub fn fit_hitboxes(&mut self, r: &mut Renderer, camera: &Camera) {
+        self.beasts.prepare(r, camera);
+        let lib = &self.library;
+        let scaled = |boxes: &[net::Hitbox], k: f32| -> Vec<net::Hitbox> { boxes.iter().map(|b| net::Hitbox::new(b.center * k, b.radius * k, b.head)).collect() };
+        for race in Race::ALL {
+            // Drawn at the race's height, which `CreatureKind::scale` already is relative to 1.8 m.
+            let Some(model) = lib.person(race.name(), false, "warrior") else { continue };
+            let Some((boxes, height)) = lib.fits.get(&model) else { continue };
+            let fitted = scaled(boxes, 1.8 / height.max(0.1));
+            for class in Class::ALL {
+                net::fit_hitboxes(CreatureKind::Fighter(race, class), fitted.clone());
+            }
+        }
+        let own = [
+            (CreatureKind::Troll(TrollAge::Young), "troll_young"),
+            (CreatureKind::Troll(TrollAge::Teen), "troll_teen"),
+            (CreatureKind::Troll(TrollAge::Adult), "troll_adult"),
+            (CreatureKind::Troll(TrollAge::King), "troll_king"),
+            (CreatureKind::Ghoul, "ghoul"),
+            (CreatureKind::Warden, "seraph_warden"),
+        ];
+        for (kind, model) in own {
+            // Drawn at the model's own size; hitboxes are scaled by the kind's scale on top.
+            if let Some((boxes, _)) = lib.fits.get(model) {
+                net::fit_hitboxes(kind, scaled(boxes, 1.0 / kind.scale()));
+            }
+        }
     }
 
     /// Draws a creature: beasts and monsters as puppets, people and skeletons with their rigged models (skeletons

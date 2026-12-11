@@ -6,6 +6,7 @@ mod creatures;
 mod beasts;
 mod character;
 mod eye;
+mod hitfit;
 mod icons;
 mod journal;
 mod pack_ui;

@@ -71,6 +71,8 @@ struct Session {
     colliders: Colliders,
     meshes: Meshes,
     creatures: Creatures,
+    /// A ring for drawing hitboxes (LUNGJA_HITBOXES=1).
+    hitbox_ring: Option<engine::render::MeshId>,
     view: Viewmodel,
     player: Controller,
     send_timer: f32,
@@ -284,9 +286,15 @@ impl GameApp {
         let towns = Towns::new(&map, &mut eng.renderer);
         let colliders = Colliders::for_world(&map);
         let meshes = Meshes::load(&mut eng.renderer);
-        let creatures = Creatures::new(&mut eng.renderer);
+        let mut creatures = Creatures::new(&mut eng.renderer);
         let mut view = Viewmodel::new(&mut eng.renderer);
         view.use_weapons(&creatures.library.weapons);
+        creatures.fit_hitboxes(&mut eng.renderer, &eng.camera);
+        {
+            let race = self.character.race.to_lowercase();
+            let arm = |side: &str| creatures.library.arms.get(&(race.clone(), side.to_string())).or_else(|| creatures.library.arms.get(&("human".to_string(), side.to_string()))).copied();
+            view.use_arms(arm("l"), arm("r"));
+        }
         let [x, y, z] = map.spawn;
         let mut player = Controller::new(DVec3::new(x as f64, y as f64, z as f64)).with_height(self.character.height as f64);
         let mut placed = false;
@@ -333,6 +341,7 @@ impl GameApp {
             colliders,
             meshes,
             creatures,
+            hitbox_ring: std::env::var_os("LUNGJA_HITBOXES").map(|_| eng.renderer.upload_mesh(&engine::mesh::MeshData::frustum(32, 1.0, 1.0, 0.02, Vec3::ONE).translated(Vec3::Y * -0.01).glowing())),
             view,
             player,
             send_timer: 0.0,
@@ -950,6 +959,17 @@ impl Session {
                     if e.pos.distance(camera.pos) < 140.0 + kind.extent() * 25.0 {
                         let light = self.light_at(e.pos);
                         self.creatures.draw(&mut eng.renderer, &camera, e, kind, dt, light);
+                        if let Some(ring) = self.hitbox_ring {
+                            // Debug (LUNGJA_HITBOXES=1): each hitbox sphere as three rings, gold for the head.
+                            let s = kind.scale();
+                            for h in kind.hitboxes() {
+                                let c = e.pos + (e.rot * (h.center * s)).as_dvec3();
+                                let tint = if h.head { Vec4::new(1.0, 0.8, 0.2, 1.0) } else { Vec4::new(0.2, 0.9, 1.0, 1.0) };
+                                for turn in [Quat::IDENTITY, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)] {
+                                    eng.renderer.draw_no_shadow(&camera, ring, c, e.rot * turn, Vec3::splat(h.radius * s), tint);
+                                }
+                            }
+                        }
                     }
                     continue;
                 }

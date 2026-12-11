@@ -31,6 +31,8 @@ pub struct Viewmodel {
     realistic: HashMap<Model, MeshId>,
     arm: MeshId,
     fist: MeshId,
+    /// Realistic first person arms (left, right), gripping at the origin like the weapons; else the fist and sleeve.
+    arms: [Option<MeshId>; 2],
     string: MeshId,
     arrow: MeshId,
     hands: [HandAnim; 2],
@@ -239,6 +241,7 @@ impl Viewmodel {
             realistic: HashMap::new(),
             arm: renderer.upload_mesh(&painted(arm())),
             fist: renderer.upload_mesh(&painted(fist())),
+            arms: [None; 2],
             string: renderer.upload_mesh(&painted(string)),
             arrow: renderer.upload_mesh(&painted(arrow)),
             hands: Default::default(),
@@ -257,6 +260,11 @@ impl Viewmodel {
     /// Uses the realistic weapons, named after the item models (`Sword`), where they exist.
     pub fn use_weapons(&mut self, weapons: &HashMap<String, MeshId>) {
         self.realistic = Model::ALL.iter().filter_map(|&m| weapons.get(&format!("{m:?}")).map(|&id| (m, id))).collect();
+    }
+
+    /// Uses realistic arms (left, right) where there are some.
+    pub fn use_arms(&mut self, left: Option<MeshId>, right: Option<MeshId>) {
+        self.arms = [left, right];
     }
 
     fn item(&self, hand: usize) -> Option<&'static ItemDef> {
@@ -360,10 +368,18 @@ impl Viewmodel {
         let mut lights = Vec::new();
         let put = |renderer: &mut Renderer, mesh: MeshId, pos: Vec3, rot: Quat, scale: Vec3| {
             let world = camera.pos + (cam_rot * (pos + base_off)).as_dvec3();
-            if self.realistic.values().any(|&m| m == mesh) {
+            if self.realistic.values().any(|&m| m == mesh) || self.arms.contains(&Some(mesh)) {
                 renderer.draw_skinned_overlay(camera, mesh, world, cam_rot * rot, scale, &[engine::glam::Mat4::IDENTITY]);
             } else {
                 renderer.draw_overlay(camera, mesh, world, cam_rot * rot, scale);
+            }
+        };
+        // A hand at a grip: the realistic arm, or the old fist and sleeve.
+        let hand_at = |renderer: &mut Renderer, side: usize, pos: Vec3, rot: Quat, sleeve: Quat| match self.arms[side] {
+            Some(m) => put(renderer, m, pos, rot, Vec3::ONE),
+            None => {
+                put(renderer, self.fist, pos, rot, Vec3::ONE);
+                put(renderer, self.arm, pos, sleeve, Vec3::ONE);
             }
         };
         let block = self.blocking();
@@ -374,8 +390,7 @@ impl Viewmodel {
                 let bow_pos = Vec3::new(-0.26, -0.2, -0.85);
                 let bow_rot = Quat::from_rotation_z(0.55) * Quat::from_rotation_y(0.2);
                 put(renderer, self.mesh(def), bow_pos, bow_rot, Vec3::splat(0.75));
-                put(renderer, self.fist, bow_pos, bow_rot, Vec3::ONE);
-                put(renderer, self.arm, bow_pos, bow_rot, Vec3::ONE);
+                hand_at(renderer, LEFT, bow_pos, bow_rot, bow_rot);
                 let tip = |side: f32| bow_pos + bow_rot * (Vec3::new(0.0, side * 0.7, 0.22) * 0.75);
                 let pull = bow_pos + bow_rot * Vec3::new(0.0, 0.0, 0.165 + h.draw * 0.4);
                 for side in [1.0f32, -1.0] {
@@ -384,8 +399,7 @@ impl Viewmodel {
                     put(renderer, self.string, b, rot, Vec3::new(1.0, (a - b).length(), 1.0));
                 }
                 let hand_pos = pull + Vec3::new(0.04, -0.02, 0.02);
-                put(renderer, self.fist, hand_pos, Quat::IDENTITY, Vec3::ONE);
-                put(renderer, self.arm, hand_pos, Quat::from_rotation_y(-0.4), Vec3::ONE);
+                hand_at(renderer, RIGHT, hand_pos, Quat::IDENTITY, Quat::from_rotation_y(-0.4));
                 if h.held {
                     put(renderer, self.arrow, pull, bow_rot, Vec3::ONE);
                 }
@@ -394,8 +408,7 @@ impl Viewmodel {
             if let ItemKind::Shooter { .. } = def.kind {
                 let pos = Vec3::new(0.14, -0.24, -0.5);
                 put(renderer, self.mesh(def), pos, Quat::IDENTITY, Vec3::ONE);
-                put(renderer, self.fist, pos + Vec3::new(0.0, -0.08, 0.0), Quat::IDENTITY, Vec3::ONE);
-                put(renderer, self.arm, pos + Vec3::new(0.0, -0.08, 0.0), Quat::IDENTITY, Vec3::ONE);
+                hand_at(renderer, RIGHT, pos + Vec3::new(0.0, -0.08, 0.0), Quat::IDENTITY, Quat::IDENTITY);
                 return lights;
             }
             let (off, roll, pitch) = h.melee.swing.map_or((Vec3::ZERO, 0.0, 0.0), |sw| swing_pose(sw.t, 1.0, sw.step));
@@ -403,10 +416,12 @@ impl Viewmodel {
             let pos = Vec3::new(0.28, -0.42, -0.78).lerp(Vec3::new(0.02, -0.26, -0.72), guard) + off;
             let rot = Quat::from_rotation_z(0.35 + roll + guard * 1.1) * Quat::from_rotation_x(-0.45 + pitch);
             put(renderer, self.mesh(def), pos, rot, Vec3::ONE);
-            put(renderer, self.fist, pos, rot, Vec3::ONE);
-            put(renderer, self.arm, pos, rot, Vec3::ONE);
+            hand_at(renderer, RIGHT, pos, rot, rot);
             let lower = pos + rot * Vec3::new(0.0, -0.13, 0.0);
-            put(renderer, self.fist, lower, rot, Vec3::ONE);
+            match self.arms[LEFT] {
+                Some(m) => put(renderer, m, lower, rot, Vec3::ONE),
+                None => put(renderer, self.fist, lower, rot, Vec3::ONE),
+            }
             return lights;
         }
 
@@ -452,8 +467,7 @@ impl Viewmodel {
                         flicker: true,
                         everywhere: true,
                     });
-                    put(renderer, self.fist, pos, rot, Vec3::ONE);
-                    put(renderer, self.arm, pos, rot, Vec3::ONE);
+                    hand_at(renderer, hand, pos, rot, rot);
                     continue;
                 }
                 ItemKind::Shooter { .. } => {
@@ -463,8 +477,7 @@ impl Viewmodel {
                 ItemKind::Bow { .. } | ItemKind::Armor { .. } => {}
             }
             put(renderer, self.mesh(def), pos, rot, Vec3::ONE);
-            put(renderer, self.fist, pos, rot, Vec3::ONE);
-            put(renderer, self.arm, pos, rot, Vec3::ONE);
+            hand_at(renderer, hand, pos, rot, rot);
         }
         lights
     }

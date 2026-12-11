@@ -46,6 +46,7 @@ pub(crate) fn stats(kind: CreatureKind) -> Stats {
         CreatureKind::SkeletonGuard => Stats { level: 4, health: 85.0, armor: 25.0, damage: 15.0, windup: 0.7, recover: 0.9, speed: 3.5, poise: 40.0, xp: 50, ..base },
         CreatureKind::SkeletonArcher => Stats { level: 3, health: 50.0, armor: 5.0, damage: 13.0, reach: 1.8, windup: 1.05, recover: 0.7, speed: 3.8, poise: 18.0, xp: 40, wake: 18.0, ..base },
         CreatureKind::SkeletonLord => st(7, 420.0, 35.0, 30.0, 3.0, 0.85, 1.1, 3.4, 110.0, 260, 15.0),
+        CreatureKind::Warden => st(8, 480.0, 40.0, 32.0, 3.2, 0.8, 1.0, 3.6, 120.0, 300, 18.0),
         CreatureKind::DireWolf => st(6, 130.0, 6.0, 18.0, 2.4, 0.38, 0.75, 8.5, 45.0, 70, 26.0),
         CreatureKind::Bear => st(5, 220.0, 10.0, 26.0, 2.7, 0.75, 1.1, 6.5, 90.0, 90, 16.0),
         CreatureKind::PolarBear => st(8, 320.0, 14.0, 34.0, 3.0, 0.8, 1.1, 6.8, 120.0, 150, 18.0),
@@ -140,7 +141,7 @@ pub(crate) fn style(kind: CreatureKind) -> Style {
         CreatureKind::Fighter(_, Class::Assassin) => Style::Assassin,
         CreatureKind::Dragon(_) => Style::Dragon,
         CreatureKind::Serpent => Style::Burrower,
-        CreatureKind::SkeletonLord | CreatureKind::Bear | CreatureKind::PolarBear | CreatureKind::GiantRat | CreatureKind::Troll(_) => Style::Heavy,
+        CreatureKind::SkeletonLord | CreatureKind::Warden | CreatureKind::Bear | CreatureKind::PolarBear | CreatureKind::GiantRat | CreatureKind::Troll(_) => Style::Heavy,
         _ => Style::Melee,
     }
 }
@@ -449,7 +450,7 @@ pub fn bestiary(map: &worldgen::WorldMap) -> Vec<(usize, CreatureKind, DVec3, f3
     };
     use CreatureKind::*;
     row(0, 420.0, 4.2, vec![Rat, GiantRat, Wolf, DireWolf, Bear, PolarBear, Pixie, Ghoul, Serpent]);
-    row(1, 480.0, 16.0, vec![Troll(TrollAge::Young), Troll(TrollAge::Teen), Troll(TrollAge::Adult), Dragon(Breed::Ruby), Dragon(Breed::Emerald), Troll(TrollAge::King)]);
+    row(1, 480.0, 16.0, vec![Troll(TrollAge::Young), Troll(TrollAge::Teen), Troll(TrollAge::Adult), Dragon(Breed::Ruby), Dragon(Breed::Emerald), Troll(TrollAge::King), Warden]);
     for (k, class) in Class::ALL.into_iter().enumerate() {
         row(2 + k, 540.0 + k as f64 * 14.0, 2.6, Race::ALL.iter().map(|&r| Fighter(r, class)).collect());
     }
@@ -606,7 +607,7 @@ impl Sim {
                             Dragon::Sapphire => Breed::Sapphire,
                             Dragon::Golden => Breed::Golden,
                         }),
-                        Foe::SeraphWarden => if rng.chance(0.3) { CreatureKind::SkeletonLord } else { CreatureKind::SkeletonGuard },
+                        Foe::SeraphWarden => CreatureKind::Warden,
                     };
                     let spread = 4.0 + kind.extent() * 1.5;
                     let (x, z) = (camp.pos.x + rng.range(-1.0, 1.0) as f64 * spread, camp.pos.y + rng.range(-1.0, 1.0) as f64 * spread);

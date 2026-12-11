@@ -368,13 +368,13 @@ fn character_steps() -> Vec<Step> {
 /// is taken twice, a moment apart, to catch them between moves. LUNGJA_ONLY=<n> keeps the views whose name has it.
 fn bestiary_steps() -> Vec<Step> {
     use Step::*;
-    const NAMES: [&str; 18] = [
+    const NAMES: [&str; 19] = [
         "b_rat", "b_giant_rat", "b_wolf", "b_dire_wolf", "b_bear", "b_polar_bear", "b_pixie", "b_ghoul", "b_serpent", "b_troll_young", "b_troll_teen", "b_troll_adult", "b_dragon_ruby",
-        "b_dragon_emerald", "b_troll_king", "b_warriors", "b_mages", "b_assassins",
+        "b_dragon_emerald", "b_troll_king", "b_warden", "b_warriors", "b_mages", "b_assassins",
     ];
-    const LATER: [&str; 18] = [
+    const LATER: [&str; 19] = [
         "b_rat_2", "b_giant_rat_2", "b_wolf_2", "b_dire_wolf_2", "b_bear_2", "b_polar_bear_2", "b_pixie_2", "b_ghoul_2", "b_serpent_2", "b_troll_young_2", "b_troll_teen_2",
-        "b_troll_adult_2", "b_dragon_ruby_2", "b_dragon_emerald_2", "b_troll_king_2", "b_warriors_2", "b_mages_2", "b_assassins_2",
+        "b_troll_adult_2", "b_dragon_ruby_2", "b_dragon_emerald_2", "b_troll_king_2", "b_warden_2", "b_warriors_2", "b_mages_2", "b_assassins_2",
     ];
     let only = std::env::var("LUNGJA_ONLY").ok();
     let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(6.0)];
