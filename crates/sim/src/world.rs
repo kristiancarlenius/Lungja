@@ -534,7 +534,7 @@ mod tests {
         let full: Vec<f32> = wolves.iter().map(|w| creature_health(&mut sim, *w)).collect();
         let eye = at + DVec3::Y * 1.6;
         let target = DVec3::new(at.x + 20.0, sim.map.height_at(at.x + 20.0, at.z) as f64 + 0.6, at.z);
-        sim.spawn_shot(crate::combat::Shot { kind: net::ProjectileKind::Fireball, from: eye, vel: (target - eye).normalize() * 30.0, damage: 30.0, owner: me, level: 1, hostile: false, skill: Some(crate::items::Skill::Destruction) });
+        sim.spawn_shot(crate::combat::Shot { kind: net::ProjectileKind::Fireball, from: eye, vel: (target - eye).normalize() * 30.0, damage: 30.0, owner: me, level: 1, hostile: false, skill: Some(crate::items::Skill::Elementalism) });
         for _ in 0..40 {
             sim.step();
         }
@@ -585,6 +585,78 @@ mod tests {
             let noticed = sim.world.get::<&crate::ai::Creature>(wolf).unwrap().target.is_some();
             assert_eq!(noticed, !crouch, "crouched: {crouch}, noticed: {noticed}");
         }
+    }
+
+    fn spawn_kind(sim: &mut Sim, kind: net::CreatureKind, p: DVec3, ally: bool) -> hecs::Entity {
+        let p = DVec3::new(p.x, sim.map.height_at(p.x, p.z) as f64, p.z);
+        sim.spawn_creature(crate::ai::Spawn { ally, ..crate::ai::Spawn::new(kind, p, 0.0) });
+        sim.world.query_mut::<(hecs::Entity, &crate::ai::Creature)>().into_iter().filter(|(_, c)| c.spawn.pos == p).map(|(e, _)| e).next().unwrap()
+    }
+
+    fn place(sim: &Sim, e: hecs::Entity) -> DVec3 {
+        sim.world.get::<&crate::world::Transform>(e).unwrap().pos
+    }
+
+    #[test]
+    fn wind_throws_the_light_far_and_the_heavy_hardly() {
+        let (mut sim, mut server, mut client, me) = joined();
+        let at = open_ground(&sim);
+        // The player stands well off, so neither turns to fight.
+        let stand = at + DVec3::new(-70.0, 0.0, 0.0);
+        client.send(ClientMsg::PlayerState { pos: DVec3::new(stand.x, sim.map.height_at(stand.x, stand.z) as f64, stand.z), yaw: 0.0, pitch: 0.0, sprint: false, crouch: true, view_tick: 0.0 });
+        pump(&mut sim, &mut server);
+        let wolf = spawn_kind(&mut sim, net::CreatureKind::Wolf, at, false);
+        let king = spawn_kind(&mut sim, net::CreatureKind::Troll(net::TrollAge::King), at + DVec3::new(0.0, 0.0, 30.0), false);
+        assert!(crate::ai::weight(net::CreatureKind::Pixie) < crate::ai::weight(net::CreatureKind::Wolf));
+        assert!(crate::ai::weight(net::CreatureKind::Wolf) < crate::ai::weight(net::CreatureKind::Troll(net::TrollAge::King)));
+        let (w0, k0) = (place(&sim, wolf), place(&sim, king));
+        // A gust bursting just west of each.
+        sim.burst(w0 - DVec3::new(1.0, 0.0, 0.0), net::BurstKind::Wind, 3.0, 1.0, None, me);
+        sim.burst(k0 - DVec3::new(1.0, 0.0, 0.0), net::BurstKind::Wind, 3.0, 1.0, None, me);
+        for _ in 0..20 {
+            sim.step();
+        }
+        let (wolf_moved, king_moved) = ((place(&sim, wolf) - w0).with_y(0.0).length(), (place(&sim, king) - k0).with_y(0.0).length());
+        assert!(wolf_moved > 3.0, "the wolf was thrown {wolf_moved:.1} m");
+        assert!(king_moved < 1.0 && king_moved < wolf_moved / 4.0, "the troll king was thrown {king_moved:.1} m (the wolf {wolf_moved:.1} m)");
+    }
+
+    #[test]
+    fn grace_heals_and_wards() {
+        let (mut sim, _server, _client, me) = joined();
+        let at = open_ground(&sim);
+        let eye = at + DVec3::Y * 1.6;
+        sim.world.get::<&mut crate::world::Transform>(me).unwrap().pos = at;
+        let (armor, max) = {
+            let mut f = sim.world.get::<&mut crate::combat::Fighter>(me).unwrap();
+            f.health = 30.0;
+            (f.armor(), f.max_health())
+        };
+        let cast = |spell, power| crate::combat::GraceCast { caster: me, eye, fwd: DVec3::X, spell, power, skill: Some(crate::items::Skill::Grace), mana: 0.0 };
+        sim.grace(cast(crate::items::Spell::HealCircle, 25.0));
+        assert_eq!(sim.world.get::<&crate::combat::Fighter>(me).unwrap().health, 55.0f32.min(max));
+        sim.grace(cast(crate::items::Spell::Ward, 20.0));
+        assert_eq!(sim.world.get::<&crate::combat::Fighter>(me).unwrap().armor(), armor + 20.0);
+        // It wears off.
+        sim.world.get::<&mut crate::combat::Fighter>(me).unwrap().ward_left = 0.05;
+        for _ in 0..5 {
+            sim.step();
+        }
+        assert_eq!(sim.world.get::<&crate::combat::Fighter>(me).unwrap().armor(), armor);
+
+        // Heal Other and Ward Other find the friend aimed at: an allied soldier 10 m east.
+        let ally = spawn_kind(&mut sim, net::CreatureKind::Fighter(net::Race::Human, net::Class::Warrior), at + DVec3::new(10.0, 0.0, 0.0), true);
+        let pos = place(&sim, ally);
+        let fwd = (pos + DVec3::Y * 1.0 - eye).normalize();
+        sim.world.get::<&mut crate::ai::Creature>(ally).unwrap().health = 10.0;
+        sim.grace(crate::combat::GraceCast { fwd, ..cast(crate::items::Spell::HealOther, 15.0) });
+        assert_eq!(sim.world.get::<&crate::ai::Creature>(ally).unwrap().health, 25.0);
+        sim.grace(crate::combat::GraceCast { fwd, ..cast(crate::items::Spell::WardOther, 20.0) });
+        assert_eq!(sim.world.get::<&crate::ai::Creature>(ally).unwrap().ward, 20.0);
+        // Aimed at nobody: the mana comes back.
+        let before = sim.world.get::<&crate::combat::Fighter>(me).unwrap().mana;
+        sim.grace(crate::combat::GraceCast { fwd: -DVec3::X, mana: 10.0, ..cast(crate::items::Spell::WardOther, 20.0) });
+        assert_eq!(sim.world.get::<&crate::combat::Fighter>(me).unwrap().mana, before + 10.0);
     }
 
     #[test]

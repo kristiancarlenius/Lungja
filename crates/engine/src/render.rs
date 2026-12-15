@@ -25,6 +25,8 @@ enum Pass {
     Water,
     /// Rain and snow around the camera.
     Precip,
+    /// Light added over the scene (fire, spells): soft-edged, never hiding what is behind.
+    Glow,
     Overlay,
     /// A skinned (or image textured) mesh drawn like `Overlay`.
     SkinnedOverlay,
@@ -195,6 +197,7 @@ pub struct Renderer {
     sky_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
     precip_pipeline: wgpu::RenderPipeline,
+    glow_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     skin_pipeline: wgpu::RenderPipeline,
     skin_shadow_pipeline: wgpu::RenderPipeline,
@@ -476,6 +479,10 @@ impl Renderer {
         let sky_pipeline = pipeline("sky", "vs_sky", "fs_sky", &[], None, depth(false, wgpu::CompareFunction::Always), &opaque_target);
         let water_pipeline = pipeline("water", "vs_main", "fs_water", &buffers, None, depth(false, wgpu::CompareFunction::Greater), &water_target);
         let precip_pipeline = pipeline("precip", "vs_precip", "fs_precip", &buffers, None, depth(false, wgpu::CompareFunction::Greater), &water_target);
+        let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        let keep = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        let glow_target = target(Some(wgpu::BlendState { color: add, alpha: keep }));
+        let glow_pipeline = pipeline("glow", "vs_glow", "fs_glow", &buffers, Some(wgpu::Face::Back), depth(false, wgpu::CompareFunction::Greater), &glow_target);
 
         let skin_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 9 => Float32, 10 => Float32x4, 11 => Float32x4, 12 => Float32x3];
         let skin_buffers = [
@@ -559,6 +566,7 @@ impl Renderer {
             sky_pipeline,
             water_pipeline,
             precip_pipeline,
+            glow_pipeline,
             shadow_pipeline,
             skin_pipeline,
             skin_shadow_pipeline,
@@ -870,6 +878,12 @@ impl Renderer {
         self.draws.push((Pass::Precip, mesh, inst));
     }
 
+    /// Light added over the scene: `color` times `strength`, brightest where the mesh faces the camera and fading
+    /// to nothing at its silhouette, so a sphere is a soft ball of light. For fire, sparks and spells.
+    pub fn draw_glow(&mut self, camera: &Camera, mesh: MeshId, pos: DVec3, rot: Quat, scale: Vec3, color: Vec3, strength: f32) {
+        self.draws.push((Pass::Glow, mesh, Self::instance(camera, pos, rot, scale, color.extend(strength))));
+    }
+
     /// Transparent water surface, drawn after all opaque geometry.
     pub fn draw_water(&mut self, camera: &Camera, mesh: MeshId, pos: DVec3, tint: Vec4) {
         self.draws.push((Pass::Water, mesh, Self::instance(camera, pos, Quat::IDENTITY, Vec3::ONE, tint)));
@@ -977,6 +991,7 @@ impl Renderer {
                 Pass::Overlay | Pass::SkinnedOverlay => true,
                 Pass::Water => sphere_inside(&view_planes, c, r),
                 Pass::Precip => true,
+                Pass::Glow => sphere_inside(&view_planes, c, r),
                 _ => sphere_inside(&view_planes, c, r) && r > c.length() * MIN_SIZE,
             };
             if seen {
@@ -1100,6 +1115,7 @@ impl Renderer {
                     Pass::Water => 1,
                     Pass::Skinned => 2,
                     Pass::Precip => 3,
+                    Pass::Glow => 4,
                     _ => 0,
                 };
                 if current != Some(pipe) {
@@ -1107,6 +1123,7 @@ impl Renderer {
                     match pipe {
                         1 => pass.set_pipeline(&self.water_pipeline),
                         3 => pass.set_pipeline(&self.precip_pipeline),
+                        4 => pass.set_pipeline(&self.glow_pipeline),
                         2 => {
                             pass.set_pipeline(&self.skin_pipeline);
                             pass.set_bind_group(2, &self.joints_bg, &[]);

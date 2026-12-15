@@ -79,6 +79,7 @@ Edit these to change what worlds contain; no code changes needed. `cargo test -p
 | WASD | Walk |
 | Shift | Sprint (uses stamina) |
 | Space | Jump (swim up in water) |
+| C | Crouch and sneak (slower, much harder to notice; an eye on the HUD shows whether anything has seen you). Sprinting or jumping stands you up |
 | Left mouse | Use the item in your left hand (block with a shield, cast, attack) |
 | Right mouse | Use the item in your right hand |
 | Mouse wheel or 1-6 | Switch between the six weapon sets |
@@ -93,7 +94,9 @@ Edit these to change what worlds contain; no code changes needed. `cargo test -p
 
 Two handed weapons attack with the right mouse button and block with the left. A one handed weapon in the right hand with an empty left hand blocks with the left button. Hold the right button to draw the bow and release to shoot.
 
-Weapons, shields, spells and armor are defined in `data/items.ron`. Every item has a tier (Common, Skilled, Veteran, Expert, Legendary). Using a weapon or spell trains its skill; skill raises damage and unlocks higher tier weapons, character level unlocks higher tier armor. Crossbows and blowpipes reload by themselves and fire at full power. The Tab window shows your attributes and skills.
+Spells: Elementalism has Fireball (bursts where it hits), Fire Cast (hold: a flame thrower), Ice Cone (a large cone that slows), Stones (a shotgun spray of eight stones), Meteor (hold to aim at the ground, release to call it down from the sky, or from just under the ceiling indoors) and Windpush (a ball of wind that throws everything near it back: far for light things like pixies and wolves, hardly at all for trolls and dragons). Grace has Heal (hold, on yourself), Heal Other (hold, on whoever you aim at), Healing Circle, and Ward, Ward Other and Ward Circle (extra armor for 30 seconds). Hitting a creature that has not noticed you while crouched is a sneak attack (2 to 2.5 times the damage, by the Sneak skill).
+
+Weapons, shields, spells and armor are defined in `data/items.ron`. Item ids are their place in the list (saves keep the numbers), so new items go in its `added:` section at the end. Every item has a tier (Common, Skilled, Veteran, Expert, Legendary). Using a weapon or spell trains its skill; skill raises damage and unlocks higher tier weapons, character level unlocks higher tier armor. Crossbows and blowpipes reload by themselves and fire at full power. The Tab window shows your attributes and skills.
 
 ## Developer shortcuts
 
@@ -118,6 +121,7 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Every item h
 - `LUNGJA_GALLERY=inventory` with `LUNGJA_CAPTURE` captures the equipment screen as a new character sees it and after a few drags.
 - `LUNGJA_GALLERY=seams` with `LUNGJA_CAPTURE` checks where built things meet the ground: streets and footpaths, the plaza, the town wall's walkway, the gate, the bridge, the town from afar, an elven city, an orc camp and a goblin cove.
 - `LUNGJA_PERF=1` with `LUNGJA_CAPTURE` measures frame rate and draw counts in the town, a forest, by a river and on a mountain, with culling off and on, and writes them to the log (lines starting with PERF).
+- `LUNGJA_GALLERY=spells` with `LUNGJA_CAPTURE` and `LUNGJA_ALL_ITEMS=1` casts each spell on open ground at noon and captures it: a fireball in flight and bursting, Fire Cast, an ice cone, stones, a Meteor aimed, falling and bursting, Windpush, Healing Circle, Ward with its line on the HUD, and the sneaking eye while crouched.
 - `LUNGJA_HITBOXES=1` draws every creature's hitboxes (fitted to its model at startup) as rings, gold for the head.
 - `LUNGJA_ALL_ITEMS=1` starts you with every item, every skill at 100 and level 25, for trying out gear.
 - `LUNGJA_CAPTURE=maps/capture` runs an automated screenshot pass: the window opens off screen without focus, equips every weapon type, swings, casts, opens each inventory tab and the map, saves a PNG of each into that folder, and quits. The steps are in `crates/game/src/capture.rs`.

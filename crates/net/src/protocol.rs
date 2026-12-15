@@ -212,6 +212,9 @@ pub struct PlayerStatus {
     pub skill_progress: [f32; 18],
     /// Something hostile has noticed you (for the sneaking eye).
     pub seen: bool,
+    /// Armor from a ward (already in `armor`), and the seconds it has left.
+    pub ward: f32,
+    pub ward_left: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -593,6 +596,8 @@ pub enum ProjectileKind {
     Stone,
     /// A burning rock falling from the sky.
     Meteor,
+    /// A ball of wind that throws things back.
+    Wind,
 }
 
 /// A burst everyone near sees: a fireball's, a meteor's.
@@ -600,6 +605,12 @@ pub enum ProjectileKind {
 pub enum BurstKind {
     Fire,
     Meteor,
+    /// A gust from a wind ball.
+    Wind,
+    /// Healing light, on someone or around a caster.
+    Heal,
+    /// A ward settling on someone or around a caster.
+    Ward,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

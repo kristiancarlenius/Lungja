@@ -144,6 +144,24 @@ pub fn draw_in(p: &Painter, rect: Rect, def: &ItemDef, alpha: f32, upright: bool
                 bar(a - 0.04, a + 0.04, 0.065, Color32::from_rgb(96, 70, 44));
             }
         }
+        Model::Wind => {
+            // Three curling gusts.
+            for (k, y) in [-0.4f32, 0.0, 0.4].into_iter().enumerate() {
+                let pts: Vec<Pos2> = (0..=12).map(|i| {
+                    let t = i as f32 / 12.0;
+                    let x = -0.8 + t * 1.5 - k as f32 * 0.1;
+                    let curl = if t > 0.75 { (t - 0.75) * 4.0 } else { 0.0 };
+                    at(x - curl * 0.15, y - curl * 0.25 + (t * 6.0).sin() * 0.04)
+                }).collect();
+                p.add(engine::egui::Shape::line(pts, Stroke::new(s * 0.07, fade(Color32::from_rgb(200, 222, 236), alpha))));
+            }
+        }
+        Model::Ward => {
+            // A heater shield of light, with a mark for whom it is for.
+            let shield = vec![at(-0.55, -0.6), at(0.55, -0.6), at(0.5, 0.15), at(0.0, 0.75), at(-0.5, 0.15)];
+            p.add(engine::egui::Shape::convex_polygon(shield, fade(Color32::from_rgb(120, 160, 230), alpha), Stroke::new(s * 0.06, fade(Color32::from_rgb(240, 205, 120), alpha))));
+            grace_mark(p, def, &at, s, alpha, Color32::from_rgb(255, 235, 170));
+        }
         Model::Stone => {
             // A spray of stones flying out to the right.
             for (k, (x, y, r)) in [(-0.45f32, 0.1f32, 0.2f32), (-0.05, -0.25, 0.16), (0.05, 0.3, 0.15), (0.4, -0.05, 0.13), (0.65, 0.3, 0.1), (0.7, -0.35, 0.09)].into_iter().enumerate() {
@@ -268,6 +286,30 @@ fn spell_icon(p: &Painter, def: &ItemDef, at: &dyn Fn(f32, f32) -> Pos2, s: f32,
             p.line_segment([at(0.7, -0.7), at(-0.35, 0.35)], Stroke::new(s * 0.04, fade(Color32::from_rgb(240, 250, 255), alpha)));
             true
         }
+        Spell::HealOther | Spell::HealCircle => {
+            for (r, a) in [(0.8f32, 0.12f32), (0.6, 0.25), (0.42, 0.55)] {
+                p.circle_filled(at(0.0, 0.0), s * r, fade(Color32::from_rgb(130, 255, 150), alpha * a));
+            }
+            p.circle_filled(at(0.0, 0.0), s * 0.24, fade(Color32::from_rgb(240, 255, 235), alpha));
+            grace_mark(p, def, at, s, alpha, Color32::from_rgb(40, 120, 50));
+            true
+        }
         _ => false,
+    }
+}
+
+/// The mark on a Grace spell's icon: an arrow for one meant for someone else, a ring for a circle.
+fn grace_mark(p: &Painter, def: &ItemDef, at: &dyn Fn(f32, f32) -> Pos2, s: f32, alpha: f32, col: Color32) {
+    use sim::items::Spell;
+    let sim::items::ItemKind::Spell { spell, .. } = def.kind else { return };
+    match spell {
+        Spell::HealOther | Spell::WardOther => {
+            p.line_segment([at(-0.45, 0.45), at(0.55, -0.55)], Stroke::new(s * 0.07, fade(col, alpha)));
+            p.add(engine::egui::Shape::convex_polygon(vec![at(0.7, -0.7), at(0.25, -0.58), at(0.58, -0.25)], fade(col, alpha), Stroke::NONE));
+        }
+        Spell::HealCircle | Spell::WardCircle => {
+            p.circle_stroke(at(0.0, 0.0), s * 0.86, Stroke::new(s * 0.06, fade(col, alpha)));
+        }
+        _ => {}
     }
 }

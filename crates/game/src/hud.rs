@@ -178,6 +178,10 @@ pub fn vitals(ctx: &egui::Context, s: &PlayerStatus, art: &Art, time: f32) {
         engraved(&p, Pos2::new(tube.center().x, at(0.0, LABEL_Y + 4.5).y), Align2::CENTER_CENTER, label, theme::heading_font(11.0 * k));
     }
     let info = at(0.0, INFO_Y + 5.0).y;
+    if s.ward > 0.0 {
+        // A ward's armor and how long it holds, just above the panel.
+        theme::shadowed(&p, Pos2::new(at(XP_BAR.0, 0.0).x, origin.y - 4.0), Align2::LEFT_BOTTOM, format!("Ward +{:.0}  {:.0} s", s.ward, s.ward_left.ceil()), theme::heading_font(15.0 * k), Color32::from_rgb(250, 220, 140));
+    }
     p.text(Pos2::new(at(XP_BAR.0 + 6.0, 0.0).x, info), Align2::LEFT_CENTER, format!("Level {}", s.level), FontId::monospace(11.5 * k), INK);
     p.text(Pos2::new(at(XP_BAR.2 - 6.0, 0.0).x, info), Align2::RIGHT_CENTER, format!("Armor {:.0}", s.armor), FontId::monospace(11.5 * k), INK);
     let xp = Rect::from_min_max(at(XP_BAR.0, XP_BAR.1), at(XP_BAR.2, XP_BAR.3));
@@ -569,6 +573,12 @@ pub fn describe(d: &ItemDef) -> String {
         ItemKind::Spell { spell: Spell::Stones, .. } => format!("{} x {:.0} dmg", items::STONES, d.damage() / items::STONES as f32),
         ItemKind::Spell { spell: spell @ (Spell::Fireball | Spell::Meteor), .. } => format!("{:.0} dmg  {:.0} m burst", d.damage(), spell.burst()),
         ItemKind::Spell { spell: Spell::IceCone, .. } => format!("{:.0} dmg, slows", d.damage()),
+        ItemKind::Spell { spell: Spell::Wind, .. } => format!("{:.0} dmg, throws back", d.damage()),
+        ItemKind::Spell { spell: Spell::HealOther, .. } => format!("{:.0} health/s to another", d.damage()),
+        ItemKind::Spell { spell: Spell::HealCircle, .. } => format!("{:.0} health, all within {:.0} m", d.damage(), items::GRACE_CIRCLE),
+        ItemKind::Spell { spell: Spell::Ward, .. } => format!("+{:.0} armor for {:.0} s", d.damage(), items::WARD_SECS),
+        ItemKind::Spell { spell: Spell::WardOther, .. } => format!("+{:.0} armor to another, {:.0} s", d.damage(), items::WARD_SECS),
+        ItemKind::Spell { spell: Spell::WardCircle, .. } => format!("+{:.0} armor within {:.0} m, {:.0} s", d.damage(), items::GRACE_CIRCLE, items::WARD_SECS),
         ItemKind::Shield { .. } => format!("blocks {:.0}%", d.block().unwrap_or(0.0) * 100.0),
         ItemKind::Armor { .. } => format!("armor {:.0}", d.armor().map_or(0.0, |a| a.1)),
     }

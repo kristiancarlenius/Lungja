@@ -101,6 +101,15 @@ impl Meshes {
             m.append_transformed(&core, engine::glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), 1.0, Vec3::new(0.0, 0.0, -0.45), Vec3::ONE);
             m.glowing()
         });
+        add(EntityKind::Projectile(ProjectileKind::Wind), {
+            // A pale swirl: a ball with two rings round it.
+            let mut m = MeshData::icosphere(0.22, rgb(0xd8e6ee)).glowing();
+            for (k, r) in [(0, 0.36f32), (1, 0.3)] {
+                let ring = MeshData::frustum(12, r, r, 0.03, rgb(0xeef6fa)).glowing();
+                m.append_transformed(&ring, engine::glam::Quat::from_rotation_x(0.6 + k as f32 * 1.1), 1.0, Vec3::ZERO, Vec3::ONE);
+            }
+            m
+        });
         add(EntityKind::Projectile(ProjectileKind::Stone), MeshData::icosphere(0.075, rgb(0x6e665c)).scaled(Vec3::new(1.0, 0.8, 1.2)));
         add(EntityKind::Projectile(ProjectileKind::Meteor), {
             let mut m = MeshData::icosphere(0.95, rgb(0xff5a18)).glowing();

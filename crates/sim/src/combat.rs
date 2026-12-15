@@ -6,6 +6,23 @@ use crate::ai::Creature;
 use crate::items::{self, Hands, ItemDef, ItemId, ItemKind, LEFT, Loadouts, Missile, RIGHT, Skill, Spell, Worn};
 use net::BurstKind;
 
+/// A Grace spell cast this tick, resolved once every hand has been stepped.
+pub(crate) struct GraceCast {
+    pub caster: Entity,
+    pub eye: DVec3,
+    pub fwd: DVec3,
+    pub spell: Spell,
+    /// Healing (this pulse's, for Heal Other) or armor.
+    pub power: f32,
+    pub skill: Option<Skill>,
+    /// Paid for it, given back if nobody was there.
+    pub mana: f32,
+}
+
+/// A wind burst's shove: meters a second given to something weighing a kilogram (a wolf of 45 kg flies off at
+/// about 20 m/s, a troll king hardly moves).
+const WIND_SHOVE: f32 = 900.0;
+
 /// Seconds between the damage pulses of a Fire Cast.
 const FIRE_PULSE: f32 = 0.2;
 /// Practice for a blow struck on a creature that never knew you were there.
@@ -102,6 +119,16 @@ pub(crate) struct Fighter {
     pub vel: DVec3,
     /// Crouched: slower, lower and much harder to notice (see the Sneak skill).
     pub crouch: bool,
+    /// Armor from a ward, and the seconds it has left.
+    pub ward: f32,
+    pub ward_left: f32,
+}
+
+/// How much a person of a race (its id, "dwarf") weighs at a height, in kilograms: a man of 1.8 m 80 kg, heavier
+/// for broad dwarves and orcs, lighter for goblins and slim elves.
+pub fn person_weight(race: &str, height: f32) -> f32 {
+    let width = net::Race::ALL.iter().find(|r| r.name().eq_ignore_ascii_case(race)).map_or(1.0, |r| r.build().1);
+    80.0 * (height / 1.8) * width * width
 }
 
 pub fn aim(yaw: f32, pitch: f32) -> DVec3 {
@@ -148,7 +175,14 @@ impl Fighter {
             view_lag: 2.0,
             vel: DVec3::ZERO,
             crouch: false,
+            ward: 0.0,
+            ward_left: 0.0,
         }
+    }
+
+    /// Weight in kilograms, for how far blows throw you.
+    pub fn weight(&self) -> f32 {
+        person_weight(&self.race, self.height)
     }
 
     pub fn max_health(&self) -> f32 {
@@ -178,7 +212,7 @@ impl Fighter {
     }
 
     pub fn armor(&self) -> f32 {
-        items::armor_rating(&self.worn)
+        items::armor_rating(&self.worn) + self.ward
     }
 
     fn item(&self, hand: usize) -> Option<&'static ItemDef> {
@@ -224,6 +258,8 @@ impl Fighter {
             skills: self.skills.levels(),
             skill_progress: self.skills.progresses(),
             seen: false,
+            ward: self.ward,
+            ward_left: self.ward_left,
         }
     }
 
@@ -361,6 +397,7 @@ fn bursts(kind: ProjectileKind) -> Option<(BurstKind, f32)> {
     match kind {
         ProjectileKind::Fireball => Some((BurstKind::Fire, Spell::Fireball.burst())),
         ProjectileKind::Meteor => Some((BurstKind::Meteor, Spell::Meteor.burst())),
+        ProjectileKind::Wind => Some((BurstKind::Wind, Spell::Wind.burst())),
         _ => None,
     }
 }
@@ -473,6 +510,7 @@ impl Sim {
         // Fire Casts burning this tick: (caster, eye, aim, damage, skill); Meteors called: and the caster's level.
         let mut flames: Vec<(Entity, DVec3, DVec3, f32, Option<Skill>)> = Vec::new();
         let mut meteors: Vec<(Entity, DVec3, DVec3, f32, Option<Skill>, u32)> = Vec::new();
+        let mut graces: Vec<GraceCast> = Vec::new();
         let mut respawned: Vec<(ClientId, Entity)> = Vec::new();
 
         for (e, t, f) in self.world.query_mut::<(Entity, &Transform, &mut Fighter)>() {
@@ -496,6 +534,10 @@ impl Sim {
                 f.stamina = (f.stamina + f.attr.stamina_regen * dt).min(max_s);
             }
             f.mana = (f.mana + f.attr.magic_regen * dt).min(max_m);
+            f.ward_left = (f.ward_left - dt).max(0.0);
+            if f.ward_left <= 0.0 {
+                f.ward = 0.0;
+            }
             f.health = (f.health + f.attr.health_regen * dt).min(max_h);
 
             let eye = t.pos + DVec3::Y * (f.height as f64 * crate::physics::EYE_RATIO);
@@ -571,6 +613,33 @@ impl Sim {
                             }
                         }
                         ItemKind::Spell { spell, mana, cooldown, .. } => match spell {
+                            Spell::HealOther => {
+                                // Poured into whoever is aimed at while held, in pulses.
+                                if h.held && f.mana > 0.0 {
+                                    f.mana = (f.mana - mana * dt).max(0.0);
+                                    h.draw += dt;
+                                    while h.draw >= FIRE_PULSE {
+                                        h.draw -= FIRE_PULSE;
+                                        graces.push(GraceCast { caster: e, eye, fwd, spell, power: def.damage() * power * FIRE_PULSE, skill: def.skill, mana: 0.0 });
+                                    }
+                                } else {
+                                    h.draw = 0.0;
+                                }
+                            }
+                            Spell::HealCircle | Spell::Ward | Spell::WardOther | Spell::WardCircle => {
+                                if h.pressed && h.cooldown <= 0.0 && f.mana >= mana {
+                                    f.mana -= mana;
+                                    h.cooldown = cooldown;
+                                    graces.push(GraceCast { caster: e, eye, fwd, spell, power: def.damage() * power, skill: def.skill, mana });
+                                }
+                            }
+                            Spell::Wind => {
+                                if h.held && h.cooldown <= 0.0 && f.mana >= mana {
+                                    f.mana -= mana;
+                                    h.cooldown = cooldown;
+                                    shots.push(Shot { kind: ProjectileKind::Wind, from: eye + fwd * 0.6, vel: fwd * 26.0, damage: def.damage() * power, owner: e, level: f.level, hostile: false, skill: def.skill });
+                                }
+                            }
                             Spell::Heal => {
                                 if h.held && f.mana > 0.0 && f.health < max_h {
                                     f.mana = (f.mana - mana * dt).max(0.0);
@@ -644,6 +713,9 @@ impl Sim {
         }
         for (owner, eye, fwd, damage, skill, level) in meteors {
             self.call_meteor(owner, eye, fwd, damage, skill, level);
+        }
+        for g in graces {
+            self.grace(g);
         }
 
         for (client, e) in respawned {
@@ -801,7 +873,8 @@ impl Sim {
         self.outbox.push((client, ServerMsg::Event(GameEvent::Hurt { damage: r.dealt, blocked: r.blocked })));
         if melee {
             let dir = (at - from).with_y(0.0).normalize_or_zero().as_vec3();
-            let force = if heavy { 7.0 } else if r.blocked { 2.0 } else { 3.0 };
+            // Light people are thrown further, heavy ones hardly.
+            let force = if heavy { 7.0 } else if r.blocked { 2.0 } else { 3.0 } * (80.0 / f.weight()).clamp(0.5, 1.8);
             self.outbox.push((client, ServerMsg::Impulse(dir * force + Vec3::Y * if heavy { 3.0 } else { 0.0 })));
         }
     }
@@ -845,7 +918,7 @@ impl Sim {
             let pad = match p.kind {
                 ProjectileKind::IceCone => 0.3,
                 ProjectileKind::Meteor => 0.8,
-                ProjectileKind::Fireball => 0.25,
+                ProjectileKind::Fireball | ProjectileKind::Wind => 0.25,
                 k if physical(k) || k == ProjectileKind::Stone => 0.04,
                 _ => 0.15,
             };
@@ -970,10 +1043,113 @@ impl Sim {
             let falloff = 1.0 - 0.6 * (d / r) as f32;
             let info = HitInfo { damage: damage * falloff, skill, fear: 0.0, head: false, finisher: kind == BurstKind::Meteor, slow: false, from: at };
             self.hit_creature(e, info, owner, 1.0);
+            if kind == BurstKind::Wind {
+                // Thrown back from the burst: as far as the gust can move something of its weight.
+                if let Ok((t, c)) = self.world.query_one_mut::<(&Transform, &mut crate::ai::Creature)>(e) {
+                    let away = (t.pos - at).with_y(0.0).normalize_or(DVec3::X);
+                    let speed = (WIND_SHOVE / crate::ai::weight(c.kind) * falloff).min(24.0) as f64;
+                    c.shove(away * speed + DVec3::Y * speed * 0.25);
+                }
+            }
         }
         let clients: Vec<ClientId> = self.world.query_mut::<(&Transform, &Fighter)>().into_iter().filter(|(t, _)| t.pos.distance(at) < 400.0).map(|(_, f)| f.client).collect();
         for c in clients {
             self.outbox.push((c, ServerMsg::Burst { kind, at, radius }));
+        }
+    }
+
+    /// Friends a Grace spell can help near a point: players (with whether it is the caster) and allied creatures.
+    fn friends(&mut self, at: DVec3, reach: f64) -> Vec<(Entity, DVec3, bool)> {
+        let mut out: Vec<(Entity, DVec3, bool)> = self.world.query_mut::<(Entity, &Transform, &Fighter)>().into_iter().filter(|(_, t, f)| f.dead.is_none() && t.pos.distance(at) < reach).map(|(e, t, _)| (e, t.pos, true)).collect();
+        out.extend(self.world.query_mut::<(Entity, &Transform, &crate::ai::Creature)>().into_iter().filter(|(_, t, c)| c.dead.is_none() && c.spawn.ally && t.pos.distance(at) < reach).map(|(e, t, _)| (e, t.pos, false)));
+        out
+    }
+
+    /// The friend the caster aims at, if any: the nearest whose body the aim passes close to.
+    fn aimed_friend(&mut self, caster: Entity, eye: DVec3, fwd: DVec3) -> Option<(Entity, DVec3)> {
+        self.friends(eye, items::GRACE_REACH + 2.0)
+            .into_iter()
+            .filter(|(e, _, _)| *e != caster)
+            .filter_map(|(e, pos, _)| ray_sphere(eye, fwd, pos + DVec3::Y * 1.0, 1.1).map(|d| (d, e, pos)))
+            .filter(|(d, _, _)| *d <= items::GRACE_REACH)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, e, pos)| (e, pos))
+    }
+
+    /// Heals a friend (player or allied creature) by `amount`; returns how much it took.
+    fn mend(&mut self, e: Entity, amount: f32) -> f32 {
+        if let Ok(mut f) = self.world.get::<&mut Fighter>(e) {
+            let healed = amount.min(f.max_health() - f.health).max(0.0);
+            f.health += healed;
+            return healed;
+        }
+        if let Ok(mut c) = self.world.get::<&mut crate::ai::Creature>(e) {
+            let max = c.stats().health;
+            let healed = amount.min(max - c.health).max(0.0);
+            c.health += healed;
+            return healed;
+        }
+        0.0
+    }
+
+    /// Lays a ward of `armor` on a friend for `WARD_SECS`.
+    fn ward(&mut self, e: Entity, armor: f32) {
+        if let Ok(mut f) = self.world.get::<&mut Fighter>(e) {
+            f.ward = f.ward.max(armor);
+            f.ward_left = items::WARD_SECS;
+        } else if let Ok(mut c) = self.world.get::<&mut crate::ai::Creature>(e) {
+            c.ward = c.ward.max(armor);
+            c.ward_left = items::WARD_SECS;
+        }
+    }
+
+    /// Tells everyone near that something shone at a place.
+    fn show(&mut self, kind: BurstKind, at: DVec3, radius: f32) {
+        let clients: Vec<ClientId> = self.world.query_mut::<(&Transform, &Fighter)>().into_iter().filter(|(t, _)| t.pos.distance(at) < 400.0).map(|(_, f)| f.client).collect();
+        for c in clients {
+            self.outbox.push((c, ServerMsg::Burst { kind, at, radius }));
+        }
+    }
+
+    /// A Grace spell: healing or a ward, on the caster, on the friend aimed at, or on everyone around.
+    pub(crate) fn grace(&mut self, g: GraceCast) {
+        let Some(here) = self.world.get::<&Transform>(g.caster).ok().map(|t| t.pos) else { return };
+        let circle = items::GRACE_CIRCLE as f64;
+        let targets: Vec<(Entity, DVec3)> = match g.spell {
+            Spell::Ward => vec![(g.caster, here)],
+            Spell::HealOther | Spell::WardOther => self.aimed_friend(g.caster, g.eye, g.fwd).into_iter().collect(),
+            _ => self.friends(here, circle).into_iter().map(|(e, p, _)| (e, p)).collect(),
+        };
+        if targets.is_empty() {
+            // Nobody there: the mana comes back.
+            if let Ok(mut f) = self.world.get::<&mut Fighter>(g.caster) {
+                f.mana += g.mana;
+                f.hands.iter_mut().for_each(|h| h.cooldown = h.cooldown.min(0.2));
+            }
+            return;
+        }
+        let mut healed = 0.0;
+        for &(e, pos) in &targets {
+            match g.spell {
+                Spell::HealOther | Spell::HealCircle => healed += self.mend(e, g.power),
+                _ => self.ward(e, g.power),
+            }
+            if !matches!(g.spell, Spell::HealOther | Spell::Ward) || e != g.caster {
+                let kind = if matches!(g.spell, Spell::HealOther | Spell::HealCircle) { BurstKind::Heal } else { BurstKind::Ward };
+                if g.spell != Spell::HealOther {
+                    self.show(kind, pos, 1.2);
+                }
+            }
+        }
+        match g.spell {
+            Spell::HealCircle => self.show(BurstKind::Heal, here, items::GRACE_CIRCLE),
+            Spell::WardCircle => self.show(BurstKind::Ward, here, items::GRACE_CIRCLE),
+            Spell::Ward => self.show(BurstKind::Ward, here, 1.2),
+            _ => {}
+        }
+        if let Ok(mut f) = self.world.get::<&mut Fighter>(g.caster) {
+            let practice = if matches!(g.spell, Spell::HealOther | Spell::HealCircle) { healed * PRACTICE } else { SPELL_PRACTICE };
+            f.train(g.skill, practice);
         }
     }
 

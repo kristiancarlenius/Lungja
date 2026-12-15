@@ -210,6 +210,39 @@ fn fs_precip(i: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(apply_fog(i.color, i.rel), a);
 }
 
+/// Light added over the scene (see `Renderer::draw_glow`): the tint's alpha is its strength, carried in `light`.
+@vertex
+fn vs_glow(v: VsIn) -> VsOut {
+    let model = model_of(v);
+    let world = model * vec4<f32>(v.pos, 1.0);
+    var o: VsOut;
+    o.clip = g.view_proj * world;
+    o.rel = world.xyz;
+    o.normal = (model * vec4<f32>(v.normal, 0.0)).xyz;
+    o.color = v.color * v.tint.rgb;
+    o.light = v.tint.a;
+    o.local = v.pos;
+    o.material = v.material;
+    o.lnormal = v.normal;
+    o.mark = v.mark;
+    o.mark2 = v.mark2;
+    o.seed = 0.0;
+    o.uv = vec3<f32>(0.0);
+    return o;
+}
+
+/// Brightest where the surface faces the camera, nothing at the silhouette, fading into the fog with distance and
+/// close to the eye.
+@fragment
+fn fs_glow(i: VsOut) -> @location(0) vec4<f32> {
+    let dist = length(i.rel);
+    let facing = abs(dot(normalize(i.normal), -i.rel / max(dist, 0.0001)));
+    let fog = clamp(1.0 - exp(-dist * g.fog.x), 0.0, 1.0);
+    // Faded right at the eye, so a mote drifting past the camera does not white out the view.
+    let near = smoothstep(0.3, 2.0, dist);
+    return vec4<f32>(i.color * i.light * facing * facing * (1.0 - fog) * near, 0.0);
+}
+
 /// Joint matrices for skinned draws; each draw's palette starts at the index carried in its tint's alpha.
 @group(2) @binding(0) var<storage, read> joints: array<mat4x4<f32>>;
 

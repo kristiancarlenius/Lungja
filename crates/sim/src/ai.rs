@@ -251,6 +251,11 @@ pub(crate) struct Creature {
     pub fallen: bool,
     /// Seconds a sneaking target has been out of reach; at four it is lost.
     pub lost: f32,
+    /// Thrown by a gust (m/s), slowing as it slides.
+    pub shove: DVec3,
+    /// Armor from a ward laid on it, and the seconds it has left.
+    pub ward: f32,
+    pub ward_left: f32,
 }
 
 impl Creature {
@@ -284,6 +289,25 @@ impl Creature {
             stats: s,
             fallen: false,
             lost: 0.0,
+            shove: DVec3::ZERO,
+            ward: 0.0,
+            ward_left: 0.0,
+        }
+    }
+
+    /// Throws it: bodies take the speed at once and slide; others are carried along, slowing.
+    pub fn shove(&mut self, vel: DVec3) {
+        if self.kind == CreatureKind::Dummy || self.dead.is_some() {
+            return;
+        }
+        if let Some(body) = &mut self.body {
+            body.vel += vel.as_vec3();
+            body.on_ground = false;
+        } else {
+            self.shove += vel;
+        }
+        if vel.length() > 4.0 {
+            self.ai = Ai::Stagger(0.6 + (vel.length() as f32 * 0.03).min(0.8));
         }
     }
 
@@ -304,6 +328,7 @@ impl Creature {
         if self.dead.is_some() {
             return false;
         }
+        let amount = if self.ward_left > 0.0 { amount * crate::combat::armor_factor(self.ward) } else { amount };
         self.health -= amount;
         self.hurt = 0.18;
         self.since_hit = 0.0;
@@ -446,6 +471,35 @@ fn noticeable(f: &crate::combat::Fighter) -> f32 {
         1.25
     } else {
         1.0
+    }
+}
+
+/// How much a creature weighs, in kilograms: a pixie a couple, a wolf 45, a bear 300, a troll king 900, a dragon
+/// four tons. People weigh what their race and build make them (`person_weight`).
+pub fn weight(kind: CreatureKind) -> f32 {
+    match kind {
+        CreatureKind::Pixie => 2.0,
+        CreatureKind::Rat => 6.0,
+        CreatureKind::GiantRat => 45.0,
+        CreatureKind::Wolf => 45.0,
+        CreatureKind::DireWolf => 95.0,
+        CreatureKind::Bear => 320.0,
+        CreatureKind::PolarBear => 450.0,
+        CreatureKind::Ghoul => 65.0,
+        CreatureKind::Skeleton | CreatureKind::SkeletonArcher => 40.0,
+        CreatureKind::SkeletonGuard => 60.0,
+        CreatureKind::SkeletonLord => 110.0,
+        CreatureKind::Troll(age) => match age {
+            TrollAge::Young => 180.0,
+            TrollAge::Teen => 300.0,
+            TrollAge::Adult => 500.0,
+            TrollAge::King => 900.0,
+        },
+        CreatureKind::Dragon(_) => 4000.0,
+        CreatureKind::Serpent => 700.0,
+        CreatureKind::Warden => 230.0,
+        CreatureKind::Fighter(race, _) => crate::combat::person_weight(race.name(), race.build().0),
+        CreatureKind::Dummy => 1.0e6,
     }
 }
 
@@ -802,6 +856,10 @@ impl Sim {
                 t.pos.y = map.height_at(t.pos.x, t.pos.z) as f64 - if c.burrowed { BURROW_DEPTH } else { 0.0 };
                 continue;
             }
+            c.ward_left = (c.ward_left - dt).max(0.0);
+            if c.ward_left <= 0.0 {
+                c.ward = 0.0;
+            }
             let fight = style(c.kind);
             // Trolls heal even in a fight, unless hit often.
             if matches!(c.kind, CreatureKind::Troll(_)) && c.since_hit > 3.0 {
@@ -1086,7 +1144,8 @@ impl Sim {
                     t.pos = body.feet;
                 }
                 None => {
-                    let next = t.pos + wish * dt as f64 + push * 0.25;
+                    let next = t.pos + wish * dt as f64 + push * 0.25 + c.shove.with_y(0.0) * dt as f64;
+                    c.shove *= (1.0 - 3.5 * dt as f64).max(0.0);
                     if map.in_bounds(next.x, next.z) && map.water_at(next.x, next.z).is_none() && !in_town(next) {
                         t.pos = next;
                     }

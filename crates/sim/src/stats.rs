@@ -201,7 +201,7 @@ mod padding_tests {
     fn saves_from_before_a_skill_was_added_still_load() {
         let old = format!("(level: ({}), xp: ({}))", vec!["30"; 17].join(", "), vec!["1.5"; 17].join(", "));
         let s: Skills = ron::from_str(&old).expect("an old save's skills load");
-        assert_eq!(s.level(Skill::Destruction), 30);
+        assert_eq!(s.level(Skill::Elementalism), 30);
         assert_eq!(s.level(Skill::Sneak), START_SKILL);
         let again: Skills = ron::from_str(&ron::to_string(&s).unwrap()).unwrap();
         assert_eq!(again, s);

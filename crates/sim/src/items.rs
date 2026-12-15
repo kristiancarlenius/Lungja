@@ -30,8 +30,10 @@ pub enum Skill {
     Bow,
     Crossbow,
     Spear,
-    Destruction,
-    Healing,
+    /// Fire, ice, stone and wind thrown at enemies.
+    Elementalism,
+    /// Healing and warding, for yourself and others.
+    Grace,
     Conjuration,
     Illusion,
     BlowDarts,
@@ -54,8 +56,8 @@ impl Skill {
         Skill::Bow,
         Skill::Crossbow,
         Skill::Spear,
-        Skill::Destruction,
-        Skill::Healing,
+        Skill::Elementalism,
+        Skill::Grace,
         Skill::Conjuration,
         Skill::Illusion,
         Skill::BlowDarts,
@@ -80,8 +82,8 @@ impl Skill {
             Skill::Bow => "Bow",
             Skill::Crossbow => "Crossbow",
             Skill::Spear => "Spear",
-            Skill::Destruction => "Destruction magic",
-            Skill::Healing => "Healing magic",
+            Skill::Elementalism => "Elementalism",
+            Skill::Grace => "Grace",
             Skill::Conjuration => "Conjuration magic",
             Skill::Illusion => "Illusion magic",
             Skill::BlowDarts => "Blow darts",
@@ -111,11 +113,13 @@ pub enum Model {
     Heal,
     Illusion,
     Stone,
+    Wind,
+    Ward,
     Armor,
 }
 
 impl Model {
-    pub const ALL: [Model; 19] = [
+    pub const ALL: [Model; 21] = [
         Model::Sword,
         Model::ShortSword,
         Model::Dagger,
@@ -134,6 +138,8 @@ impl Model {
         Model::Heal,
         Model::Illusion,
         Model::Stone,
+        Model::Wind,
+        Model::Ward,
         Model::Armor,
     ];
 }
@@ -154,6 +160,19 @@ pub enum Spell {
     /// Aimed at the ground while held, called down on release: a burning rock falls from the sky (or from just
     /// under the ceiling indoors) and bursts wide.
     Meteor,
+    /// A ball of wind that bursts where it hits and throws everything near back: far for the light, hardly at all
+    /// for the heavy (see `weight`).
+    Wind,
+    /// Healing poured into whoever you aim at (another player, a friendly soldier) while held: `power` a second.
+    HealOther,
+    /// Heals you and every friend around you at once.
+    HealCircle,
+    /// A ward on yourself: `power` more armor for `WARD_SECS`.
+    Ward,
+    /// The same ward on whoever you aim at.
+    WardOther,
+    /// The ward on you and every friend around you.
+    WardCircle,
 }
 
 impl Spell {
@@ -162,10 +181,24 @@ impl Spell {
         match self {
             Spell::Fireball => 4.0,
             Spell::Meteor => 7.0,
+            Spell::Wind => 3.0,
+            Spell::HealCircle | Spell::WardCircle => GRACE_CIRCLE,
             _ => 0.0,
         }
     }
+
+    /// Spells that keep working while the button is held (paid by the second).
+    pub fn channelled(self) -> bool {
+        matches!(self, Spell::Heal | Spell::HealOther | Spell::FireCast)
+    }
 }
+
+/// How long a ward lasts, in seconds.
+pub const WARD_SECS: f32 = 30.0;
+/// How far around the caster the circle spells reach.
+pub const GRACE_CIRCLE: f32 = 8.0;
+/// How far away a spell for someone else finds them.
+pub const GRACE_REACH: f64 = 30.0;
 
 /// How many stones the Stones spell throws.
 pub const STONES: usize = 8;

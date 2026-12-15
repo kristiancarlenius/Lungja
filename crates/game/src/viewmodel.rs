@@ -132,6 +132,13 @@ pub fn model_in(kind: Model, metal: u32) -> MeshData {
         Model::Frost => return MeshData::icosphere(0.045, rgb(0xa8ecff)).glowing(),
         Model::Heal => return MeshData::icosphere(0.048, rgb(0xfff0a0)).glowing(),
         Model::Illusion => return MeshData::icosphere(0.046, rgb(0xb070ff)).glowing(),
+        Model::Wind => return MeshData::icosphere(0.045, rgb(0xdce8f0)).glowing(),
+        Model::Ward => {
+            // A small brass shield of light.
+            let mut m = MeshData::icosphere(0.04, rgb(0xffd890)).glowing();
+            m.append(&MeshData::frustum(10, 0.06, 0.06, 0.006, rgb(0xa8c4ff)).glowing());
+            return m;
+        }
         Model::Stone => {
             // A few pebbles circling the hand.
             let mut m = MeshData::default();
@@ -296,7 +303,7 @@ impl Viewmodel {
                 }
             }
             Some(ItemKind::Spell { spell, mana: cost, cooldown, .. })
-                if !matches!(spell, Spell::Heal | Spell::FireCast | Spell::Meteor) && h.cooldown <= 0.0 && mana >= cost => {
+                if !spell.channelled() && spell != Spell::Meteor && h.cooldown <= 0.0 && mana >= cost => {
                     h.pulse = 1.0;
                     h.cooldown = cooldown;
                 }
@@ -357,7 +364,7 @@ impl Viewmodel {
             }
             let target = if h.held { 1.0 } else { 0.0 };
             h.raise += (target - h.raise) * (dt * 12.0).min(1.0);
-            if let Some(ItemKind::Spell { spell: Spell::Fireball | Spell::IceCone | Spell::Fear | Spell::Stones, cooldown, .. }) = item.map(|d| d.kind)
+            if let Some(ItemKind::Spell { spell: Spell::Fireball | Spell::IceCone | Spell::Fear | Spell::Stones | Spell::Wind, cooldown, .. }) = item.map(|d| d.kind)
                 && h.held
                 && h.cooldown <= 0.0
                 && mana > 0.0
@@ -480,10 +487,12 @@ impl Viewmodel {
                         Spell::Meteor => Vec3::new(1.0, 0.32, 0.06),
                         Spell::IceCone => Vec3::new(0.5, 0.85, 1.0),
                         Spell::Stones => Vec3::new(0.55, 0.45, 0.3),
-                        Spell::Heal => Vec3::new(1.0, 0.95, 0.55),
+                        Spell::Heal | Spell::HealOther | Spell::HealCircle => Vec3::new(0.6, 1.0, 0.55),
+                        Spell::Ward | Spell::WardOther | Spell::WardCircle => Vec3::new(1.0, 0.85, 0.5),
+                        Spell::Wind => Vec3::new(0.8, 0.88, 0.95),
                         Spell::Fear => Vec3::new(0.7, 0.35, 1.0),
                     };
-                    let channel = matches!(spell, Spell::Heal | Spell::FireCast | Spell::Meteor);
+                    let channel = spell.channelled() || spell == Spell::Meteor;
                     let grow = 1.0 + h.pulse * 0.8 + if channel { h.raise * 0.6 } else { 0.0 };
                     let orb = pos + Vec3::new(0.0, 0.075, -0.04);
                     put(renderer, self.mesh(def), orb, Quat::from_rotation_y(self.time * 3.0), Vec3::splat(grow));

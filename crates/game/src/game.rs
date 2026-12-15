@@ -1047,12 +1047,14 @@ impl Session {
             }
             if let EntityKind::Projectile(kind) = e.kind {
                 self.effects.trail(e.pos, kind, dt);
+                self.effects.halo(&mut eng.renderer, &camera, e.pos, kind);
                 let color = match kind {
                     ProjectileKind::Firebolt => Some((Vec3::new(1.0, 0.5, 0.15) * 2.0, 7.0)),
                     ProjectileKind::Fireball => Some((Vec3::new(1.0, 0.5, 0.15) * 2.6, 9.0)),
                     ProjectileKind::Meteor => Some((Vec3::new(1.0, 0.45, 0.12) * 4.0, 18.0)),
                     ProjectileKind::Frost | ProjectileKind::IceCone => Some((Vec3::new(0.5, 0.85, 1.0) * 1.5, 5.0)),
                     ProjectileKind::Fear => Some((Vec3::new(0.7, 0.35, 1.0) * 1.5, 5.0)),
+                    ProjectileKind::Wind => Some((Vec3::new(0.7, 0.8, 0.9), 4.0)),
                     ProjectileKind::Spark => Some((Vec3::new(1.0, 0.5, 0.95) * 1.5, 4.0)),
                     ProjectileKind::Arrow | ProjectileKind::Bolt | ProjectileKind::Dart | ProjectileKind::Stone => None,
                 };
@@ -1068,11 +1070,13 @@ impl Session {
         let mut aim = None;
         if !self.dead() && !self.player.flying {
             match self.view.held_spell() {
-                Some((hand, sim::items::Spell::FireCast)) if status.mana > 0.0 => {
+                Some((hand, spell @ (sim::items::Spell::FireCast | sim::items::Spell::HealOther))) if status.mana > 0.0 => {
+                    let heal = spell == sim::items::Spell::HealOther;
                     let side = if hand == sim::items::LEFT { -1.0 } else { 1.0 };
                     let from = camera.pos + (camera.right() * 0.3 * side - Vec3::Y * 0.25 + camera.forward() * 0.75).as_dvec3();
-                    self.effects.flame_jet(from, camera.forward(), dt);
-                    dynamic.push(PointLight { pos: from + camera.forward().as_dvec3() * 2.0, color: Vec3::new(1.0, 0.5, 0.15) * 2.5, radius: 9.0, indoor: false, flicker: true, everywhere: true });
+                    self.effects.flame_jet(from, camera.forward(), dt, heal);
+                    let color = if heal { Vec3::new(0.4, 1.0, 0.45) } else { Vec3::new(1.0, 0.5, 0.15) * 2.5 };
+                    dynamic.push(PointLight { pos: from + camera.forward().as_dvec3() * 2.0, color, radius: 9.0, indoor: false, flicker: !heal, everywhere: true });
                 }
                 Some((_, sim::items::Spell::Meteor)) => {
                     let target = sim::meteor_target(&self.map, &self.colliders, camera.pos, camera.forward().as_dvec3());

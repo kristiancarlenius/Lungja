@@ -237,7 +237,7 @@ fn sky_steps() -> Vec<Step> {
     v
 }
 
-/// Destruction magic and sneaking, on open ground at noon (run with LUNGJA_ALL_ITEMS=1, so every spell can be
+/// Elementalism and sneaking, on open ground at noon (run with LUNGJA_ALL_ITEMS=1, so every spell can be
 /// used): a fireball in flight and bursting, a Fire Cast's jet, an ice cone, a spray of stones, a Meteor aimed,
 /// falling and bursting, and the sneaking eye while crouched.
 fn spell_steps() -> Vec<Step> {
@@ -247,7 +247,7 @@ fn spell_steps() -> Vec<Step> {
     let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(3.0), Time(0.45), Sky(Some(worldgen::weather::Sky::Sunny)), Spot(Spot::Plains), Wait(3.0)];
     let cast = |v: &mut Vec<Step>, item: &'static str| v.extend([Equip { set: 0, hand: r, item: Some(item) }, Select(0), Wait(0.8)]);
     cast(&mut v, "firebolt");
-    v.extend([Pitch(-0.05), Press(r), Wait(0.1), Release(r), Wait(0.15), Shot("m_fireball_flight"), Wait(0.45), Shot("m_fireball_burst"), Wait(0.2), Shot("m_fireball_burst_2"), Wait(1.5)]);
+    v.extend([Pitch(0.12), Press(r), Wait(0.1), Release(r), Wait(0.15), Shot("m_fireball_flight"), Wait(0.45), Shot("m_fireball_burst"), Wait(0.2), Shot("m_fireball_burst_2"), Wait(1.5)]);
     cast(&mut v, "firecast");
     v.extend([Pitch(-0.05), Press(r), Wait(0.9), Shot("m_firecast"), Release(r), Wait(0.8)]);
     cast(&mut v, "frostbite");
@@ -256,6 +256,12 @@ fn spell_steps() -> Vec<Step> {
     v.extend([Pitch(-0.02), Press(r), Wait(0.06), Release(r), Wait(0.05), Shot("m_stones"), Wait(1.2)]);
     cast(&mut v, "meteor");
     v.extend([Pitch(-0.22), Press(r), Wait(0.8), Shot("m_meteor_aim"), Release(r), Wait(0.1), Pitch(0.05), Wait(0.6), Shot("m_meteor_fall"), Wait(0.35), Shot("m_meteor_burst"), Wait(0.25), Shot("m_meteor_burst_2"), Wait(2.0)]);
+    cast(&mut v, "wind");
+    v.extend([Pitch(-0.03), Press(r), Wait(0.06), Release(r), Wait(0.2), Shot("m_wind"), Wait(1.5)]);
+    cast(&mut v, "healing_circle");
+    v.extend([Pitch(-0.35), Press(r), Wait(0.06), Release(r), Wait(0.35), Shot("m_heal_circle"), Wait(1.5)]);
+    cast(&mut v, "ward");
+    v.extend([Press(r), Wait(0.06), Release(r), Wait(0.3), Shot("m_ward"), Wait(1.0), Pitch(-0.05), Wait(0.5), Shot("m_ward_hud")]);
     v.extend([Pitch(-0.05), Crouch(true), Wait(1.0), Shot("m_crouched"), Crouch(false), Quit]);
     v
 }
