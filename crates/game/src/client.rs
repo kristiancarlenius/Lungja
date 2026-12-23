@@ -33,6 +33,8 @@ pub struct Client {
     pub just_joined: bool,
     pub player_status: Option<PlayerStatus>,
     pub teleport: Option<DVec3>,
+    /// The chest, barrel or corpse open for looting, as the host last sent it.
+    pub container: Option<net::ContainerView>,
     pub impulse: Vec3,
     pub events: Vec<GameEvent>,
     /// Bursts to show (fireballs, meteors).
@@ -54,6 +56,7 @@ impl Client {
             just_joined: false,
             player_status: None,
             teleport: None,
+            container: None,
             impulse: Vec3::ZERO,
             events: Vec::new(),
             bursts: Vec::new(),
@@ -79,6 +82,7 @@ impl Client {
                 ServerMsg::Talk(t) => self.talk.push(t),
                 ServerMsg::Journal { quests, story } => self.journal = Some((quests, story)),
                 ServerMsg::Burst { kind, at, radius } => self.bursts.push((kind, at, radius)),
+                ServerMsg::Container(view) => self.container = view,
                 ServerMsg::Snapshot(s) => {
                     if self.snapshots.back().is_none_or(|b| s.tick > b.tick) {
                         self.snapshots.push_back(s);

@@ -79,6 +79,10 @@ pub enum Step {
     WatchCoach,
     /// Stand by the start of the longest coach road (where its coach sets off).
     RoadStart,
+    /// Stand by the nearest chest or barrel and open it.
+    OpenNearest(net::EntityKind),
+    TakeAll,
+    CloseContainer,
     /// Continue the newest save, as the main menu's Continue does.
     LoadLatest,
     Journal(bool),
@@ -492,15 +496,29 @@ fn inventory_steps() -> Vec<Step> {
         Inventory(true),
         Wait(0.5),
         Shot("i_equipment"),
-        Move(Place::Worn(0), Some(Place::Bag(17))),
+        Move(Place::Worn(0), None),
         Move(Place::Bag(1), hand(5, 1)),
-        Move(Place::Bag(5), Some(Place::Bag(12))),
         Move(Place::Hand { set: 3, hand: 1 }, None),
         Wait(0.6),
         Shot("i_equipment_moved"),
         InventoryTab(1),
         Wait(0.4),
         Shot("i_character"),
+        Inventory(false),
+        // Looting: a barrel in town, then a chest.
+        Spot(crate::gallery::Spot::Market),
+        Wait(2.0),
+        OpenNearest(net::EntityKind::Barrel),
+        Wait(1.0),
+        Shot("i_barrel"),
+        CloseContainer,
+        OpenNearest(net::EntityKind::Chest),
+        Wait(1.5),
+        Shot("i_chest"),
+        TakeAll,
+        Wait(0.6),
+        Shot("i_chest_taken"),
+        CloseContainer,
         Quit,
     ]
 }

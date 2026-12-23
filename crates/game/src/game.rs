@@ -126,6 +126,8 @@ struct Session {
     ride: Option<Ride>,
     /// Capture runs ride by these instead (ahead: -1 back, 1 on, 2 gallop; turn -1 to 1).
     reins: Option<(f32, f32)>,
+    /// A loot window was open last frame (to take the mouse back when the host closes it).
+    container_was_open: bool,
     effects: crate::effects::Effects,
     dash: Option<(Vec3, f32)>,
     dash_cooldown: f32,
@@ -421,6 +423,7 @@ impl GameApp {
             autopilot: None,
             ride: None,
             reins: None,
+            container_was_open: false,
             effects: crate::effects::Effects::new(&mut eng.renderer),
             dash: None,
             dash_cooldown: 0.0,
@@ -870,6 +873,10 @@ impl Session {
             }
         } else if self.talker.busy() {
             // The dialog box ends the talk itself.
+        } else if self.client.container.is_some() {
+            self.client.send(ClientMsg::CloseContainer);
+            self.client.container = None;
+            eng.set_mouse_captured(true);
         } else if self.show_inventory || self.show_map || self.journal.open {
             self.show_inventory = false;
             self.show_map = false;
@@ -928,7 +935,9 @@ impl Session {
         for e in &self.entities {
             let (center, label, radius) = match e.kind {
                 EntityKind::Door => (door_box(e).center, if e.state == 1 { "Close door" } else { "Open door" }.to_string(), 0.75),
-                EntityKind::Chest if e.state == 0 => (e.pos + DVec3::Y * 0.5, "Open chest".to_string(), 0.8),
+                EntityKind::Chest => (e.pos + DVec3::Y * 0.5, if e.state == 0 { "Open chest" } else { "Search chest" }.to_string(), 0.8),
+                EntityKind::Barrel => (e.pos + DVec3::Y * 0.55, "Search barrel".to_string(), 0.55),
+                EntityKind::Creature(kind) if e.state & FLAG_DEAD != 0 && e.state & net::FLAG_LOOT != 0 => (e.pos + DVec3::Y * 0.4, format!("Search {}", kind.name()), (kind.extent() * 0.6).max(0.7)),
                 EntityKind::Person(n) => {
                     let p = self.map.society.npc(worldgen::society::NpcId(n));
                     (e.pos + DVec3::Y * 1.0, format!("Talk to {}", p.display_name()), 0.6)
@@ -1055,6 +1064,25 @@ impl Session {
                     None => log::warn!("no free {} near", kind.name()),
                 }
             }
+            Step::OpenNearest(kind) => {
+                let me = self.player.feet;
+                let near = self.entities.iter().filter(|e| e.kind == kind).min_by(|a, b| a.pos.distance(me).total_cmp(&b.pos.distance(me))).map(|e| (e.id, e.pos, e.rot));
+                match near {
+                    Some((id, pos, rot)) => {
+                        let front = pos + (rot * Vec3::Z).as_dvec3() * 1.6 + DVec3::new(0.4, 0.0, 0.0);
+                        let feet = DVec3::new(front.x, self.map.height_at(front.x, front.z) as f64, front.z);
+                        self.look_from(eng, feet, yaw_toward(pos - feet), -0.35);
+                        self.client.send(ClientMsg::PlayerState { pos: self.player.feet, yaw: eng.camera.yaw, pitch: 0.0, roll: 0.0, sprint: false, crouch: false, view_tick: self.client.render_tick() });
+                        self.client.send(ClientMsg::Interact { entity: id });
+                    }
+                    None => log::warn!("no {kind:?} near"),
+                }
+            }
+            Step::TakeAll => self.client.send(ClientMsg::TakeAll),
+            Step::CloseContainer => {
+                self.client.send(ClientMsg::CloseContainer);
+                self.client.container = None;
+            }
             Step::RoadStart => {
                 if let Some(&k) = sim::steeds::coach_roads(&self.map).first() {
                     let r = &self.map.roads.routes[k];
@@ -1106,7 +1134,7 @@ impl Session {
             return;
         }
         let status = self.status();
-        if !was_captured || self.dead() || self.show_inventory || self.show_map || self.journal.open || self.talker.busy() {
+        if !was_captured || self.dead() || self.show_inventory || self.show_map || self.journal.open || self.talker.busy() || self.client.container.is_some() {
             return;
         }
         let input = &eng.input;
@@ -1314,7 +1342,15 @@ impl Session {
         self.update_weather(eng.camera.pos, dt);
         self.find_targets(eng);
         let busy = self.talker.busy();
-        if self.ride.is_some() && eng.input.pressed(KeyCode::KeyE) && !busy {
+        if self.client.container.is_some() {
+            if eng.input.pressed(KeyCode::KeyE) {
+                self.client.send(ClientMsg::CloseContainer);
+                self.client.container = None;
+                eng.set_mouse_captured(true);
+            } else if eng.input.pressed(KeyCode::KeyR) {
+                self.client.send(ClientMsg::TakeAll);
+            }
+        } else if self.ride.is_some() && eng.input.pressed(KeyCode::KeyE) && !busy {
             self.client.send(ClientMsg::Dismount);
         } else if eng.input.pressed(KeyCode::KeyE)
             && !busy
@@ -1591,6 +1627,28 @@ impl Session {
                 eng.set_mouse_captured(true);
             }
         }
+        if let Some(view) = self.client.container.clone() {
+            if eng.mouse_captured() {
+                eng.set_mouse_captured(false);
+            }
+            match crate::pack_ui::container(ctx, &view, &status) {
+                Some(crate::pack_ui::LootAction::Take(k)) => self.client.send(ClientMsg::Take { index: k }),
+                Some(crate::pack_ui::LootAction::TakeAll) => self.client.send(ClientMsg::TakeAll),
+                Some(crate::pack_ui::LootAction::Leave(k)) => self.client.send(ClientMsg::Leave { index: k }),
+                Some(crate::pack_ui::LootAction::Close) => {
+                    self.client.send(ClientMsg::CloseContainer);
+                    self.client.container = None;
+                    eng.set_mouse_captured(true);
+                }
+                None => {}
+            }
+        } else if self.container_was_open {
+            // The host closed it (walked off): back to looking around.
+            if !self.show_inventory && !self.show_map && !self.journal.open {
+                eng.set_mouse_captured(true);
+            }
+        }
+        self.container_was_open = self.client.container.is_some();
         if self.show_inventory {
             let mut open = true;
             match hud::inventory(ctx, &status, &mut self.inventory_tab, &mut open) {

@@ -347,6 +347,26 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
     swamps and taiga greyer). Over a test world: sunny 44%, overcast 23%, clear 17%, rain or snow 16%.
   - LUNGJA_WEATHER forces a kind of sky; LUNGJA_GALLERY=sky reviews them.
   - Not done: cloud shadows on the ground.
+- Looting and a list inventory (2026-12-23). Protocol 17.
+  - The pack is a list with no limit (two of an item are two entries); the grid is gone. Saved packs keep their
+    format (a list of optional ids) and lose their gaps on load (`pack::tidy`). `pack::remove` takes an item out
+    and, when the last of it goes, out of the weapon sets.
+  - Equipment screen (`pack_ui`): the paper doll (click a worn piece to take it off) beside a scrolling list with
+    tabs All, Weapons, Armor, Magic; duplicates stack; worn pieces head their tab; tags show the hands and sets an
+    item is in (R1, L2, LR3). Click: a weapon or spell into the right hand of the set in use (off hand items into
+    the left), armor on; right click: the left hand; again: put away. The six weapon sets under it: click to use,
+    right click a hand to empty it. Requirements in red.
+  - Containers (`sim::loot`): `Interact` opens a chest, a barrel or a corpse; the host sends what is in it
+    (`ServerMsg::Container`) after every change; `Take`, `TakeAll`, `Leave`, `CloseContainer`; it closes when the
+    player walks off, dies or mounts. Quest chests still open only for their player and count as found.
+  - Where: the towns' barrel props are searchable (an invisible `EntityKind::Barrel` on each; about half hold a
+    common item), a chest by every society camp (2 to 4 items of the camp's tier) and in each orc war camp, the
+    crypt chests. Corpses: people (80%, one or two items), skeletons, ghouls, trolls and dragons (a hoard of four)
+    carry loot of their danger tier, now and then a tier better; beasts carry nothing. A corpse with loot shows
+    `FLAG_LOOT`, reads "Search ..." and stays until searched or five minutes. Opened chests and barrels and what is
+    left in them are saved.
+  - Unit tested (`chests_barrels_and_corpses_are_searched`, pack tests). LUNGJA_GALLERY=inventory reviews it.
+  - Not done: gold and goods (food, potions, ingots) to find, a carry weight, chests inside houses, stealing.
 - Horses, donkeys, carriages and riding (2026-12-23). Protocol 16.
   - New creature kinds Horse, Donkey (drawn at 0.78) and Carriage. Models: tools/blender/creatures `equine()`
     (metaballs on the four-legged puppet's bones; the head bone sits at the withers, so the neck lowers to

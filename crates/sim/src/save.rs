@@ -170,6 +170,7 @@ impl Sim {
             f.attr = p.attr;
             f.skills = p.skills;
             f.bag = p.bag;
+            crate::pack::tidy(&mut f.bag);
             f.worn = p.worn;
             f.loadouts = p.loadouts;
             f.active = p.active.min(f.loadouts.len() - 1);
@@ -382,7 +383,7 @@ mod tests {
         {
             let mut f = sim.world.get::<&mut Fighter>(e).unwrap();
             f.level = 7;
-            f.bag[17] = Some(3);
+            crate::pack::stow(&mut f.bag, 3);
         }
         sim.world.get::<&mut Transform>(e).unwrap().pos = DVec3::new(1234.0, 50.0, 987.0);
         // A camp loses two of its people, someone dies, opinions change.
@@ -419,7 +420,7 @@ mod tests {
         let e = *sim.players.values().next().unwrap();
         let f = sim.world.get::<&Fighter>(e).unwrap();
         assert_eq!(f.level, 7);
-        assert_eq!(f.bag[17], Some(3));
+        assert_eq!(f.bag.last().copied().flatten(), Some(3));
         drop(f);
         assert!(sim.world.get::<&Transform>(e).unwrap().pos.distance(DVec3::new(1234.0, 50.0, 987.0)) < 1e-6);
         delete(&path);

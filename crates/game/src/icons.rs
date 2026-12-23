@@ -294,11 +294,6 @@ pub fn slot_ghost(p: &Painter, rect: Rect, slot: ArmorSlot) {
     }
 }
 
-/// A two handed weapon fills its set's tile; these are drawn across both halves.
-pub fn wide(def: &ItemDef) -> bool {
-    def.hands == items::Hands::Two
-}
-
 /// Icons for the destruction spells that are not a plain orb: Fire Cast (a jet of flame), Meteor (a burning rock
 /// with its tail) and Ice Cone. Returns false for the others.
 fn spell_icon(p: &Painter, def: &ItemDef, at: &dyn Fn(f32, f32) -> Pos2, s: f32, alpha: f32) -> bool {

@@ -264,6 +264,8 @@ pub(crate) struct Creature {
     /// Armor from a ward laid on it, and the seconds it has left.
     pub ward: f32,
     pub ward_left: f32,
+    /// What it carried, left on its corpse to be taken (`loot`).
+    pub loot: Vec<crate::items::ItemId>,
     /// Horses, donkeys and carriages: the player riding it, the road a coach travels, and whether it is grazing.
     pub rider: Option<Entity>,
     pub road: Option<crate::steeds::RoadWalk>,
@@ -304,6 +306,7 @@ impl Creature {
             shove: DVec3::ZERO,
             ward: 0.0,
             ward_left: 0.0,
+            loot: Vec::new(),
             rider: None,
             road: spawn.road.map(|route| crate::steeds::RoadWalk { route, next: 1, forward: true, wait: 0.0 }),
             grazing: false,
@@ -410,6 +413,9 @@ impl Creature {
         }
         if self.grazing {
             f |= net::FLAG_GRAZE;
+        }
+        if crate::loot::has_loot(self) {
+            f |= net::FLAG_LOOT;
         }
         f
     }
@@ -869,13 +875,17 @@ impl Sim {
                     if let Some(g) = c.spawn.group {
                         fallen.push((g, c.spawn.ally));
                     }
+                    if !c.spawn.tame {
+                        c.loot = crate::loot::corpse_loot(c.kind, c.spawn.tier, rng);
+                    }
                 }
                 *timer += dt;
                 if c.body.is_none() {
                     t.rot = Quat::from_rotation_y(c.yaw) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
                     t.pos.y = map.height_at(t.pos.x, t.pos.z) as f64 + 0.3;
                 }
-                if *timer > CORPSE_SECS {
+                // A corpse with something on it stays until searched (for a while).
+                if *timer > CORPSE_SECS && (c.loot.is_empty() || *timer > crate::loot::CORPSE_LOOT_SECS) {
                     despawn.push((e, c.spawn));
                 }
                 continue;

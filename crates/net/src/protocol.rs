@@ -1,7 +1,7 @@
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// The four kinds of quest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,16 +60,14 @@ pub struct QuestInfo {
     pub line: Option<String>,
 }
 
-/// Weapon sets: the bottom row of the inventory grid, one split tile (left hand, right hand) per column.
+/// Weapon sets: six, each a left and a right hand.
 pub const SETS: usize = 6;
-/// Pack slots above them: three rows of `SETS`.
-pub const PACK: usize = SETS * 3;
 
 /// Somewhere an item can be in the inventory, for drag and drop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Place {
-    /// A pack slot, row by row from the top left.
-    Bag(u8),
+    /// An item in the pack, by its place in the list.
+    Bag(u16),
     /// An armor slot on the body, indexed like `sim::items::ArmorSlot::ALL`.
     Worn(u8),
     /// One hand of a weapon set. Hand 0 is left, 1 is right.
@@ -101,6 +99,12 @@ pub enum ClientMsg {
     Unshift,
     /// Get off the horse, donkey or carriage you ride (getting on is `Interact` with it).
     Dismount,
+    /// In the container you have open (a chest, a barrel, a corpse): take the item at this place in its list, take
+    /// everything, or leave the item at this place in your pack. `Interact` opens one; walking off or this closes it.
+    Take { index: u16 },
+    TakeAll,
+    Leave { index: u16 },
+    CloseContainer,
     /// You landed (or a flying bird hit something) at this speed, m/s: the host decides how much it hurts.
     Fall { speed: f32 },
     Interact { entity: u64 },
@@ -166,6 +170,18 @@ pub enum ServerMsg {
     Journal { quests: Vec<QuestInfo>, story: Vec<String> },
     /// Something burst at a place (a fireball, a meteor), `radius` meters across its reach.
     Burst { kind: BurstKind, at: DVec3, radius: f32 },
+    /// The container you have open and what is in it, sent when it opens and after every change; None when it
+    /// closes.
+    Container(Option<ContainerView>),
+}
+
+/// A chest, barrel or corpse being looted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContainerView {
+    pub entity: u64,
+    /// "Chest", "Barrel", "Orc Warrior".
+    pub name: String,
+    pub items: Vec<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -282,6 +298,8 @@ const MOUNT_SHIFT: u16 = 14;
 pub const FLAG_RIDDEN: u16 = 4096;
 /// Horses and donkeys: head down, grazing.
 pub const FLAG_GRAZE: u16 = 8192;
+/// A corpse with something on it to take.
+pub const FLAG_LOOT: u16 = 16384;
 
 /// What a player rides, as snapshot state bits.
 pub fn mount_flags(kind: Option<CreatureKind>) -> u16 {
@@ -361,6 +379,8 @@ pub enum EntityKind {
     Chest,
     /// A named person of the world (index into the society's characters).
     Person(u32),
+    /// A barrel that can be searched (the town draws the barrel itself).
+    Barrel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

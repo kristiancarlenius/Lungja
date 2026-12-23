@@ -1,109 +1,72 @@
-//! The equipment screen: a paper doll with the armor slots on the body, and the pack grid whose bottom row holds the
-//! weapon sets as split tiles (left hand, right hand). Everything moves by drag and drop; the host checks each move
-//! (see `sim::pack`). Double click is a shortcut: armor goes on or comes off, a weapon goes into the active set.
+//! The equipment screen and the loot window.
+//!
+//! Equipment: a paper doll with the armor worn on the body, beside a scrolling list of everything carried (with
+//! tabs for weapons, armor and magic), and the six weapon sets under it. Click an item to use it: a weapon or spell
+//! goes into the right hand of the set in use (an off hand item into the left), armor goes on; right click puts a
+//! weapon in the left hand; clicking what is already in that hand, or worn, puts it away. Click a worn piece on the
+//! doll to take it off. The host checks every change (see `sim::pack`).
+//!
+//! Loot: what is in a chest, barrel or corpse beside the pack; click to take or to leave something there.
 
 use engine::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
-use net::{PACK, Place, PlayerStatus, SETS};
-use sim::items::{self, ArmorSlot, Hands, ItemDef, LEFT, RIGHT};
+use net::{ContainerView, Place, PlayerStatus, SETS};
+use sim::items::{self, ArmorSlot, Hands, ItemDef, ItemKind, LEFT, RIGHT};
 
 use crate::hud::{InventoryAction, describe, missing, tier_color};
 use crate::icons;
-use crate::theme::{self, AMBER, INK, INK_FADED, OXBLOOD, VERDIGRIS};
+use crate::theme::{self, INK, INK_FADED, OXBLOOD, VERDIGRIS};
 
-const TILE: f32 = 58.0;
-const GAP: f32 = 6.0;
+const TILE: f32 = 50.0;
 const DOLL: Vec2 = Vec2::new(236.0, 398.0);
+const ROW: f32 = 44.0;
+const LIST_WIDTH: f32 = 420.0;
 const BRONZE: Color32 = Color32::from_rgb(176, 122, 58);
-/// Where a dragged item may go glows like gaslight.
-const CYAN: Color32 = AMBER;
 /// Tiles are dark leather lined pockets, so the icons stand out.
 const TILE_BG: Color32 = Color32::from_rgb(52, 34, 22);
-
-/// What is being dragged.
-#[derive(Clone, Copy)]
-struct Dragged {
-    from: Place,
-    item: u16,
-}
 
 fn worn_index(slot: ArmorSlot) -> u8 {
     ArmorSlot::ALL.iter().position(|s| *s == slot).unwrap_or(0) as u8
 }
 
-/// True if the dragged item could go to this place (for highlighting where it can be dropped).
-fn accepts(place: Place, def: &ItemDef, s: &PlayerStatus) -> bool {
-    let usable = missing(def, s).is_none();
-    match place {
-        Place::Bag(_) => true,
-        Place::Worn(k) => usable && def.armor().is_some_and(|(slot, _)| worn_index(slot) == k),
-        Place::Hand { hand, .. } => usable && def.hands != Hands::Worn && !(def.hands == Hands::Off && hand as usize == RIGHT),
-    }
+/// The list's tabs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    All,
+    Weapons,
+    Armor,
+    Magic,
 }
 
-/// One tile: background, frame, the item's icon and its tier stripe, drop highlighting, tooltip and dragging.
-/// Returns the tile's response.
-/// `drag_from` is where a drag starts (a two handed weapon is dragged from its right hand), `icon` whether to draw
-/// the item here (a two handed weapon is drawn once across both halves of its set).
-#[allow(clippy::too_many_arguments)]
-fn tile(ui: &mut Ui, rect: Rect, place: Place, item: Option<u16>, s: &PlayerStatus, out: &mut Option<InventoryAction>, ghost: Option<ArmorSlot>, drag_from: Place, icon: bool) -> egui::Response {
-    let id = egui::Id::NULL.with(("tile", place));
-    let resp = ui.interact(rect, id, Sense::click_and_drag());
-    let p = ui.painter_at(rect.expand(2.0));
-    let dragging = egui::DragAndDrop::payload::<Dragged>(ui.ctx());
-    let being_dragged = dragging.as_ref().is_some_and(|d| d.from == drag_from);
-    let def = item.and_then(items::get);
+impl Tab {
+    const ALL: [Tab; 4] = [Tab::All, Tab::Weapons, Tab::Armor, Tab::Magic];
 
-    p.rect_filled(rect, CornerRadius::same(5), TILE_BG.gamma_multiply(0.92));
-    let mut frame = Stroke::new(1.0, BRONZE.gamma_multiply(0.7));
-    if let Some(d) = &dragging
-        && let Some(dd) = items::get(d.item)
-        && d.from != drag_from
-    {
-        if accepts(place, dd, s) {
-            frame = Stroke::new(1.5, CYAN.gamma_multiply(0.6));
-            if resp.contains_pointer() {
-                frame = Stroke::new(2.5, CYAN);
-                p.rect_filled(rect, CornerRadius::same(5), CYAN.gamma_multiply(0.12));
-            }
-        } else if resp.contains_pointer() {
-            frame = Stroke::new(2.0, OXBLOOD);
-        }
-    } else if resp.hovered() {
-        frame = Stroke::new(1.5, BRONZE);
-    }
-    match def {
-        Some(d) if !icon => {
-            let _ = d;
-        }
-        Some(d) => {
-            let upright = matches!(place, Place::Hand { .. });
-            icons::draw_in(&p, rect.shrink(rect.width() * 0.1), d, if being_dragged { 0.3 } else { 1.0 }, upright);
-            let stripe = Rect::from_min_max(Pos2::new(rect.left() + 4.0, rect.bottom() - 4.0), Pos2::new(rect.right() - 4.0, rect.bottom() - 2.0));
-            p.rect_filled(stripe, CornerRadius::same(1), tier_color(d.tier));
-            if missing(d, s).is_some() {
-                p.rect_filled(rect, CornerRadius::same(5), Color32::from_rgba_unmultiplied(120, 20, 10, 70));
-                p.text(rect.right_top() + Vec2::new(-4.0, 3.0), Align2::RIGHT_TOP, "!", FontId::proportional(13.0), Color32::from_rgb(255, 140, 110));
-            }
-        }
-        None => {
-            if let Some(slot) = ghost {
-                icons::slot_ghost(&p, rect, slot);
-            }
+    fn name(self) -> &'static str {
+        match self {
+            Tab::All => "All",
+            Tab::Weapons => "Weapons",
+            Tab::Armor => "Armor",
+            Tab::Magic => "Magic",
         }
     }
-    p.rect_stroke(rect, CornerRadius::same(5), frame, StrokeKind::Inside);
 
-    if let Some(d) = def {
-        resp.dnd_set_drag_payload(Dragged { from: drag_from, item: item.unwrap_or(0) });
-        if dragging.is_none() {
-            let resp = resp.clone();
-            resp.on_hover_ui(|ui| tooltip(ui, d, item.unwrap_or(0), s));
+    fn shows(self, d: &ItemDef) -> bool {
+        let tab = match d.kind {
+            ItemKind::Armor { .. } => Tab::Armor,
+            ItemKind::Spell { .. } => Tab::Magic,
+            _ => Tab::Weapons,
+        };
+        self == Tab::All || self == tab
+    }
+
+    /// For sorting: weapons, then shields, magic, armor.
+    fn order(d: &ItemDef) -> u8 {
+        match d.kind {
+            ItemKind::Melee { .. } | ItemKind::Bow { .. } | ItemKind::Shooter { .. } => 0,
+            ItemKind::Shield { .. } => 1,
+            ItemKind::Spell { .. } => 2,
+            ItemKind::Armor { .. } => 3,
         }
     }
-    if let Some(dropped) = resp.dnd_release_payload::<Dragged>() {
-        *out = Some(InventoryAction::Move { from: dropped.from, to: Some(place) });
-    }
-    resp
 }
 
 fn tooltip(ui: &mut Ui, d: &ItemDef, id: u16, s: &PlayerStatus) {
@@ -124,7 +87,20 @@ fn tooltip(ui: &mut Ui, d: &ItemDef, id: u16, s: &PlayerStatus) {
     }
 }
 
-/// The paper doll: a figure with a slot on the head, torso, hands, legs and feet.
+/// A square tile with an item's icon (or empty), for the doll and the weapon sets.
+fn tile(ui: &Ui, rect: Rect, item: Option<&ItemDef>, hovered: bool, upright: bool, ghost: Option<ArmorSlot>) {
+    let p = ui.painter_at(rect.expand(2.0));
+    p.rect_filled(rect, CornerRadius::same(5), TILE_BG.gamma_multiply(0.92));
+    if let Some(d) = item {
+        icons::draw_in(&p, rect.shrink(rect.width() * 0.1), d, 1.0, upright);
+        p.rect_filled(Rect::from_min_size(rect.left_bottom() - Vec2::new(0.0, 3.0), Vec2::new(rect.width(), 3.0)), CornerRadius::ZERO, tier_color(d.tier));
+    } else if let Some(slot) = ghost {
+        icons::slot_ghost(&p, rect.shrink(rect.width() * 0.18), slot);
+    }
+    p.rect_stroke(rect, CornerRadius::same(5), Stroke::new(if hovered { 1.8 } else { 1.0 }, if hovered { BRONZE } else { BRONZE.gamma_multiply(0.7) }), StrokeKind::Inside);
+}
+
+/// The paper doll: a figure with a slot on the head, torso, hands, legs and feet. Click a worn piece to take it off.
 fn doll(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
     let (rect, _) = ui.allocate_exact_size(DOLL, Sense::hover());
     let p = ui.painter_at(rect);
@@ -161,10 +137,8 @@ fn doll(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
     shape(vec![at(-8.0, 76.0), at(8.0, 76.0), at(9.0, 98.0), at(-9.0, 98.0)], Color32::from_rgba_unmultiplied(150, 110, 60, 50));
     p.circle_filled(at(0.0, 52.0), 25.0, head);
     p.circle_stroke(at(0.0, 52.0), 25.0, edge);
-    // A faint center line, as on an anatomical plate.
     p.line_segment([at(0.0, 104.0), at(0.0, 190.0)], Stroke::new(0.8, INK_FADED.gamma_multiply(0.6)));
 
-    let t = 50.0;
     let slots = [
         (ArmorSlot::Head, at(0.0, 52.0)),
         (ArmorSlot::UpperBody, at(0.0, 146.0)),
@@ -174,87 +148,167 @@ fn doll(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
     ];
     for (slot, c) in slots {
         let k = worn_index(slot);
-        let r = Rect::from_center_size(c, Vec2::splat(t));
-        let resp = tile(ui, r, Place::Worn(k), s.worn[k as usize], s, out, Some(slot), Place::Worn(k), true);
-        if resp.double_clicked() && s.worn[k as usize].is_some() {
-            *out = Some(InventoryAction::Move { from: Place::Worn(k), to: None });
+        let r = Rect::from_center_size(c, Vec2::splat(TILE));
+        let id = s.worn[k as usize];
+        let resp = ui.interact(r, egui::Id::NULL.with(("doll", k)), Sense::click());
+        tile(ui, r, id.and_then(items::get), resp.hovered(), false, Some(slot));
+        if let Some(i) = id
+            && let Some(d) = items::get(i)
+        {
+            if resp.clicked() {
+                *out = Some(InventoryAction::Move { from: Place::Worn(k), to: None });
+            }
+            resp.on_hover_ui(|ui| {
+                tooltip(ui, d, i, s);
+                ui.label(egui::RichText::new("Click to take it off").small().italics().color(INK_FADED));
+            });
         }
         ui.painter().text(r.center_bottom() + Vec2::new(0.0, 1.0), Align2::CENTER_TOP, slot.name(), theme::heading_font(12.0), INK);
-    }
-    // The other hand shows a mirror of the gloves.
-    if let Some(d) = s.worn[worn_index(ArmorSlot::Gloves) as usize].and_then(items::get) {
-        icons::draw(&p, Rect::from_center_size(at(78.0, 214.0), Vec2::splat(26.0)), d, 0.6);
     }
     p.text(rect.center_bottom() + Vec2::new(0.0, -8.0), Align2::CENTER_BOTTOM, format!("Armor {:.0}   damage taken x{:.2}", s.armor, sim::armor_factor(s.armor)), FontId::monospace(13.0), INK);
 }
 
-/// The pack grid and the weapon set row under it.
-fn grid(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
-    let cols = SETS;
-    let width = cols as f32 * TILE + (cols - 1) as f32 * GAP;
-    theme::section(ui, "Pack");
-    let rows = s.bag.len().div_ceil(cols).max(PACK / cols);
-    let height = rows as f32 * (TILE + GAP) - GAP;
-    let view = (3.0 * (TILE + GAP) - GAP).min(height);
-    egui::ScrollArea::vertical().id_salt("pack").max_height(view).min_scrolled_height(view).show(ui, |ui| {
-        let (area, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-        for row in 0..rows {
-            for col in 0..cols {
-                let k = row * cols + col;
-                let r = Rect::from_min_size(area.min + Vec2::new(col as f32 * (TILE + GAP), row as f32 * (TILE + GAP)), Vec2::splat(TILE));
-                let item = s.bag.get(k).copied().flatten();
-                let resp = tile(ui, r, Place::Bag(k as u8), item, s, out, None, Place::Bag(k as u8), true);
-                if resp.double_clicked()
-                    && let Some(d) = item.and_then(items::get)
-                {
-                    // Shortcut: armor goes on, a weapon goes into the active set.
-                    *out = Some(InventoryAction::Move {
-                        from: Place::Bag(k as u8),
-                        to: Some(match d.armor() {
-                            Some((slot, _)) => Place::Worn(worn_index(slot)),
-                            None => Place::Hand { set: s.active, hand: if d.hands == Hands::Off { LEFT as u8 } else { RIGHT as u8 } },
-                        }),
-                    });
-                }
+/// One line of a list: icon, name in its tier's color with a count, its numbers below, and tags on the right
+/// (the hands and sets it is in, "worn"). Returns the line's response.
+fn row(ui: &mut Ui, _key: impl std::hash::Hash, d: &ItemDef, count: usize, tags: &str, usable: bool, width: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, ROW), Sense::click());
+    let p = ui.painter_at(rect);
+    if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(4), Color32::from_rgba_unmultiplied(176, 122, 58, 46));
+        p.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, BRONZE), StrokeKind::Inside);
+    }
+    let icon = Rect::from_min_size(rect.min + Vec2::new(4.0, 4.0), Vec2::splat(ROW - 8.0));
+    p.rect_filled(icon, CornerRadius::same(4), TILE_BG.gamma_multiply(0.9));
+    icons::draw(&p, icon.shrink(3.0), d, if usable { 1.0 } else { 0.45 });
+    let name = if count > 1 { format!("{} ({count})", d.name) } else { d.name.clone() };
+    let x = icon.right() + 8.0;
+    p.text(Pos2::new(x, rect.top() + 4.0), Align2::LEFT_TOP, name, theme::heading_font(16.0), if usable { theme::tier_ink(d.tier) } else { OXBLOOD });
+    p.text(Pos2::new(x, rect.bottom() - 4.0), Align2::LEFT_BOTTOM, describe(d), FontId::monospace(12.0), INK_FADED);
+    if !tags.is_empty() {
+        p.text(Pos2::new(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, tags, theme::heading_font(14.0), VERDIGRIS);
+    }
+    resp
+}
+
+/// The hands and sets an item is in ("R1 L3"), and the active set first.
+fn set_tags(id: u16, s: &PlayerStatus) -> String {
+    let mut tags = Vec::new();
+    for (k, l) in s.loadouts.iter().enumerate() {
+        let two = l[RIGHT] == Some(id) && items::get(id).is_some_and(|d| d.hands == Hands::Two);
+        if two {
+            tags.push(format!("LR{}", k + 1));
+        } else {
+            if l[LEFT] == Some(id) {
+                tags.push(format!("L{}", k + 1));
+            }
+            if l[RIGHT] == Some(id) {
+                tags.push(format!("R{}", k + 1));
             }
         }
+    }
+    tags.join(" ")
+}
+
+/// The list of everything carried, with tabs. Worn armor shows at the top of its tab.
+fn pack_list(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
+    let tab_id = egui::Id::NULL.with("pack tab");
+    let mut tab = ui.data(|d| d.get_temp::<usize>(tab_id)).unwrap_or(0);
+    ui.horizontal(|ui| {
+        for (k, t) in Tab::ALL.iter().enumerate() {
+            ui.selectable_value(&mut tab, k, egui::RichText::new(t.name()).font(theme::heading_font(17.0)));
+        }
     });
-    ui.add_space(8.0);
+    ui.data_mut(|d| d.insert_temp(tab_id, tab));
+    let tab = Tab::ALL[tab];
+    // One line per kind of item: (first place in the pack, id, how many), sorted by kind then name.
+    let mut lines: Vec<(u16, u16, usize)> = Vec::new();
+    for (k, id) in s.bag.iter().enumerate() {
+        let Some(id) = *id else { continue };
+        match lines.iter_mut().find(|l| l.1 == id) {
+            Some(l) => l.2 += 1,
+            None => lines.push((k as u16, id, 1)),
+        }
+    }
+    lines.retain(|l| items::get(l.1).is_some_and(|d| tab.shows(d)));
+    lines.sort_by_key(|l| items::get(l.1).map(|d| (Tab::order(d), d.name.clone())).unwrap_or_default());
+    let worn: Vec<(u8, u16)> = s.worn.iter().enumerate().filter_map(|(k, w)| w.map(|i| (k as u8, i))).filter(|(_, i)| items::get(*i).is_some_and(|d| tab.shows(d))).collect();
+    let active = s.active;
+    egui::ScrollArea::vertical().id_salt("pack list").max_height(DOLL.y - 30.0).min_scrolled_height(DOLL.y - 30.0).show(ui, |ui| {
+        ui.set_width(LIST_WIDTH);
+        for (slot, id) in worn {
+            let Some(d) = items::get(id) else { continue };
+            let resp = row(ui, ("worn", slot), d, 1, "worn", true, LIST_WIDTH);
+            if resp.clicked() {
+                *out = Some(InventoryAction::Move { from: Place::Worn(slot), to: None });
+            }
+            resp.on_hover_ui(|ui| {
+                tooltip(ui, d, id, s);
+                ui.label(egui::RichText::new("Click to take it off").small().italics().color(INK_FADED));
+            });
+        }
+        for (index, id, count) in lines {
+            let Some(d) = items::get(id) else { continue };
+            let usable = missing(d, s).is_none();
+            let resp = row(ui, ("bag", id), d, count, &set_tags(id, s), usable, LIST_WIDTH);
+            let set = s.loadouts[active as usize];
+            let toggle = |hand: usize| -> InventoryAction {
+                let held = set[hand] == Some(id) || (d.hands == Hands::Two && set[RIGHT] == Some(id));
+                if held {
+                    InventoryAction::Move { from: Place::Hand { set: active, hand: hand as u8 }, to: None }
+                } else {
+                    InventoryAction::Move { from: Place::Bag(index), to: Some(Place::Hand { set: active, hand: hand as u8 }) }
+                }
+            };
+            if resp.clicked() {
+                *out = Some(match d.armor() {
+                    Some((slot, _)) => InventoryAction::Move { from: Place::Bag(index), to: Some(Place::Worn(worn_index(slot))) },
+                    None => toggle(if d.hands == Hands::Off { LEFT } else { RIGHT }),
+                });
+            }
+            if resp.secondary_clicked() && d.armor().is_none() {
+                *out = Some(toggle(if d.hands == Hands::Two { RIGHT } else { LEFT }));
+            }
+            resp.on_hover_ui(|ui| {
+                tooltip(ui, d, id, s);
+                let how = if d.armor().is_some() { "Click to wear it" } else { "Click: right hand of this set   Right click: left hand" };
+                ui.label(egui::RichText::new(how).small().italics().color(INK_FADED));
+            });
+        }
+    });
+}
+
+/// The six weapon sets: click one to use it, right click a hand to empty it.
+fn sets(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
     ui.horizontal(|ui| {
         theme::section(ui, "Weapon sets");
-        ui.label(egui::RichText::new("left hand | right hand, click to use").small().color(INK_FADED));
+        ui.label(egui::RichText::new("click to use, right click a hand to empty it").small().color(INK_FADED));
     });
-    let (area, _) = ui.allocate_exact_size(Vec2::new(width, TILE + 14.0), Sense::hover());
+    let gap = 8.0;
+    let w = ((LIST_WIDTH + DOLL.x + 14.0) - gap * (SETS - 1) as f32) / SETS as f32;
+    let (area, _) = ui.allocate_exact_size(Vec2::new(LIST_WIDTH + DOLL.x + 14.0, TILE + 16.0), Sense::hover());
     for set in 0..SETS {
-        let r = Rect::from_min_size(area.min + Vec2::new(set as f32 * (TILE + GAP), 14.0), Vec2::splat(TILE));
+        let r = Rect::from_min_size(area.min + Vec2::new(set as f32 * (w + gap), 14.0), Vec2::new(w, TILE));
         let active = s.active as usize == set;
         let loadout = s.loadouts[set];
-        ui.painter().text(
-            Pos2::new(r.center().x, area.top()),
-            Align2::CENTER_TOP,
-            format!("{}", set + 1),
-            FontId::proportional(12.0),
-            if active { OXBLOOD } else { INK_FADED },
-        );
-        let wide = loadout[RIGHT].and_then(items::get).filter(|d| icons::wide(d));
-        let halves = [(LEFT, Rect::from_min_max(r.min, Pos2::new(r.center().x - 1.0, r.max.y))), (RIGHT, Rect::from_min_max(Pos2::new(r.center().x + 1.0, r.min.y), r.max))];
-        for (hand, hr) in halves {
-            let place = Place::Hand { set: set as u8, hand: hand as u8 };
-            let (shown, from) = match wide {
-                Some(_) => (loadout[RIGHT], Place::Hand { set: set as u8, hand: RIGHT as u8 }),
-                None => (loadout[hand], place),
-            };
-            let resp = tile(ui, hr, place, shown, s, out, None, from, wide.is_none());
+        ui.painter().text(Pos2::new(r.center().x, area.top()), Align2::CENTER_TOP, format!("{}", set + 1), FontId::proportional(12.0), if active { OXBLOOD } else { INK_FADED });
+        let two = loadout[RIGHT].and_then(items::get).filter(|d| d.hands == Hands::Two);
+        for (hand, hr) in [(LEFT, Rect::from_min_max(r.min, Pos2::new(r.center().x - 1.0, r.max.y))), (RIGHT, Rect::from_min_max(Pos2::new(r.center().x + 1.0, r.min.y), r.max))] {
+            let resp = ui.interact(hr, egui::Id::NULL.with(("set", set, hand)), Sense::click());
+            let shown = if two.is_some() { None } else { loadout[hand].and_then(items::get) };
+            tile(ui, hr, shown, resp.hovered(), true, None);
+            ui.painter().text(hr.left_top() + Vec2::new(3.0, 2.0), Align2::LEFT_TOP, if hand == LEFT { "L" } else { "R" }, FontId::proportional(10.0), Color32::from_rgb(190, 160, 110));
             if resp.clicked() && !active {
                 *out = Some(InventoryAction::Select(set as u8));
             }
-            ui.painter().text(hr.left_top() + Vec2::new(3.0, 2.0), Align2::LEFT_TOP, if hand == LEFT { "L" } else { "R" }, FontId::proportional(10.0), Color32::from_rgb(190, 160, 110));
+            if resp.secondary_clicked() && (loadout[hand].is_some() || two.is_some()) {
+                *out = Some(InventoryAction::Move { from: Place::Hand { set: set as u8, hand: if two.is_some() { RIGHT as u8 } else { hand as u8 } }, to: None });
+            }
+            if let Some(d) = two.or(shown) {
+                resp.on_hover_text(d.name.clone());
+            }
         }
-        // A two handed weapon is drawn across both halves, and can be dragged from either.
-        if let Some(d) = wide {
-            let p = ui.painter_at(r);
-            let being_dragged = egui::DragAndDrop::payload::<Dragged>(ui.ctx()).is_some_and(|dd| matches!(dd.from, Place::Hand { set: st, .. } if st as usize == set));
-            icons::draw(&p, r.shrink(r.width() * 0.1), d, if being_dragged { 0.3 } else { 1.0 });
+        if let Some(d) = two {
+            icons::draw(&ui.painter_at(r), r.shrink(r.height() * 0.08), d, 1.0);
         }
         if active {
             ui.painter().rect_stroke(r.expand(2.0), CornerRadius::same(6), Stroke::new(2.5, OXBLOOD), StrokeKind::Outside);
@@ -262,35 +316,85 @@ fn grid(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
     }
 }
 
-/// The equipment tab: the doll beside the pack. Returns what the player did, if anything.
+/// The equipment tab: the doll beside the pack list, the weapon sets under them.
 pub fn equipment(ui: &mut Ui, s: &PlayerStatus) -> Option<InventoryAction> {
     let mut out = None;
     ui.horizontal_top(|ui| {
         doll(ui, s, &mut out);
         ui.add_space(14.0);
-        ui.vertical(|ui| grid(ui, s, &mut out));
+        ui.vertical(|ui| pack_list(ui, s, &mut out));
     });
-    ui.add_space(4.0);
-    ui.label(egui::RichText::new("Drag items onto the body to wear them, or into a weapon set's hands. One weapon can be in several sets. Drag a weapon out of a set to empty that hand. Double click for a quick equip.").small().italics().color(INK_FADED));
+    ui.add_space(6.0);
+    sets(ui, s, &mut out);
+    out
+}
 
-    // Something dragged out of a set and let go anywhere else empties that hand.
-    let ctx = ui.ctx().clone();
-    if out.is_none() && ctx.input(|i| i.pointer.any_released()) {
-        if let Some(d) = egui::DragAndDrop::take_payload::<Dragged>(&ctx) {
-            if matches!(d.from, Place::Hand { .. }) {
-                out = Some(InventoryAction::Move { from: d.from, to: None });
-            }
-        }
-    }
-    // The dragged item follows the pointer.
-    if let (Some(d), Some(pos)) = (egui::DragAndDrop::payload::<Dragged>(&ctx), ctx.pointer_interact_pos())
-        && let Some(def) = items::get(d.item)
-    {
-        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dragged item")));
-        let r = Rect::from_center_size(pos, Vec2::splat(TILE * 0.9));
-        p.rect_filled(r, CornerRadius::same(5), TILE_BG.gamma_multiply(0.85));
-        icons::draw(&p, r.shrink(6.0), def, 1.0);
-        p.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.5, tier_color(def.tier)), StrokeKind::Inside);
+/// What the player did in the loot window.
+pub enum LootAction {
+    Take(u16),
+    TakeAll,
+    Leave(u16),
+    Close,
+}
+
+/// The loot window: what is in the chest, barrel or corpse on the left (click to take, or take all), the pack on
+/// the right (click to leave it there).
+pub fn container(ctx: &egui::Context, view: &ContainerView, s: &PlayerStatus) -> Option<LootAction> {
+    let mut out = None;
+    let mut open = true;
+    let width = 360.0;
+    let height = (ctx.content_rect().height() - 260.0).clamp(220.0, 520.0);
+    theme::window(ctx, &view.name, &mut open, |ui| {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    theme::section(ui, &view.name);
+                    if !view.items.is_empty() && ui.button(egui::RichText::new("Take all (R)").font(theme::heading_font(15.0))).clicked() {
+                        out = Some(LootAction::TakeAll);
+                    }
+                });
+                egui::ScrollArea::vertical().id_salt("loot").max_height(height).min_scrolled_height(height).show(ui, |ui| {
+                    ui.set_width(width);
+                    if view.items.is_empty() {
+                        ui.label(egui::RichText::new("Nothing here.").italics().color(INK_FADED));
+                    }
+                    for (k, &id) in view.items.iter().enumerate() {
+                        let Some(d) = items::get(id) else { continue };
+                        let resp = row(ui, ("loot", k), d, 1, "", missing(d, s).is_none(), width);
+                        if resp.clicked() {
+                            out = Some(LootAction::Take(k as u16));
+                        }
+                        resp.on_hover_ui(|ui| {
+                            tooltip(ui, d, id, s);
+                            ui.label(egui::RichText::new("Click to take it").small().italics().color(INK_FADED));
+                        });
+                    }
+                });
+            });
+            ui.add_space(16.0);
+            ui.vertical(|ui| {
+                theme::section(ui, "Your pack");
+                egui::ScrollArea::vertical().id_salt("loot pack").max_height(height).min_scrolled_height(height).show(ui, |ui| {
+                    ui.set_width(width);
+                    for (k, id) in s.bag.iter().enumerate() {
+                        let Some(id) = *id else { continue };
+                        let Some(d) = items::get(id) else { continue };
+                        let resp = row(ui, ("leave", k), d, 1, &set_tags(id, s), missing(d, s).is_none(), width);
+                        if resp.clicked() {
+                            out = Some(LootAction::Leave(k as u16));
+                        }
+                        resp.on_hover_ui(|ui| {
+                            tooltip(ui, d, id, s);
+                            ui.label(egui::RichText::new("Click to leave it here").small().italics().color(INK_FADED));
+                        });
+                    }
+                });
+            });
+        });
+        ui.label(egui::RichText::new("Click an item to take it or leave it.   R: take all   E or Esc: close").small().italics().color(INK_FADED));
+    });
+    if !open {
+        out = Some(LootAction::Close);
     }
     out
 }

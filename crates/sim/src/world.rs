@@ -64,6 +64,8 @@ pub struct Sim {
     pub(crate) respawns: Vec<(f32, Spawn)>,
     pub(crate) history: VecDeque<(u64, Vec<(hecs::Entity, DVec3, Quat)>)>,
     pub(crate) outbox: Vec<(ClientId, ServerMsg)>,
+    /// The chest, barrel or corpse each player has open.
+    pub(crate) looting: HashMap<ClientId, hecs::Entity>,
     pub tick: u64,
     pub time_of_day: f32,
     pub(crate) players: HashMap<ClientId, hecs::Entity>,
@@ -101,6 +103,7 @@ impl Sim {
             respawns: Vec::new(),
             history: VecDeque::new(),
             outbox: Vec::new(),
+            looting: HashMap::new(),
             tick: 0,
             time_of_day: 0.42,
             players: HashMap::new(),
@@ -122,6 +125,7 @@ impl Sim {
         sim.spawn_chests();
         sim.spawn_creatures();
         sim.spawn_steeds();
+        sim.spawn_containers();
         sim.spawn_folk();
         if sim.cfg.resume
             && let Some(path) = sim.cfg.save_path.clone()
@@ -283,6 +287,10 @@ impl Sim {
                         f.shift(None);
                     }
                 }
+                ClientMsg::Take { index } => self.take(c, Some(index)),
+                ClientMsg::TakeAll => self.take(c, None),
+                ClientMsg::Leave { index } => self.leave(c, index),
+                ClientMsg::CloseContainer => self.close_container(c),
                 ClientMsg::Dismount => {
                     if let Some(&e) = self.players.get(&c) {
                         self.dismount(e);
@@ -309,7 +317,7 @@ impl Sim {
                             None => f.move_item(net::Place::Worn(slot), None),
                             Some(i) => {
                                 if let Some(at) = f.bag.iter().position(|s| *s == Some(i)) {
-                                    f.move_item(net::Place::Bag(at as u8), Some(net::Place::Worn(slot)));
+                                    f.move_item(net::Place::Bag(at as u16), Some(net::Place::Worn(slot)));
                                 }
                             }
                         }
@@ -341,7 +349,7 @@ impl Sim {
 
     fn interact(&mut self, client: ClientId, target: u64) {
         let Some(&player) = self.players.get(&client) else { return };
-        if self.mount(player, target) {
+        if self.mount(player, target) || self.open_container(client, player, target) {
             return;
         }
         let Ok(from) = self.world.get::<&Transform>(player).map(|t| t.pos) else { return };
@@ -349,58 +357,6 @@ impl Sim {
             if id.0 == target && t.pos.distance(from) <= INTERACT_RANGE {
                 door.open = !door.open;
             }
-        }
-        let mut found = Vec::new();
-        let mut taken = Vec::new();
-        let mut left = Vec::new();
-        let name = self.names.get(&client).cloned().unwrap_or_default();
-        let mut quest_found = None;
-        for (id, t, chest) in self.world.query_mut::<(&NetId, &Transform, &mut Chest)>() {
-            if id.0 != target || t.pos.distance(from) > INTERACT_RANGE {
-                continue;
-            }
-            if let Some((owner, q)) = &chest.quest {
-                if *owner == name && !chest.open {
-                    chest.open = true;
-                    quest_found = Some(*q);
-                }
-                continue;
-            }
-            // A chest stays open to looting while things are left in it (the pack was full).
-            if !chest.open || !chest.loot.is_empty() {
-                chest.open = true;
-                found = std::mem::take(&mut chest.loot);
-            }
-        }
-        if !found.is_empty()
-            && let Ok(mut f) = self.world.get::<&mut Fighter>(player)
-        {
-            for &i in &found {
-                if f.owns(i) {
-                    continue;
-                }
-                if crate::pack::stow(&mut f.bag, i) {
-                    taken.push(i);
-                } else {
-                    left.push(i);
-                }
-            }
-        }
-        {
-            if !left.is_empty() {
-                for (id, chest) in self.world.query_mut::<(&NetId, &mut Chest)>() {
-                    if id.0 == target {
-                        chest.loot = left.clone();
-                    }
-                }
-                self.outbox.push((client, ServerMsg::Event(GameEvent::PackFull { left })));
-            }
-            if !taken.is_empty() {
-                self.outbox.push((client, ServerMsg::Event(GameEvent::Loot { items: taken })));
-            }
-        }
-        if let Some(q) = quest_found {
-            self.quest_chest_opened(client, q);
         }
     }
 
@@ -432,6 +388,7 @@ impl Sim {
             tr.pos.y = bob.base + (t * 1.3 + bob.phase).sin() * bob.amp;
         }
         self.sync_mounts();
+        self.check_containers();
         self.step_combat(dt);
         self.step_folk(dt);
         self.step_quests(dt);
@@ -456,7 +413,7 @@ impl Sim {
             .world
             .query::<(&NetId, &Kind, &Transform, Option<&Door>, Option<&Creature>, Option<&Chest>, Option<&Fighter>, Option<&crate::folk::Folk>)>()
             .iter()
-            .filter(|(_, _, t, _, creature, _, _, folk)| !near_only || (creature.is_none_or(|c| c.spawn.tame || near(t.pos)) && folk.is_none_or(|_| near(t.pos))))
+            .filter(|(_, kind, t, _, creature, _, _, folk)| !near_only || (creature.is_none_or(|c| c.spawn.tame || near(t.pos)) && folk.is_none_or(|_| near(t.pos)) && (kind.0 != EntityKind::Barrel || near(t.pos))))
             .map(|(id, kind, t, door, creature, chest, fighter, folk)| {
                 let (state, hp, level) = match (door, creature, chest, fighter) {
                     _ if folk.is_some() => (folk.unwrap().flags(), 255, 0),
@@ -817,6 +774,79 @@ mod tests {
         }
         let moved = sim.world.get::<&Transform>(coach).unwrap().pos.with_y(0.0).distance(start.with_y(0.0));
         assert!(moved > 10.0, "the coach moved only {moved:.1} m in 5 s");
+    }
+
+    /// The container view last sent to the client, if any message about it came.
+    fn last_container(sim: &mut Sim, client: &mut net::local::LocalClient, server: &mut net::local::LocalServer) -> Option<Option<net::ContainerView>> {
+        for (c, m) in sim.client_messages() {
+            server.send(c, m);
+        }
+        let mut last = None;
+        for m in client.poll() {
+            if let ServerMsg::Container(v) = m {
+                last = Some(v);
+            }
+        }
+        last
+    }
+
+    #[test]
+    fn chests_barrels_and_corpses_are_searched() {
+        let (mut sim, mut server, mut client, me) = joined();
+        assert!(sim.world.query_mut::<&Kind>().into_iter().any(|k| k.0 == EntityKind::Barrel), "no barrels by the town houses");
+        // A chest with three things in it, beside the player.
+        let at = sim.world.get::<&Transform>(me).unwrap().pos + DVec3::new(1.5, 0.0, 0.0);
+        let loot: Vec<ItemId> = ["iron_sword", "steel_helm", "firecast"].iter().filter_map(|k| items::find(k)).collect();
+        let e = sim.spawn_entity(EntityKind::Chest, at, Quat::IDENTITY);
+        let _ = sim.world.insert_one(e, Chest { open: false, loot: loot.clone(), quest: None });
+        let id = sim.world.get::<&NetId>(e).unwrap().0;
+        let bag = |sim: &Sim| sim.world.get::<&crate::combat::Fighter>(me).unwrap().bag.clone();
+        let before = bag(&sim).len();
+        client.send(ClientMsg::Interact { entity: id });
+        pump(&mut sim, &mut server);
+        let view = last_container(&mut sim, &mut client, &mut server).flatten().expect("the chest opened");
+        assert_eq!(view.items, loot);
+        assert!(sim.world.get::<&Chest>(e).unwrap().open);
+        // Take the helm, then leave the first thing in the pack, then take everything.
+        client.send(ClientMsg::Take { index: 1 });
+        pump(&mut sim, &mut server);
+        assert_eq!(bag(&sim).len(), before + 1);
+        assert_eq!(last_container(&mut sim, &mut client, &mut server).flatten().unwrap().items, vec![loot[0], loot[2]]);
+        let first = bag(&sim)[0].unwrap();
+        client.send(ClientMsg::Leave { index: 0 });
+        pump(&mut sim, &mut server);
+        assert_eq!(last_container(&mut sim, &mut client, &mut server).flatten().unwrap().items, vec![loot[0], loot[2], first]);
+        client.send(ClientMsg::TakeAll);
+        pump(&mut sim, &mut server);
+        assert!(sim.world.get::<&Chest>(e).unwrap().loot.is_empty());
+        assert_eq!(bag(&sim).len(), before + 3);
+        // Walking off closes it.
+        client.send(ClientMsg::PlayerState { pos: at + DVec3::new(30.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, roll: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
+        pump(&mut sim, &mut server);
+        sim.step();
+        assert_eq!(last_container(&mut sim, &mut client, &mut server), Some(None));
+
+        // Beasts leave nothing; a dragon leaves a hoard; a corpse with something on it can be searched.
+        let mut rng = worldgen::rng::Rng::new(1);
+        assert!(crate::loot::corpse_loot(net::CreatureKind::Wolf, 0, &mut rng).is_empty());
+        assert_eq!(crate::loot::corpse_loot(net::CreatureKind::Dragon(net::Breed::Ruby), 0, &mut rng).len(), 4);
+        let here = at + DVec3::new(30.0, 0.0, 2.0);
+        sim.spawn_creature(crate::ai::Spawn::new(net::CreatureKind::Fighter(net::Race::Orc, net::Class::Warrior), here, 0.0));
+        let orc = sim.world.query_mut::<(hecs::Entity, &crate::ai::Creature)>().into_iter().find(|(_, c)| c.spawn.pos == here).map(|(e, _)| e).unwrap();
+        {
+            let mut c = sim.world.get::<&mut crate::ai::Creature>(orc).unwrap();
+            c.dead = Some(0.0);
+            c.loot = vec![loot[0]];
+        }
+        let oid = sim.world.get::<&NetId>(orc).unwrap().0;
+        assert!(sim.snapshot().entities.iter().find(|e| e.id == oid).unwrap().state & net::FLAG_LOOT != 0);
+        client.send(ClientMsg::Interact { entity: oid });
+        pump(&mut sim, &mut server);
+        let view = last_container(&mut sim, &mut client, &mut server).flatten().expect("the corpse opened");
+        assert_eq!(view.name, "Orc Warrior");
+        client.send(ClientMsg::TakeAll);
+        pump(&mut sim, &mut server);
+        assert!(sim.world.get::<&crate::ai::Creature>(orc).unwrap().loot.is_empty());
     }
 
     #[test]

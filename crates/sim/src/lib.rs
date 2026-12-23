@@ -13,6 +13,7 @@ pub mod physics;
 pub mod flight;
 pub mod forms;
 pub mod steeds;
+mod loot;
 pub mod stats;
 mod world;
 

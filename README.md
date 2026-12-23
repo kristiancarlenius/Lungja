@@ -84,7 +84,8 @@ Edit these to change what worlds contain; no code changes needed. `cargo test -p
 | Left mouse | Use the item in your left hand (block with a shield, cast, attack) |
 | Right mouse | Use the item in your right hand |
 | Mouse wheel or 1-6 | Switch between the six weapon sets |
-| Tab | Inventory: drag armor onto the body, weapons into the left or right hand of a weapon set; double click for a quick equip |
+| Tab | Inventory: a list of everything you carry (tabs for weapons, armor and magic). Click a weapon or spell to put it in the right hand of the set in use, right click for the left hand, click again to put it away; click armor to wear it, or a worn piece to take it off. Under the list, the six weapon sets: click one to use it, right click a hand to empty it |
+| E on a chest, barrel or corpse | Search it: what is in it beside your pack; click to take or to leave something, R takes all, E or Esc closes |
 | E | Use (open and close doors), talk to a person (type and press Enter to speak, Esc to leave), ride a horse or donkey or drive a coach; E again gets off |
 | F | Toggle flying (Space/Ctrl up and down, scroll for speed) |
 | F5 | Save the world (it also saves on quit and every 5 minutes) |
@@ -119,7 +120,7 @@ Weapons, shields, spells and armor are defined in `data/items.ron`. Item ids are
 - Creature models (`tools/blender/creatures/build_creature.py`, `build_all.sh`) and first person arms (`tools/blender/build_arms.py`) are built with the same Blender; credits in `assets/models/creatures/CREDITS.txt` (the rat is Poly Haven's CC0 Street Rat, the pixie a MakeHuman CC0 person from `tools/blender/people/pixie_body.json`).
 - People and weapon models are built with Blender 4.5 and MPFB2 from `tools/blender/` (see the script docstrings); credits are in `assets/models/people/CREDITS.txt` and `assets/models/weapons/CREDITS.txt` (the four historical swords are CC-BY 3.0, "Swords by Clint Bellanger", which the game's credits must name).
 - `LUNGJA_TEXTURES=0|1|2` overrides the Surfaces setting (painted, photo textures, pixel art; photo is the default). The photos are CC0 from Poly Haven and ambientCG, listed in `assets/textures/CREDITS.txt`; which material uses which is in `crates/game/src/textures.rs`.
-- `LUNGJA_GALLERY=inventory` with `LUNGJA_CAPTURE` captures the equipment screen as a new character sees it and after a few drags.
+- `LUNGJA_GALLERY=inventory` with `LUNGJA_CAPTURE` captures the equipment screen as a new character sees it and after a few changes, the character page, then searching a barrel in town and a chest (before and after taking all).
 - `LUNGJA_GALLERY=seams` with `LUNGJA_CAPTURE` checks where built things meet the ground: streets and footpaths, the plaza, the town wall's walkway, the gate, the bridge, the town from afar, an elven city, an orc camp and a goblin cove.
 - `LUNGJA_PERF=1` with `LUNGJA_CAPTURE` measures frame rate and draw counts in the town, a forest, by a river and on a mountain, with culling off and on, and writes them to the log (lines starting with PERF).
 - `LUNGJA_GALLERY=spells` with `LUNGJA_CAPTURE` and `LUNGJA_ALL_ITEMS=1` casts each spell on open ground at noon and captures it: a fireball in flight and bursting, Fire Cast, an ice cone, stones, a Meteor aimed, falling and bursting, Windpush, Healing Circle, Ward with its line on the HUD, and the sneaking eye while crouched.
