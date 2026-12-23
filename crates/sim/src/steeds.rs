@@ -83,10 +83,14 @@ impl Sim {
                         }
                     }
                 }
-                let gate = town.roads.iter().filter(|r| !r.paved).flat_map(|r| [(r.a, r.b), (r.b, r.a)]).find(|(a, _)| (a.distance(town.center) - (town.wall_radius + 14.0)).abs() < 10.0);
+                // The first stretch of road out from the wall: from its end at the wall to its far end.
+                let gate = town.roads.iter().filter(|r| !r.paved).flat_map(|r| [(r.a, r.b), (r.b, r.a)]).find(|(a, b)| {
+                    let (da, db) = (a.distance(town.center), b.distance(town.center));
+                    (da - town.wall_radius).abs() < 4.0 && db > da + 6.0
+                });
                 if let Some((a, b)) = gate {
                     let along = (b - a).normalize_or(DVec2::X);
-                    let p = a + along.perp() * 5.0;
+                    let p = b + along.perp() * 5.0;
                     if clear(p, 3.0) {
                         let yaw = along.x.atan2(along.y) as f32;
                         self.spawn_creature(Spawn::new(CreatureKind::Carriage, self.ground(p.x, p.y), yaw));

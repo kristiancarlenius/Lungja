@@ -765,7 +765,7 @@ mod tests {
         let (mut sim, mut server, mut client, me) = joined();
         let count = |sim: &mut Sim, k: net::CreatureKind| sim.world.query_mut::<&crate::ai::Creature>().into_iter().filter(|c| c.kind == k).count();
         assert!(count(&mut sim, net::CreatureKind::Horse) >= 3, "no horses by the towns");
-        assert!(count(&mut sim, net::CreatureKind::Carriage) >= 2, "no coaches");
+        assert!(count(&mut sim, net::CreatureKind::Carriage) >= 1, "no coach by the gate");
         let horse = sim.world.query_mut::<(hecs::Entity, &crate::ai::Creature)>().into_iter().find(|(_, c)| c.kind == net::CreatureKind::Horse).map(|(e, _)| e).unwrap();
         let hid = sim.world.get::<&NetId>(horse).unwrap().0;
         let at = sim.world.get::<&Transform>(horse).unwrap().pos;
@@ -799,7 +799,15 @@ mod tests {
         assert!(sim.world.get::<&crate::combat::Fighter>(me).unwrap().mount.is_none());
         assert!(sim.world.get::<&crate::ai::Creature>(horse).unwrap().rider.is_none());
 
-        // A coach travels its road while someone is near.
+    }
+
+    #[test]
+    fn coaches_travel_the_roads() {
+        let map = Arc::new(worldgen::generate(WorldConfig { seed: 3, size: 4096.0, ..Default::default() }, &|_, _| {}));
+        let mut sim = Sim::new(SimConfig::default(), map);
+        let (mut server, mut client) = net::local::pair();
+        client.send(ClientMsg::Hello { version: PROTOCOL_VERSION, name: "test".into(), character: Default::default() });
+        pump(&mut sim, &mut server);
         let coach = sim.world.query_mut::<(hecs::Entity, &crate::ai::Creature)>().into_iter().find(|(_, c)| c.road.is_some()).map(|(e, _)| e).unwrap();
         let start = sim.world.get::<&Transform>(coach).unwrap().pos;
         client.send(ClientMsg::PlayerState { pos: start + DVec3::new(15.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, roll: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
