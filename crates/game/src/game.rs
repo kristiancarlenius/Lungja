@@ -48,6 +48,15 @@ struct Target {
     person: bool,
 }
 
+/// What you ride, as the client moves it: its entity and kind, its speed (m/s, negative backing up) and heading.
+#[derive(Clone, Copy)]
+struct Ride {
+    id: u64,
+    kind: CreatureKind,
+    speed: f32,
+    yaw: f32,
+}
+
 /// The weather where the camera is.
 #[derive(Clone, Copy, Default)]
 struct Sky {
@@ -113,6 +122,10 @@ struct Session {
     stick: Vec2,
     /// Capture runs fly by these instead (pitch, roll, throttle).
     autopilot: Option<(f32, f32, f32)>,
+    /// Riding a horse or donkey, or driving a coach.
+    ride: Option<Ride>,
+    /// Capture runs ride by these instead (ahead: -1 back, 1 on, 2 gallop; turn -1 to 1).
+    reins: Option<(f32, f32)>,
     effects: crate::effects::Effects,
     dash: Option<(Vec3, f32)>,
     dash_cooldown: f32,
@@ -406,6 +419,8 @@ impl GameApp {
             flight: None,
             stick: Vec2::ZERO,
             autopilot: None,
+            ride: None,
+            reins: None,
             effects: crate::effects::Effects::new(&mut eng.renderer),
             dash: None,
             dash_cooldown: 0.0,
@@ -460,6 +475,14 @@ impl Session {
             self.change_shape(eng, form);
         }
         self.strike = (self.strike - dt).max(0.0);
+        let mount = if self.dead() { None } else { self.status().mount };
+        if mount.map(|m| m.0) != self.ride.map(|r| r.id) {
+            self.change_mount(eng, mount);
+        }
+        if self.ride.is_some() {
+            self.ride_step(eng, dt);
+            return;
+        }
         if self.flight.is_some() {
             self.fly(eng, dt);
             return;
@@ -612,6 +635,109 @@ impl Session {
             self.follow_camera(eng, form, eye_y, dt);
             eng.camera.pos += shake;
         }
+    }
+
+    /// Gets on (the host said so) or off what you ride: onto its back where it stands, or down beside it.
+    fn change_mount(&mut self, eng: &mut Engine, mount: Option<(u64, CreatureKind)>) {
+        match mount {
+            Some((id, kind)) => {
+                let at = self.entities.iter().find(|e| e.id == id).map(|e| (e.pos, e.rot));
+                // Beasts face +z of their turn; the view's yaw looks along -z.
+                let yaw = at.map_or(eng.camera.yaw, |(_, rot)| yaw_toward((rot * Vec3::Z).as_dvec3()));
+                if let Some((p, _)) = at {
+                    self.player.feet = p;
+                }
+                self.player.vel = Vec3::ZERO;
+                self.player.impact = 0.0;
+                self.player.height = sim::steeds::gaits(kind).height;
+                self.crouching = false;
+                eng.camera.yaw = yaw;
+                self.ride = Some(Ride { id, kind, speed: 0.0, yaw });
+            }
+            None => {
+                if let Some(r) = self.ride.take() {
+                    let right = DVec3::new(r.yaw.cos() as f64, 0.0, r.yaw.sin() as f64);
+                    let side = self.player.feet + right * if r.kind == CreatureKind::Carriage { 2.2 } else { 1.3 };
+                    self.player.feet = DVec3::new(side.x, self.colliders.terrain(&self.map, side).max(self.player.feet.y - 2.0) + 0.05, side.z);
+                    self.player.height = self.own_height;
+                    self.player.vel = Vec3::ZERO;
+                    self.player.impact = 0.0;
+                }
+            }
+        }
+    }
+
+    /// Riding: W on (Shift to gallop, tiring you), S to stop and back up, A and D to turn (tighter when slow),
+    /// Space to jump; the mouse looks around, the camera follows behind.
+    fn ride_step(&mut self, eng: &mut Engine, dt: f32) {
+        let Some(mut ride) = self.ride else { return };
+        let busy = self.talker.busy() || self.dead();
+        let input = &eng.input;
+        if eng.mouse_captured() && !busy {
+            let sens = eng.settings.mouse_sensitivity.to_radians();
+            eng.camera.look(input.mouse_delta.x * sens, input.mouse_delta.y * sens);
+        }
+        let g = sim::steeds::gaits(ride.kind);
+        let status = self.status();
+        let (mut ahead, mut turn, mut gallop) = (0.0f32, 0.0f32, false);
+        if !busy {
+            for (key, a, t) in [(KeyCode::KeyW, 1.0, 0.0), (KeyCode::KeyS, -1.0, 0.0), (KeyCode::KeyA, 0.0, -1.0), (KeyCode::KeyD, 0.0, 1.0)] {
+                if input.held(key) {
+                    ahead += a;
+                    turn += t;
+                }
+            }
+            gallop = input.held(KeyCode::ShiftLeft) && ahead > 0.0;
+        }
+        if let Some((a, t)) = self.reins {
+            ahead = a.min(1.0);
+            gallop = a > 1.0;
+            turn = t;
+        }
+        gallop &= status.stamina > 1.0;
+        let target = if ahead > 0.0 {
+            if gallop { g.gallop } else { g.canter }
+        } else if ahead < 0.0 {
+            -1.2
+        } else {
+            0.0
+        };
+        let rate = if target.abs() > ride.speed.abs() { 3.5 } else { 7.0 };
+        ride.speed += (target - ride.speed).clamp(-rate * dt, rate * dt);
+        let fast = (ride.speed.abs() / g.gallop).min(1.0);
+        ride.yaw = (ride.yaw + turn * (g.turn + (g.turn_fast - g.turn) * fast) * dt).rem_euclid(std::f32::consts::TAU);
+        let fwd = Vec3::new(ride.yaw.sin(), 0.0, -ride.yaw.cos());
+        if !busy && g.jump > 0.0 && input.pressed(KeyCode::Space) && self.player.on_ground {
+            self.player.vel.y = g.jump;
+            self.player.on_ground = false;
+        }
+        let before = self.player.feet;
+        self.player.update(&self.map, &self.colliders, &[], &MoveInput { wish: fwd * ride.speed, jump: false }, dt);
+        // Against a wall or a slope too steep, it slows to a stand.
+        let went = (self.player.feet - before).with_y(0.0).length() as f32 / dt.max(1e-4);
+        if ride.speed.abs() > 2.0 && went < ride.speed.abs() * 0.3 {
+            ride.speed *= (1.0 - 4.0 * dt).max(0.0);
+        }
+        self.sprinting = gallop && ride.speed > g.canter;
+        let impact = std::mem::take(&mut self.player.impact);
+        if impact > 12.0 && self.time > 2.0 {
+            self.client.send(ClientMsg::Fall { speed: impact });
+            self.shake = self.shake.max(((impact - 12.0) / 30.0).min(0.4));
+        }
+        self.ride = Some(ride);
+        // The camera, behind and above, orbiting with the mouse.
+        self.shake = (self.shake - dt).max(0.0);
+        eng.camera.roll = 0.0;
+        let pivot = self.player.feet + DVec3::Y * (g.height * 0.85);
+        let back = -eng.camera.forward().as_dvec3();
+        let follow = g.follow as f64;
+        let dist = match self.colliders.trace(&self.map, pivot, pivot + back * follow, 0.2) {
+            Some(t) => (follow * t - 0.3).max(0.6),
+            None => follow,
+        };
+        let mut cam = pivot + back * dist;
+        cam.y = cam.y.max(self.colliders.terrain(&self.map, cam) + 0.4);
+        eng.camera.pos = cam;
     }
 
     /// Takes on the body of a new form (or your own): its height; a bird in the air lands its momentum on you.
@@ -807,6 +933,14 @@ impl Session {
                     let p = self.map.society.npc(worldgen::society::NpcId(n));
                     (e.pos + DVec3::Y * 1.0, format!("Talk to {}", p.display_name()), 0.6)
                 }
+                EntityKind::Creature(kind) if sim::steeds::is_steed(kind) && e.state & (net::FLAG_RIDDEN | FLAG_DEAD) == 0 && self.ride.is_none() && self.shape.is_none() => {
+                    let (label, height, radius) = match kind {
+                        CreatureKind::Horse => ("Ride horse", 1.3, 1.0),
+                        CreatureKind::Donkey => ("Ride donkey", 1.0, 0.8),
+                        _ => ("Drive coach", 1.3, 1.4),
+                    };
+                    (e.pos + DVec3::Y * height, label.to_string(), radius)
+                }
                 _ => continue,
             };
             let to = center - eye;
@@ -902,6 +1036,46 @@ impl Session {
             }
             Step::Pitch(pitch) => eng.camera.pitch = pitch,
             Step::Autopilot(a) => self.autopilot = a,
+            Step::Reins(r) => self.reins = r,
+            Step::Dismount => self.client.send(ClientMsg::Dismount),
+            Step::NearSteed(kind, mount) => {
+                let me = self.player.feet;
+                let near = self.entities.iter().filter(|e| e.kind == EntityKind::Creature(kind) && e.state & net::FLAG_RIDDEN == 0).min_by(|a, b| a.pos.distance(me).total_cmp(&b.pos.distance(me))).map(|e| (e.id, e.pos, e.rot));
+                match near {
+                    Some((id, pos, rot)) => {
+                        // Beside it, looking at it.
+                        let side = pos + (rot * Vec3::X).as_dvec3() * 3.5;
+                        let feet = DVec3::new(side.x, self.map.height_at(side.x, side.z) as f64, side.z);
+                        self.look_from(eng, feet, yaw_toward(pos - feet), -0.1);
+                        self.client.send(ClientMsg::PlayerState { pos: self.player.feet, yaw: eng.camera.yaw, pitch: 0.0, roll: 0.0, sprint: false, crouch: false, view_tick: self.client.render_tick() });
+                        if mount {
+                            self.client.send(ClientMsg::Interact { entity: id });
+                        }
+                    }
+                    None => log::warn!("no free {} near", kind.name()),
+                }
+            }
+            Step::RoadStart => {
+                if let Some(&k) = sim::steeds::coach_roads(&self.map).first() {
+                    let r = &self.map.roads.routes[k];
+                    let (a, b) = (r.points[0], r.points[2.min(r.points.len() - 1)]);
+                    let p = b + (b - a).normalize_or(worldgen::glam::DVec2::X).perp() * 12.0;
+                    let feet = DVec3::new(p.x, self.map.height_at(p.x, p.y) as f64, p.y);
+                    self.look_from(eng, feet, yaw_toward(DVec3::new(a.x - p.x, 0.0, a.y - p.y)), -0.05);
+                }
+            }
+            Step::WatchCoach => {
+                let me = self.player.feet;
+                let coach = self.entities.iter().filter(|e| e.kind == EntityKind::Creature(CreatureKind::Carriage) && e.state & net::FLAG_RIDDEN != 0).min_by(|a, b| a.pos.distance(me).total_cmp(&b.pos.distance(me))).map(|e| (e.pos, e.rot));
+                match coach {
+                    Some((pos, rot)) => {
+                        let side = pos + (rot * Vec3::new(9.0, 0.0, 4.0)).as_dvec3();
+                        let feet = DVec3::new(side.x, self.map.height_at(side.x, side.z) as f64, side.z);
+                        self.look_from(eng, feet, yaw_toward(pos - (rot * Vec3::Z).as_dvec3() * 1.5 - feet), -0.08);
+                    }
+                    None => log::warn!("no coach on the road near"),
+                }
+            }
             Step::Unshift => self.client.send(ClientMsg::Unshift),
             Step::Crouch(on) => self.crouching = on,
             Step::Journal(open) => self.journal.open = open,
@@ -927,6 +1101,10 @@ impl Session {
     }
 
     fn combat_input(&mut self, eng: &mut Engine, was_captured: bool) {
+        if self.ride.is_some() {
+            // Both hands on the reins.
+            return;
+        }
         let status = self.status();
         if !was_captured || self.dead() || self.show_inventory || self.show_map || self.journal.open || self.talker.busy() {
             return;
@@ -1136,7 +1314,9 @@ impl Session {
         self.update_weather(eng.camera.pos, dt);
         self.find_targets(eng);
         let busy = self.talker.busy();
-        if eng.input.pressed(KeyCode::KeyE)
+        if self.ride.is_some() && eng.input.pressed(KeyCode::KeyE) && !busy {
+            self.client.send(ClientMsg::Dismount);
+        } else if eng.input.pressed(KeyCode::KeyE)
             && !busy
             && let Some(t) = &self.target
         {
@@ -1188,6 +1368,7 @@ impl Session {
             // An animal faces its body's way (and strikes there); a flying bird sends its whole attitude, and
             // beating its wings hard tires it like sprinting.
             let ((yaw, pitch, roll), sprint) = match (self.shape, &self.flight) {
+                _ if let Some(r) = &self.ride => ((r.yaw, 0.0, 0.0), self.sprinting),
                 (_, Some(f)) => (f.angles(), f.throttle > 0.55),
                 (Some(net::Form::Bird), None) => ((self.body_yaw, 0.0, 0.0), false),
                 (Some(_), None) => ((self.body_yaw, cam.pitch, 0.0), self.sprinting),
@@ -1207,6 +1388,15 @@ impl Session {
         let mut dynamic: Vec<PointLight> = Vec::new();
         let me = self.client.player_id();
         self.creatures.begin(dt);
+        if let Some(r) = self.ride
+            && !self.dead()
+        {
+            let moving = if r.speed.abs() > 0.2 { net::FLAG_MOVING } else { 0 };
+            let e = RenderEntity { id: r.id, kind: EntityKind::Creature(r.kind), pos: self.player.feet, rot: Quat::from_rotation_y(std::f32::consts::PI - r.yaw), state: net::FLAG_RIDDEN | moving, hp: 255, level: 0 };
+            let light = self.light_at(e.pos);
+            let race = self.race.clone();
+            self.creatures.draw_steed(&mut eng.renderer, &camera, &e, r.kind, dt, light, Some(&race));
+        }
         if let (Some(form), Some(id)) = (self.shape, me)
             && !self.dead()
         {
@@ -1223,7 +1413,7 @@ impl Session {
             self.creatures.draw_form(&mut eng.renderer, &camera, &e, form, dt, light);
         }
         for e in &self.entities {
-            if Some(e.id) == me {
+            if Some(e.id) == me || self.ride.is_some_and(|r| r.id == e.id) || (e.kind == EntityKind::Player && net::mount_of(e.state).is_some()) {
                 continue;
             }
             match e.kind {
@@ -1295,7 +1485,7 @@ impl Session {
         // Spells being held: the jet of a Fire Cast from the hand, the ring where a Meteor will fall.
         let status = self.status();
         let mut aim = None;
-        if !self.dead() && !self.player.flying && self.shape.is_none() {
+        if !self.dead() && !self.player.flying && self.shape.is_none() && self.ride.is_none() {
             match self.view.held_spell() {
                 Some((hand, spell @ (sim::items::Spell::FireCast | sim::items::Spell::HealOther))) if status.mana > 0.0 => {
                     let heal = spell == sim::items::Spell::HealOther;
@@ -1315,7 +1505,7 @@ impl Session {
         self.effects.aim(aim);
         self.effects.update(dt);
         dynamic.extend(self.effects.draw(&mut eng.renderer, &camera, self.time));
-        if !self.dead() && !self.player.flying && self.talker.convo.is_none() && self.shape.is_none() {
+        if !self.dead() && !self.player.flying && self.talker.convo.is_none() && self.shape.is_none() && self.ride.is_none() {
             dynamic.extend(self.view.draw(&mut eng.renderer, &camera, self.view_bob()));
         }
         if let Some(g) = &self.gallery {
@@ -1330,8 +1520,13 @@ impl Session {
 
     fn hud(&mut self, ctx: &egui::Context, eng: &mut Engine) {
         let status = self.status();
-        if self.flight.is_none() {
+        if self.flight.is_none() && self.ride.is_none() {
             hud::crosshair(ctx, self.view.bow_draw(), &self.marker);
+        }
+        if let Some(r) = self.ride
+            && !status.dead
+        {
+            hud::riding(ctx, r.kind, r.speed);
         }
         hud::hurt(ctx, status.hurt);
         if let Some(form) = self.shape

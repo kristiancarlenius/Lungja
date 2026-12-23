@@ -21,6 +21,21 @@ pub fn is_steed(kind: CreatureKind) -> bool {
     matches!(kind, CreatureKind::Horse | CreatureKind::Donkey | CreatureKind::Carriage)
 }
 
+/// The roads coaches travel (indices into `WorldMap::roads.routes`): the six longest between towns. Each coach
+/// starts at the road's first point.
+pub fn coach_roads(map: &worldgen::WorldMap) -> Vec<usize> {
+    let mut roads: Vec<(usize, f64)> = map
+        .roads
+        .routes
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.kind == worldgen::roads::RouteKind::Road && r.points.len() > 2)
+        .map(|(k, r)| (k, r.points.windows(2).map(|w| w[0].distance(w[1])).sum()))
+        .collect();
+    roads.sort_by(|a, b| b.1.total_cmp(&a.1));
+    roads.into_iter().take(6).map(|(k, _)| k).collect()
+}
+
 /// How a mount moves under its rider.
 #[derive(Clone, Copy, Debug)]
 pub struct Gaits {
@@ -106,17 +121,10 @@ impl Sim {
                 }
             }
         }
-        // Coaches on the longest roads, starting at one end.
-        let mut roads: Vec<(usize, f64)> = map
-            .roads
-            .routes
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.kind == worldgen::roads::RouteKind::Road && r.points.len() > 2)
-            .map(|(k, r)| (k, r.points.windows(2).map(|w| w[0].distance(w[1])).sum()))
-            .collect();
-        roads.sort_by(|a, b| b.1.total_cmp(&a.1));
-        for &(k, _) in roads.iter().take(6) {
+        let gates = self.world.query_mut::<&Creature>().into_iter().filter(|c| c.kind == CreatureKind::Carriage).count();
+        let walled = map.settlements.iter().filter(|t| t.wall_radius > 0.0).count();
+        log::info!("{gates} coaches by the gates of {walled} walled towns");
+        for k in coach_roads(&map) {
             let r = &map.roads.routes[k];
             let (p, q) = (r.points[0], r.points[1]);
             let yaw = (q - p).x.atan2((q - p).y) as f32;

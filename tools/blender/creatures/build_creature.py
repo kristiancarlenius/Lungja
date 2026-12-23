@@ -578,8 +578,12 @@ def equine(donkey=False):
         b.limb([(s * 0.19, 1.05, 0.62), (s * 0.19, 0.62, 0.63), (s * 0.19, 0.25, 0.63), (s * 0.19, 0.1, 0.66)], [0.075, 0.05, 0.04, 0.045])
         # Back leg: gaskin back to the hock, then the cannon down.
         b.limb([(s * 0.19, 1.0, -0.62), (s * 0.19, 0.68, -0.72), (s * 0.19, 0.5, -0.74), (s * 0.19, 0.25, -0.68), (s * 0.19, 0.1, -0.64)], [0.09, 0.06, 0.05, 0.04, 0.045])
-    if donkey:
-        b.limb([(0, 1.45, -0.86), (0, 1.43, -1.1), (0, 1.41, -1.4)], [0.03, 0.025, 0.02])
+    # The tail, straight back in the rest pose along its bones (the puppet lets it hang): the dock and a long fall
+    # of hair for the horse, a thin switch for the donkey (its tuft is added below).
+    t0 = EQUINE["tail"]
+    seg = EQUINE["tail_seg"]
+    pts = [(0, t0[1], t0[2] + 0.06)] + [(0, t0[1] - 0.01 * k, t0[2] - seg * k) for k in range(1, 4)]
+    b.limb(pts, [0.03, 0.025, 0.022, 0.02] if donkey else [0.07, 0.085, 0.09, 0.06])
     body = b.mesh(voxel=0.02, tris=18000)
     if donkey:
         coat_c, dark, pale = srgb(0x7c7166), srgb(0x3e3630), srgb(0xd8d0c4)
@@ -598,8 +602,12 @@ def equine(donkey=False):
                 c = list(pale)
             if abs(x) < 0.05 and n[1] > 0.6 and z < 0.6:
                 c = [ci * 0.45 for ci in c]
+            if z < -0.95:
+                c = list(dark)
         else:
-            # Black points: lower legs, muzzle.
+            # Black points: lower legs, muzzle; black mane and tail.
+            if z < -0.9:
+                c = list(dark)
             if y < 0.55:
                 c = list(dark)
             if z > muzzle[2] - 0.12:
@@ -643,13 +651,11 @@ def equine(donkey=False):
         solid(lock, hair)
         parts.append(lock)
     # Tail: straight back in the rest pose (the puppet lets it hang); a long switch for the horse, a tuft for the donkey.
-    t = L["tail"]
-    for i in range(3):
-        a = (0, t[1], t[2] - i * L["tail_seg"] - 0.11)
-        r = (0.075, 0.08, 0.13) if not donkey else ((0.03, 0.03, 0.11) if i < 2 else (0.06, 0.06, 0.12))
-        tail = piece(f"tail{i}", sphere(1.0, 8, 6), a, r, bone=f"tail_{i}")
-        solid(tail, hair)
-        parts.append(tail)
+    if donkey:
+        t = L["tail"]
+        tuft = piece("tuft", sphere(1.0, 8, 6), (0, t[1] - 0.03, t[2] - 3 * L["tail_seg"] + 0.04), (0.055, 0.055, 0.11), bone="tail_2")
+        solid(tuft, hair)
+        parts.append(tuft)
     spine = [((0, 1.3, -0.85), (0, 1.35, 0.6))]
     head = [((0, 1.5, 0.72), top), (top, muzzle)]
     jawseg = [((0, muzzle[1] - 0.05, muzzle[2] - 0.2), (0, muzzle[1] - 0.06, muzzle[2]))]

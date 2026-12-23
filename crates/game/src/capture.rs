@@ -70,6 +70,15 @@ pub enum Step {
     Unshift,
     /// Turn the view by this much (radians), keeping the pitch.
     Turn(f32),
+    /// Ride by these (ahead: -1 back, 1 on, 2 gallop; turn -1 to 1) instead of the keys; None hands them back.
+    Reins(Option<(f32, f32)>),
+    Dismount,
+    /// Stand beside the nearest free one of these, looking at it; with `true`, get on it.
+    NearSteed(net::CreatureKind, bool),
+    /// Stand by the road, watching the nearest coach that travels it.
+    WatchCoach,
+    /// Stand by the start of the longest coach road (where its coach sets off).
+    RoadStart,
     /// Continue the newest save, as the main menu's Continue does.
     LoadLatest,
     Journal(bool),
@@ -104,6 +113,8 @@ impl Script {
                 perf_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("weather") {
                 weather_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("riding") {
+                riding_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("druid") {
                 druid_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("spells") {
@@ -272,6 +283,24 @@ fn spell_steps() -> Vec<Step> {
     cast(&mut v, "ward");
     v.extend([Press(r), Wait(0.06), Release(r), Wait(0.3), Shot("m_ward"), Wait(1.0), Pitch(-0.05), Wait(0.5), Shot("m_ward_hud")]);
     v.extend([Pitch(-0.05), Crouch(true), Wait(1.0), Shot("m_crouched"), Crouch(false), Quit]);
+    v
+}
+
+/// Horses, donkeys and coaches at noon: the horses grazing by a town's fields, riding one (canter, gallop, a turn,
+/// getting off), the coach by the gate and driving it, a donkey at a hamlet and riding it, and a coach on its road.
+fn riding_steps() -> Vec<Step> {
+    use crate::gallery::{CountrySpot, Spot};
+    use net::CreatureKind as K;
+    use Step::*;
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(3.0), Time(0.45), Sky(Some(worldgen::weather::Sky::Sunny))];
+    v.extend([Spot(Spot::Country(CountrySpot::Farms)), Wait(3.0), NearSteed(K::Horse, false), Wait(1.0), Shot("r_horses")]);
+    v.extend([NearSteed(K::Horse, true), Wait(1.0), Pitch(-0.2), Wait(0.5), Shot("r_mounted")]);
+    v.extend([Reins(Some((1.0, 0.0))), Wait(3.0), Shot("r_canter"), Reins(Some((2.0, 0.0))), Wait(3.0), Shot("r_gallop"), Reins(Some((2.0, 1.0))), Wait(1.0), Shot("r_turn")]);
+    v.extend([Reins(Some((0.0, 0.0))), Wait(3.0), Reins(None), Dismount, Wait(1.5), Shot("r_dismounted")]);
+    v.extend([Spot(Spot::Gate), Wait(3.0), NearSteed(K::Carriage, false), Wait(1.0), Shot("r_coach"), NearSteed(K::Carriage, true), Wait(1.0), Pitch(-0.15)]);
+    v.extend([Reins(Some((1.0, 0.0))), Wait(4.0), Shot("r_driving"), Reins(Some((1.0, 0.6))), Wait(2.0), Shot("r_driving_turn"), Reins(None), Dismount, Wait(1.0)]);
+    v.extend([Spot(Spot::Country(CountrySpot::Hamlet)), Wait(3.0), NearSteed(K::Donkey, false), Wait(1.0), Shot("r_donkey"), NearSteed(K::Donkey, true), Wait(1.0), Reins(Some((1.0, 0.3))), Wait(2.5), Shot("r_donkey_ride"), Reins(None), Dismount]);
+    v.extend([RoadStart, Wait(12.0), WatchCoach, Wait(1.5), Shot("r_coach_road"), Quit]);
     v
 }
 

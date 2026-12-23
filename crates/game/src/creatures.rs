@@ -15,6 +15,11 @@ use crate::viewmodel;
 
 const BONE: u32 = 0xd8cfb4;
 const BONE_DARK: u32 = 0xa89f88;
+/// The clip riders and coachmen sit in, and where its seat is from the model's feet (for a 1.8 m person): this
+/// high, and this far back.
+const RIDE_CLIP: &str = "Sit_Chair_Idle";
+const SEAT_HIPS: f32 = 0.82;
+const SEAT_BACK: f32 = 0.5;
 
 fn cube(m: &mut MeshData, center: Vec3, half: Vec3, color: u32) {
     m.append(&MeshData::cuboid(half, rgb(color)).translated(center));
@@ -462,6 +467,36 @@ impl Creatures {
     }
 
     /// Draws another player as an adventurer.
+    /// A horse, donkey or coach, and whoever rides or drives it, sitting: `rider` is their race, if anyone.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_steed(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32, light: Option<f32>, rider: Option<&str>) {
+        self.beasts.draw(r, camera, e, kind, dt, light);
+        let Some(race) = rider else { return };
+        if e.state & FLAG_DEAD != 0 {
+            return;
+        }
+        let (seat, rot) = if kind == CreatureKind::Carriage {
+            match self.beasts.coach_seat(e.id) {
+                Some(s) => s,
+                None => return,
+            }
+        } else {
+            let g = sim::steeds::gaits(kind);
+            (e.pos + (e.rot * Vec3::new(0.0, g.seat, g.seat_forward)).as_dvec3(), e.rot)
+        };
+        let coachman = kind == CreatureKind::Carriage;
+        let Some(model) = self.library.person(race, false, if coachman { "common" } else { "warrior" }) else { return };
+        let key = e.id ^ (3 << 60);
+        let a = self.actors.entry(key).or_insert_with(|| Actor { anim: Animator::new(RIDE_CLIP), last: None, flags: 0, seen: true });
+        a.seen = true;
+        a.anim.play(RIDE_CLIP, true, 1.0, false);
+        a.anim.advance(dt);
+        // Hips on the seat; people face -z, beasts +z.
+        let feet = seat + (rot * Vec3::new(0.0, -SEAT_HIPS, -SEAT_BACK)).as_dvec3();
+        let anim = &self.actors[&key].anim;
+        self.library.draw(r, camera, &model, anim, feet, rot * Quat::from_rotation_y(std::f32::consts::PI), 1.8, Vec4::ONE, &[], light);
+    }
+
     /// A player in an animal's form (another player, or you seen from behind): drawn as that animal. Players face
     /// along -Z of their rotation, beasts along +Z.
     pub fn draw_form(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, form: net::Form, dt: f32, light: Option<f32>) {
@@ -540,6 +575,12 @@ impl Creatures {
     /// fall back to simple shapes).
     pub fn draw(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32, light: Option<f32>) -> bool {
         if self.draw_brute(r, camera, e, kind, dt, light) {
+            return true;
+        }
+        if sim::steeds::is_steed(kind) {
+            // Whoever rides it: another player (drawn here, not on their own), or a coach's coachman.
+            let rider = (e.state & net::FLAG_RIDDEN != 0).then_some("human");
+            self.draw_steed(r, camera, e, kind, dt, light, rider);
             return true;
         }
         if Beasts::handles(kind) {

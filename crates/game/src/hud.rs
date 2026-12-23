@@ -536,6 +536,35 @@ pub fn sneak_eye(ctx: &egui::Context, seen: bool) {
     theme::shadowed(&p, c + Vec2::new(0.0, 18.0), Align2::CENTER_TOP, if seen { "Seen" } else { "Hidden" }, theme::heading_font(15.0), if seen { Color32::from_rgb(240, 120, 100) } else { LIGHT });
 }
 
+/// What you ride, its pace and the controls, under the compass.
+pub fn riding(ctx: &egui::Context, kind: net::CreatureKind, speed: f32) {
+    let p = painter(ctx, "riding");
+    let r = ctx.content_rect();
+    let k = hud_scale(ctx);
+    let g = sim::steeds::gaits(kind);
+    let pace = if speed < -0.2 {
+        "backing"
+    } else if speed < 0.3 {
+        "standing"
+    } else if speed < g.walk + 0.4 {
+        "walking"
+    } else if speed < g.canter * 0.7 {
+        "trotting"
+    } else if speed <= g.canter + 0.3 {
+        "cantering"
+    } else {
+        "galloping"
+    };
+    let what = match kind {
+        net::CreatureKind::Carriage => "Coach",
+        _ => kind.name(),
+    };
+    let top = Pos2::new(r.center().x, 112.0);
+    theme::shadowed(&p, top, Align2::CENTER_TOP, format!("{what}, {pace}"), theme::heading_font(20.0 * k), LIGHT);
+    let hint = if g.jump > 0.0 { "W: on   Shift: gallop   S: stop   A/D: turn   Space: jump   E: get off" } else { "W: on   Shift: hurry   S: stop   A/D: turn   E: get down" };
+    theme::shadowed(&p, top + Vec2::new(0.0, 24.0 * k), Align2::CENTER_TOP, hint, theme::heading_font(13.0 * k), theme::PARCHMENT);
+}
+
 /// The flight instruments of Bird Form.
 pub struct Instruments {
     pub gauges: sim::flight::Gauges,

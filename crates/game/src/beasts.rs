@@ -18,6 +18,8 @@ use crate::props::{ball, limb, lumpy, place};
 
 const PI: f32 = std::f32::consts::PI;
 const BURROW_DEPTH: f64 = 4.5;
+/// A coach's horse (drawn by `Beasts` itself): harnessed, not saddled.
+const HARNESSED: u16 = 1 << 15;
 
 fn rx(a: f32) -> Quat {
     Quat::from_rotation_x(a)
@@ -42,6 +44,8 @@ enum Snout {
     Wolf,
     Bear,
     Rat,
+    /// Horses and donkeys: the head part is the whole neck and head, turning at the withers (so it can graze).
+    Horse,
 }
 
 #[derive(Clone, Copy)]
@@ -138,6 +142,30 @@ fn quad_look(kind: CreatureKind) -> QuadLook {
                 stride: 0.8,
             }
         }
+        CreatureKind::Horse | CreatureKind::Donkey => {
+            // The same pivots as the models' rig (tools/blender/creatures, EQUINE); the donkey is drawn smaller.
+            let donkey = kind == CreatureKind::Donkey;
+            QuadLook {
+                fur: if donkey { 0x7c7166 } else { 0x6e4226 },
+                dark: if donkey { 0x3e3630 } else { 0x1e1612 },
+                light: if donkey { 0xd8d0c4 } else { 0xb08a68 },
+                eyes: 0x100c0a,
+                snout: Snout::Horse,
+                shoulder: Vec3::new(0.2, 1.2, 0.62),
+                hip: Vec3::new(0.2, 1.2, -0.62),
+                thigh: 0.6,
+                shin: 0.6,
+                leg_r: 0.06,
+                neck: Vec3::new(0.0, 1.45, 0.72),
+                head: 1.0,
+                tail: Vec3::new(0.0, 1.45, -0.92),
+                tail_seg: 0.22,
+                tail_n: 3,
+                tail_r: 0.08,
+                body: [(Vec3::new(0.0, 1.3, 0.48), Vec3::new(0.27, 0.35, 0.3)), (Vec3::new(0.0, 1.3, 0.0), Vec3::new(0.29, 0.32, 0.6)), (Vec3::new(0.0, 1.38, -0.52), Vec3::new(0.29, 0.3, 0.3))],
+                stride: 3.0,
+            }
+        }
         _ => wolf,
     }
 }
@@ -152,6 +180,8 @@ struct Quad {
     back_thigh: MeshId,
     back_shin: MeshId,
     tail: MeshId,
+    /// Horses and donkeys wear a saddle.
+    saddle: Option<MeshId>,
 }
 
 fn quad(r: &mut Renderer, kind: CreatureKind) -> Quad {
@@ -167,7 +197,7 @@ fn quad(r: &mut Renderer, kind: CreatureKind) -> Quad {
     match l.snout {
         Snout::Wolf => put_blob(&mut torso, l.neck + Vec3::new(0.0, -0.05, -0.1), Vec3::new(0.22, 0.24, 0.2), l.light, 9, mat::FUR),
         Snout::Bear => put_blob(&mut torso, l.body[0].0 + Vec3::new(0.0, 0.32, -0.1), Vec3::new(0.36, 0.24, 0.36), l.fur, 9, mat::FUR),
-        Snout::Rat => {}
+        Snout::Rat | Snout::Horse => {}
     }
     // Head, at its pivot, facing +z.
     let mut head = MeshData::default();
@@ -199,6 +229,21 @@ fn quad(r: &mut Renderer, kind: CreatureKind) -> Quad {
             for x in [-0.04f32, 0.04] {
                 place(&mut jaw, MeshData::frustum(3, 0.014 * s, 0.0, 0.05 * s, rgb(0xf0ead8)), mat::BONE, Quat::IDENTITY, Vec3::new(x, 0.02, 0.18) * s);
             }
+        }
+        Snout::Horse => {
+            // Neck from the withers up to the poll, then the long head down to the muzzle.
+            limb(&mut head, Vec3::ZERO, Vec3::new(0.0, 0.6, 0.42), 0.19, 0.12, 7, rgb(l.fur), mat::FUR);
+            limb(&mut head, Vec3::new(0.0, 0.6, 0.42), Vec3::new(0.0, 0.32, 0.9), 0.1, 0.08, 7, rgb(l.fur), mat::FUR);
+            put_blob(&mut head, Vec3::new(0.0, 0.33, 0.9), Vec3::new(0.08, 0.08, 0.09), l.dark, 12, mat::FUR);
+            for k in 0..6 {
+                let t = k as f32 / 5.0;
+                put_blob(&mut head, Vec3::new(0.0, 0.12 + 0.5 * t, -0.08 + 0.42 * t), Vec3::new(0.04, 0.07, 0.07), l.dark, 13 + k as u64, mat::FUR);
+            }
+            for x in [-0.05f32, 0.05] {
+                place(&mut head, MeshData::frustum(4, 0.03, 0.0, 0.14, rgb(l.fur)), mat::FUR, Quat::from_rotation_z(-x.signum() * 0.3), Vec3::new(x, 0.66, 0.4));
+                eye(&mut head, Vec3::new(x * 1.5, 0.55, 0.55), 0.02, l.eyes);
+            }
+            place(&mut jaw, MeshData::cuboid(Vec3::new(0.05, 0.03, 0.08), rgb(l.fur)), mat::FUR, Quat::IDENTITY, Vec3::ZERO);
         }
         Snout::Rat => {
             put_blob(&mut head, Vec3::new(0.0, 0.03, 0.08) * s, Vec3::new(0.12, 0.11, 0.14) * s, l.fur, 11, mat::FUR);
@@ -235,6 +280,7 @@ fn quad(r: &mut Renderer, kind: CreatureKind) -> Quad {
         Snout::Wolf => put_blob(&mut tail, Vec3::new(0.0, 0.0, -l.tail_seg * 0.6), Vec3::new(l.tail_r, l.tail_r, l.tail_seg * 0.75), l.fur, 31, mat::FUR),
         Snout::Bear => put_blob(&mut tail, Vec3::new(0.0, 0.0, -0.05), Vec3::splat(l.tail_r), l.fur, 31, mat::FUR),
         Snout::Rat => limb(&mut tail, Vec3::ZERO, Vec3::new(0.0, 0.0, -l.tail_seg), l.tail_r, l.tail_r * 0.8, 4, rgb(0xb88a80), mat::SKIN),
+        Snout::Horse => put_blob(&mut tail, Vec3::new(0.0, 0.0, -l.tail_seg * 0.5), Vec3::new(0.07, 0.08, l.tail_seg * 0.6), l.dark, 31, mat::FUR),
     }
     Quad {
         look: l,
@@ -246,7 +292,112 @@ fn quad(r: &mut Renderer, kind: CreatureKind) -> Quad {
         back_thigh: r.upload_mesh(&back_thigh),
         back_shin: r.upload_mesh(&back_shin),
         tail: r.upload_mesh(&tail),
+        saddle: (l.snout == Snout::Horse).then(|| r.upload_mesh(&saddle())),
     }
+}
+
+/// A saddle on a blanket, with stirrups, in the frame of the horse's back (its seat at the origin).
+fn saddle() -> MeshData {
+    let mut m = MeshData::default();
+    let (leather, dark, cloth, iron) = (rgb(0x6a3a1e), rgb(0x3a2010), rgb(0x8a2a22), rgb(0x8a8e94));
+    // Blanket draped over the back, the seat, a raised pommel and cantle.
+    place(&mut m, MeshData::cuboid(Vec3::new(0.34, 0.02, 0.32), cloth), mat::CLOTH, Quat::IDENTITY, Vec3::new(0.0, -0.06, 0.0));
+    for x in [-1.0f32, 1.0] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.015, 0.12, 0.22), cloth), mat::CLOTH, Quat::from_rotation_z(x * 0.3), Vec3::new(x * 0.31, -0.15, 0.0));
+    }
+    place(&mut m, MeshData::cuboid(Vec3::new(0.17, 0.05, 0.24), leather), mat::HIDE, Quat::IDENTITY, Vec3::new(0.0, 0.0, 0.0));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.1, 0.07, 0.04), leather), mat::HIDE, rx(-0.3), Vec3::new(0.0, 0.07, 0.22));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.15, 0.06, 0.04), leather), mat::HIDE, rx(0.3), Vec3::new(0.0, 0.07, -0.22));
+    // Stirrup leathers and irons.
+    for x in [-1.0f32, 1.0] {
+        place(&mut m, MeshData::cuboid(Vec3::new(0.015, 0.25, 0.025), dark), mat::HIDE, Quat::IDENTITY, Vec3::new(x * 0.3, -0.3, 0.02));
+        place(&mut m, MeshData::cuboid(Vec3::new(0.05, 0.015, 0.04), iron), mat::METAL, Quat::IDENTITY, Vec3::new(x * 0.3, -0.56, 0.02));
+    }
+    m
+}
+
+// --- carriage -----------------------------------------------------------------------------------------------------
+
+/// The coach behind its two horses.
+struct Coach {
+    body: MeshId,
+    wheel_big: MeshId,
+    wheel_small: MeshId,
+}
+
+/// From the horses' middle (the carriage's position) back to the rear axle, along the road it came.
+const COACH_LENGTH: f64 = 4.6;
+const WHEEL_BIG: f32 = 0.72;
+const WHEEL_SMALL: f32 = 0.55;
+
+/// A wheel about the x axis: rim, spokes and hub.
+fn wheel(radius: f32) -> MeshData {
+    let mut m = MeshData::default();
+    let (wood, iron) = (rgb(0x5a3a22), rgb(0x3a3a3e));
+    let n = 16;
+    for k in 0..n {
+        let (a0, a1) = (k as f32 / n as f32 * std::f32::consts::TAU, (k + 1) as f32 / n as f32 * std::f32::consts::TAU);
+        let p = |a: f32, r: f32, x: f32| Vec3::new(x, a.cos() * r, a.sin() * r);
+        for (r0, r1, c) in [(radius - 0.06, radius, iron)] {
+            m.quad(p(a0, r1, -0.05), p(a1, r1, -0.05), p(a1, r1, 0.05), p(a0, r1, 0.05), c);
+            m.quad(p(a0, r0, 0.05), p(a1, r0, 0.05), p(a1, r0, -0.05), p(a0, r0, -0.05), c);
+            m.quad(p(a0, r0, 0.05), p(a0, r1, 0.05), p(a1, r1, 0.05), p(a1, r0, 0.05), c);
+            m.quad(p(a1, r0, -0.05), p(a1, r1, -0.05), p(a0, r1, -0.05), p(a0, r0, -0.05), c);
+        }
+    }
+    for k in 0..10 {
+        let a = k as f32 / 10.0 * std::f32::consts::TAU;
+        place(&mut m, MeshData::cuboid(Vec3::new(0.018, radius * 0.47, 0.018), wood), mat::WOOD, Quat::from_rotation_x(a), Vec3::new(0.0, a.cos() * radius * 0.47, a.sin() * radius * 0.47));
+    }
+    place(&mut m, MeshData::frustum(10, 0.08, 0.08, 0.16, wood), mat::WOOD, Quat::from_rotation_z(PI / 2.0), Vec3::new(0.08, 0.0, 0.0));
+    m
+}
+
+fn coach(r: &mut Renderer) -> Coach {
+    // In the coach's frame: rear axle at the origin, +z toward the horses.
+    let mut m = MeshData::default();
+    let (wood, dark, trim, glass, roof, seat) = (rgb(0x4a2a1a), rgb(0x2a1a10), rgb(0xc8a050), rgb(0x2a3038), rgb(0x2a2420), rgb(0x8a2a22));
+    // The cabin on its springs, windows and doors on each side, a curved roof with a rail.
+    place(&mut m, MeshData::cuboid(Vec3::new(0.72, 0.62, 0.95), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 1.45, 0.95));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.76, 0.05, 1.0), trim), mat::METAL, Quat::IDENTITY, Vec3::new(0.0, 0.86, 0.95));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.76, 0.05, 1.0), trim), mat::METAL, Quat::IDENTITY, Vec3::new(0.0, 2.08, 0.95));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.8, 0.08, 1.05), roof), mat::HIDE, Quat::IDENTITY, Vec3::new(0.0, 2.16, 0.95));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.6, 0.06, 0.85), roof), mat::HIDE, Quat::IDENTITY, Vec3::new(0.0, 2.27, 0.95));
+    for x in [-1.0f32, 1.0] {
+        for z in [0.55f32, 1.35] {
+            place(&mut m, MeshData::cuboid(Vec3::new(0.02, 0.22, 0.2), glass), mat::GLASS, Quat::IDENTITY, Vec3::new(x * 0.73, 1.62, z));
+            place(&mut m, MeshData::cuboid(Vec3::new(0.025, 0.25, 0.23), trim), mat::METAL, Quat::IDENTITY, Vec3::new(x * 0.725, 1.62, z));
+        }
+        // Lanterns at the front corners.
+        place(&mut m, MeshData::cuboid(Vec3::new(0.06, 0.1, 0.06), trim), mat::METAL, Quat::IDENTITY, Vec3::new(x * 0.82, 1.95, 1.95));
+        place(&mut m, MeshData::icosphere(0.05, rgb(0xffd890)).glowing(), mat::GLASS, Quat::IDENTITY, Vec3::new(x * 0.82, 1.95, 1.95));
+        // Leaf springs.
+        for z in [0.0f32, 2.1] {
+            place(&mut m, MeshData::cuboid(Vec3::new(0.06, 0.04, 0.28), dark), mat::METAL, Quat::IDENTITY, Vec3::new(x * 0.55, 0.78, z));
+        }
+    }
+    // Undercarriage: perch from axle to axle, the axles.
+    place(&mut m, MeshData::cuboid(Vec3::new(0.08, 0.06, 1.3), dark), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 0.66, 1.05));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.95, 0.05, 0.05), dark), mat::METAL, Quat::IDENTITY, Vec3::new(0.0, WHEEL_BIG, 0.0));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.85, 0.05, 0.05), dark), mat::METAL, Quat::IDENTITY, Vec3::new(0.0, WHEEL_SMALL, 2.2));
+    // The coachman's box: a raised bench with a footboard, ahead of the cabin.
+    place(&mut m, MeshData::cuboid(Vec3::new(0.62, 0.32, 0.32), wood), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 1.18, 2.15));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.6, 0.06, 0.24), seat), mat::CLOTH, Quat::IDENTITY, Vec3::new(0.0, 1.55, 2.12));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.6, 0.03, 0.2), wood), mat::WOOD, rx(-0.5), Vec3::new(0.0, 1.0, 2.62));
+    // The pole forward to the horses' collars, and the swingletree.
+    place(&mut m, MeshData::cuboid(Vec3::new(0.04, 0.04, 1.2), dark), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 0.9, 3.4));
+    place(&mut m, MeshData::cuboid(Vec3::new(0.8, 0.03, 0.03), dark), mat::WOOD, Quat::IDENTITY, Vec3::new(0.0, 0.95, 2.8));
+    Coach { body: r.upload_mesh(&m), wheel_big: r.upload_mesh(&wheel(WHEEL_BIG)), wheel_small: r.upload_mesh(&wheel(WHEEL_SMALL)) }
+}
+
+/// Where a coach's cabin is, kept by the client: the horses' recent path (the cabin follows it), how far the
+/// wheels have turned, and where the coachman's seat was last drawn.
+#[derive(Default)]
+struct CoachState {
+    trail: std::collections::VecDeque<DVec3>,
+    wheel: f32,
+    seat: Option<(DVec3, Quat)>,
+    seen: bool,
 }
 
 // --- two legs -----------------------------------------------------------------------------------------------------
@@ -662,6 +813,8 @@ struct Pose {
     lean: f32,
     rise: f32,
     wings: f32,
+    /// Horses and donkeys: head down to the grass.
+    graze: f32,
     seen: bool,
 }
 
@@ -768,6 +921,8 @@ fn model_names(kind: CreatureKind) -> Vec<String> {
         CreatureKind::GiantRat => vec!["giant_rat", "rat"],
         CreatureKind::Serpent => vec!["serpent"],
         CreatureKind::Pixie => vec!["pixie"],
+        CreatureKind::Horse => vec!["horse"],
+        CreatureKind::Donkey => vec!["donkey", "horse"],
         CreatureKind::Dragon(_) => vec!["dragon"],
         _ => vec![],
     };
@@ -790,6 +945,8 @@ fn key(name: &str, k: usize) -> String {
 }
 
 pub struct Beasts {
+    coach: Option<Coach>,
+    coaches: HashMap<u64, CoachState>,
     bodies: HashMap<CreatureKind, Body>,
     /// Rigged models, when there is one for the kind (else the puppet's own parts are drawn).
     rigs: HashMap<CreatureKind, Option<RigModel>>,
@@ -805,7 +962,7 @@ impl Default for Beasts {
 
 impl Beasts {
     pub fn new() -> Self {
-        Self { bodies: HashMap::new(), rigs: HashMap::new(), poses: HashMap::new(), time: 0.0 }
+        Self { coach: None, coaches: HashMap::new(), bodies: HashMap::new(), rigs: HashMap::new(), poses: HashMap::new(), time: 0.0 }
     }
 
     pub fn begin(&mut self, dt: f32) {
@@ -813,10 +970,76 @@ impl Beasts {
         for p in self.poses.values_mut() {
             p.seen = false;
         }
+        for c in self.coaches.values_mut() {
+            c.seen = false;
+        }
     }
 
     pub fn end(&mut self) {
         self.poses.retain(|_, p| p.seen);
+        self.coaches.retain(|_, c| c.seen);
+    }
+
+    /// Where the coachman sits on a coach drawn this frame (hips, and the way the coach faces).
+    pub fn coach_seat(&self, id: u64) -> Option<(DVec3, Quat)> {
+        self.coaches.get(&id).and_then(|c| c.seat)
+    }
+
+    /// A coach: two horses side by side at its position, harnessed, and the cabin following their path.
+    fn draw_coach(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, dt: f32, light: Option<f32>) {
+        if self.coach.is_none() {
+            self.coach = Some(coach(r));
+        }
+        for (k, side) in [(1u64, -0.62f32), (2, 0.62)] {
+            let horse = RenderEntity { id: e.id ^ (k << 60), pos: e.pos + (e.rot * Vec3::new(side, 0.0, 0.0)).as_dvec3(), state: (e.state & !net::FLAG_RIDDEN & !net::FLAG_GRAZE) | HARNESSED, ..*e };
+            self.draw(r, camera, &horse, CreatureKind::Horse, dt, light);
+        }
+        let s = self.coaches.entry(e.id).or_default();
+        s.seen = true;
+        // The trail of the horses' path, a point every 25 cm; the rear axle is COACH_LENGTH back along it.
+        let fwd = (e.rot * Vec3::Z).as_dvec3();
+        if s.trail.is_empty() {
+            for k in 0..=(COACH_LENGTH / 0.25) as usize + 2 {
+                s.trail.push_back(e.pos - fwd * (k as f64 * 0.25));
+            }
+        }
+        let moved = s.trail.front().map_or(0.0, |f| f.with_y(0.0).distance(e.pos.with_y(0.0)));
+        if moved > 0.25 {
+            s.trail.push_front(e.pos);
+            s.wheel += moved as f32;
+            while s.trail.len() > (COACH_LENGTH / 0.25) as usize + 40 {
+                s.trail.pop_back();
+            }
+        } else if let Some(f) = s.trail.front_mut() {
+            *f = e.pos;
+        }
+        let mut left = COACH_LENGTH;
+        let mut axle = e.pos;
+        for w in s.trail.iter().collect::<Vec<_>>().windows(2) {
+            let d = w[0].distance(*w[1]);
+            if d >= left {
+                axle = w[0].lerp(*w[1], left / d.max(1e-6));
+                left = 0.0;
+                break;
+            }
+            left -= d;
+            axle = *w[1];
+        }
+        if left > 0.0 {
+            axle -= fwd * left;
+        }
+        let along = (e.pos - axle).normalize_or(fwd);
+        let rot = Quat::from_rotation_arc(Vec3::Z, along.as_vec3());
+        let c = self.coach.as_ref().unwrap();
+        let tint = if e.state & net::FLAG_HURT != 0 { Vec4::new(1.4, 0.7, 0.7, 1.0) } else { Vec4::ONE };
+        r.draw_lit(camera, c.body, axle, rot, Vec3::ONE, tint, light);
+        for (z, radius, mesh) in [(0.0f32, WHEEL_BIG, c.wheel_big), (2.2, WHEEL_SMALL, c.wheel_small)] {
+            for x in [-0.88f32, 0.88] {
+                let at = axle + (rot * Vec3::new(x, radius, z)).as_dvec3();
+                r.draw_lit(camera, mesh, at, rot * Quat::from_rotation_x(s.wheel / radius), Vec3::ONE, tint, light);
+            }
+        }
+        s.seat = Some((axle + (rot * Vec3::new(0.0, 1.6, 2.12)).as_dvec3(), rot));
     }
 
     /// True for the kinds drawn here.
@@ -835,6 +1058,9 @@ impl Beasts {
                 | CreatureKind::Dragon(_)
                 | CreatureKind::Serpent
                 | CreatureKind::Bird
+                | CreatureKind::Horse
+                | CreatureKind::Donkey
+                | CreatureKind::Carriage
         )
     }
 
@@ -850,6 +1076,8 @@ impl Beasts {
             CreatureKind::GiantRat,
             CreatureKind::Serpent,
             CreatureKind::Pixie,
+            CreatureKind::Horse,
+            CreatureKind::Donkey,
             CreatureKind::Dragon(Breed::Ruby),
             CreatureKind::Dragon(Breed::Emerald),
             CreatureKind::Dragon(Breed::Sapphire),
@@ -908,6 +1136,10 @@ impl Beasts {
     }
 
     pub fn draw(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, kind: CreatureKind, dt: f32, light: Option<f32>) {
+        if kind == CreatureKind::Carriage {
+            self.draw_coach(r, camera, e, dt, light);
+            return;
+        }
         self.ensure(r, camera, kind);
         let rig = self.rigs.get(&kind).and_then(Option::as_ref);
         let time = self.time;
@@ -926,6 +1158,7 @@ impl Beasts {
         approach(&mut pose.lean, if s & FLAG_STAGGER != 0 { 1.0 } else { 0.0 }, 8.0, dt);
         approach(&mut pose.rise, if s & FLAG_BURROW != 0 { 0.0 } else { 1.0 }, 3.0, dt);
         approach(&mut pose.wings, if windup || s & FLAG_DASH != 0 { 1.0 } else { 0.0 }, 3.0, dt);
+        approach(&mut pose.graze, if s & net::FLAG_GRAZE != 0 { 1.0 } else { 0.0 }, 1.5, dt);
         let mut tint = if s & FLAG_HURT != 0 { Vec4::new(1.6, 0.55, 0.5, 1.0) } else { Vec4::ONE };
         let mut rot = e.rot;
         let mut pos = e.pos;
@@ -946,6 +1179,9 @@ impl Beasts {
                 pose.phase += moved / stride_len * std::f32::consts::TAU;
                 let bear = matches!(kind, CreatureKind::Bear | CreatureKind::PolarBear);
                 approach(&mut pose.rear, if bear && windup { 1.0 } else { 0.0 }, 5.0, dt);
+                // A harnessed coach horse wears no saddle.
+                let saddle = q.saddle;
+                let q = &Quad { saddle: if s & HARNESSED != 0 { None } else { saddle }, ..*q };
                 draw_quad(&mut p, q, pose, time, e.id);
             }
             Body::Biped(b) => {
@@ -989,13 +1225,17 @@ fn draw_quad(p: &mut Puppet, q: &Quad, pose: &Pose, time: f32, id: u64) {
     let at = |v: Vec3| hip + body_rot * (v - hip) + shift;
     p.part("torso".into(), q.torso, at(Vec3::ZERO), body_rot);
     // Head: lower when lunging, up when rearing, a little wag.
-    let head_rot = body_rot * rx(0.25 * pose.lunge - 0.15 * pose.crouch + 0.6 * pose.rear) * Quat::from_rotation_y((time * 1.3 + id as f32).sin() * 0.08 * (1.0 - st));
+    let head_rot = body_rot * rx(0.25 * pose.lunge - 0.15 * pose.crouch + 0.6 * pose.rear + 1.15 * pose.graze) * Quat::from_rotation_y((time * 1.3 + id as f32).sin() * 0.08 * (1.0 - st));
     let neck = at(l.neck);
     p.part("head".into(), q.head, neck, head_rot);
+    if let Some(saddle) = q.saddle {
+        p.put(saddle, at(Vec3::new(0.0, 1.62, 0.05)), body_rot);
+    }
     let jaw_at = match l.snout {
         Snout::Wolf => Vec3::new(0.0, -0.01, 0.2) * l.head,
         Snout::Bear => Vec3::new(0.0, -0.03, 0.08) * l.head,
         Snout::Rat => Vec3::new(0.0, -0.03, 0.14) * l.head,
+        Snout::Horse => Vec3::new(0.0, 0.3, 0.86),
     };
     p.part("jaw".into(), q.jaw, neck + head_rot * jaw_at, head_rot * rx(0.55 * pose.jaw));
     // Legs: a trot, front left with back right.
@@ -1025,7 +1265,12 @@ fn draw_quad(p: &mut Puppet, q: &Quad, pose: &Pose, time: f32, id: u64) {
     }
     // Tail: a chain, swaying.
     let mut at_tail = at(l.tail);
-    let mut tail_rot = body_rot * rx(if l.snout == Snout::Rat { 0.15 } else { 0.5 - 0.3 * st });
+    // A horse's tail hangs, and streams out behind at a gallop.
+    let mut tail_rot = body_rot * rx(match l.snout {
+        Snout::Rat => 0.15,
+        Snout::Horse => -1.25 + 0.7 * st,
+        _ => 0.5 - 0.3 * st,
+    });
     for k in 0..l.tail_n {
         tail_rot *= Quat::from_rotation_y((time * 3.0 + k as f32 * 0.7 + id as f32).sin() * 0.18) * rx(if l.snout == Snout::Rat { 0.06 } else { 0.0 });
         p.part(key("tail", k), q.tail, at_tail, tail_rot);

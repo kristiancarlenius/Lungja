@@ -347,6 +347,27 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
     swamps and taiga greyer). Over a test world: sunny 44%, overcast 23%, clear 17%, rain or snow 16%.
   - LUNGJA_WEATHER forces a kind of sky; LUNGJA_GALLERY=sky reviews them.
   - Not done: cloud shadows on the ground.
+- Horses, donkeys, carriages and riding (2026-12-23). Protocol 16.
+  - New creature kinds Horse, Donkey (drawn at 0.78) and Carriage. Models: tools/blender/creatures `equine()`
+    (metaballs on the four-legged puppet's bones; the head bone sits at the withers, so the neck lowers to
+    graze), assets/models/creatures/horse.glb and donkey.glb. The puppet (`Snout::Horse`) grazes on `FLAG_GRAZE`,
+    lets the tail hang and stream out at a gallop, and wears a saddle. A carriage is drawn as two harnessed
+    horses at its position and a coach (cabin on springs, lanterns, the coachman's box, four spoked wheels that
+    turn) following their path back 4.6 m, so it tilts with slopes and bridges.
+  - `sim::steeds`: three saddled horses by the first field of every walled town, a coach beside the road just out
+    of a gate (10 of 12 towns in the default world), two donkeys at each hamlet, and a coach with a coachman on each
+    of the six longest roads (`coach_roads`), travelling end to end and resting 20 s at each town, level across
+    bridges. Left alone, horses and donkeys amble near where they were left and graze; hurt, they bolt (30 m).
+  - Riding: `Interact` on one mounts it (in reach, free, alive, in your own shape); `ClientMsg::Dismount`. The
+    client moves it like the player (`Gaits`: walk, canter with W, gallop with Shift; turn rates slow at speed;
+    jump; the controller's height becomes horse and rider), the host puts the animal under its rider each tick
+    (`step_steed`) and keeps the two agreeing (`sync_mounts`: off when dead, shifted or gone). Galloping drains
+    stamina as sprinting; riders are noticed at 1.3; hands are on the reins (no attacks); falls use the horse's
+    limits. Others see the rider on the animal (player mount bits `mount_flags`, creature `FLAG_RIDDEN`), sitting
+    in the `Sit_Chair_Idle` clip; coaches show their coachman. Third-person camera; a HUD line shows the pace.
+  - Unit tested (`horses_are_ridden_and_coaches_travel`, `coaches_travel_the_roads`). LUNGJA_GALLERY=riding reviews it.
+  - Not done: a straddling rider pose (the chair sit puts the legs forward into the horse's shoulders), fighting
+    from the saddle, passengers in coaches, owning or stealing horses, stables, mounts following you.
 - Fall damage (2026-12-23). The movement controller records the hardest landing (`Controller::impact`, not when
   landing in water); the client sends it (`ClientMsg::Fall`, which also carries a flying bird's crash speed) and
   the host applies `Fighter::fall`: nothing up to the safe speed, then a share of maximum health rising with the
