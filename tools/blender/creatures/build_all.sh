@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 BLENDER="${BLENDER:-$HOME/.local/opt/blender-4.5.17-linux-x64/blender}"
 names=("$@")
-[ ${#names[@]} -gt 0 ] || names=(wolf dire_wolf bear polar_bear rat giant_rat serpent pixie dragon_ruby dragon_emerald dragon_sapphire dragon_golden)
+[ ${#names[@]} -gt 0 ] || names=(wolf dire_wolf bear polar_bear rat giant_rat serpent pixie horse donkey dragon_ruby dragon_emerald dragon_sapphire dragon_golden)
 mkdir -p assets/models/creatures assets/models/arms
 SOURCES="${LUNGJA_SOURCES:-$HOME/.local/share/lungja-assets/sources}"
 if [[ " ${names[*]} " == *" pixie "* ]]; then

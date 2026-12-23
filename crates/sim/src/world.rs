@@ -121,6 +121,7 @@ impl Sim {
         sim.spawn_doors();
         sim.spawn_chests();
         sim.spawn_creatures();
+        sim.spawn_steeds();
         sim.spawn_folk();
         if sim.cfg.resume
             && let Some(path) = sim.cfg.save_path.clone()
@@ -277,8 +278,14 @@ impl Sim {
                     }
                 }
                 ClientMsg::Unshift => {
-                    if let Some(mut f) = self.fighter(c) {
+                    let riding = self.fighter(c).is_some_and(|f| f.mount.is_some());
+                    if !riding && let Some(mut f) = self.fighter(c) {
                         f.shift(None);
+                    }
+                }
+                ClientMsg::Dismount => {
+                    if let Some(&e) = self.players.get(&c) {
+                        self.dismount(e);
                     }
                 }
                 ClientMsg::Fall { speed } => {
@@ -334,6 +341,9 @@ impl Sim {
 
     fn interact(&mut self, client: ClientId, target: u64) {
         let Some(&player) = self.players.get(&client) else { return };
+        if self.mount(player, target) {
+            return;
+        }
         let Ok(from) = self.world.get::<&Transform>(player).map(|t| t.pos) else { return };
         for (id, t, door) in self.world.query_mut::<(&NetId, &Transform, &mut Door)>() {
             if id.0 == target && t.pos.distance(from) <= INTERACT_RANGE {
@@ -421,6 +431,7 @@ impl Sim {
         for (tr, bob) in self.world.query_mut::<(&mut Transform, &Bob)>() {
             tr.pos.y = bob.base + (t * 1.3 + bob.phase).sin() * bob.amp;
         }
+        self.sync_mounts();
         self.step_combat(dt);
         self.step_folk(dt);
         self.step_quests(dt);
@@ -747,6 +758,57 @@ mod tests {
         client.send(ClientMsg::Fall { speed: 31.0 });
         pump(&mut sim, &mut server);
         assert!(sim.world.get::<&crate::combat::Fighter>(me).unwrap().dead.is_some());
+    }
+
+    #[test]
+    fn horses_are_ridden_and_coaches_travel() {
+        let (mut sim, mut server, mut client, me) = joined();
+        let count = |sim: &mut Sim, k: net::CreatureKind| sim.world.query_mut::<&crate::ai::Creature>().into_iter().filter(|c| c.kind == k).count();
+        assert!(count(&mut sim, net::CreatureKind::Horse) >= 3, "no horses by the towns");
+        assert!(count(&mut sim, net::CreatureKind::Carriage) >= 2, "no coaches");
+        let horse = sim.world.query_mut::<(hecs::Entity, &crate::ai::Creature)>().into_iter().find(|(_, c)| c.kind == net::CreatureKind::Horse).map(|(e, _)| e).unwrap();
+        let hid = sim.world.get::<&NetId>(horse).unwrap().0;
+        let at = sim.world.get::<&Transform>(horse).unwrap().pos;
+        // Too far: nothing.
+        client.send(ClientMsg::PlayerState { pos: at + DVec3::new(20.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, roll: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
+        client.send(ClientMsg::Interact { entity: hid });
+        pump(&mut sim, &mut server);
+        assert!(sim.world.get::<&crate::combat::Fighter>(me).unwrap().mount.is_none());
+        // Close: on it.
+        client.send(ClientMsg::PlayerState { pos: at + DVec3::new(1.5, 0.0, 0.0), yaw: 0.0, pitch: 0.0, roll: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
+        client.send(ClientMsg::Interact { entity: hid });
+        pump(&mut sim, &mut server);
+        assert_eq!(sim.world.get::<&crate::combat::Fighter>(me).unwrap().mount.map(|m| m.1), Some(net::CreatureKind::Horse));
+        // The horse goes where its rider goes, and everyone sees the rider on it.
+        let to = at + DVec3::new(0.0, 0.0, -12.0);
+        let to = DVec3::new(to.x, sim.map.height_at(to.x, to.z) as f64, to.z);
+        client.send(ClientMsg::PlayerState { pos: to, yaw: 0.0, pitch: 0.0, roll: 0.0, sprint: true, crouch: false, view_tick: 0.0 });
+        pump(&mut sim, &mut server);
+        sim.step();
+        assert!(sim.world.get::<&Transform>(horse).unwrap().pos.distance(to) < 0.01);
+        let snap = sim.snapshot();
+        let my_id = sim.world.get::<&NetId>(me).unwrap().0;
+        assert_eq!(net::mount_of(snap.entities.iter().find(|e| e.id == my_id).unwrap().state), Some(net::CreatureKind::Horse));
+        assert!(snap.entities.iter().find(|e| e.id == hid).unwrap().state & net::FLAG_RIDDEN != 0);
+        // Hands are on the reins.
+        client.send(ClientMsg::Hand { hand: 1, down: true });
+        pump(&mut sim, &mut server);
+        assert!(!sim.world.get::<&crate::combat::Fighter>(me).unwrap().hands[1].held);
+        client.send(ClientMsg::Dismount);
+        pump(&mut sim, &mut server);
+        assert!(sim.world.get::<&crate::combat::Fighter>(me).unwrap().mount.is_none());
+        assert!(sim.world.get::<&crate::ai::Creature>(horse).unwrap().rider.is_none());
+
+        // A coach travels its road while someone is near.
+        let coach = sim.world.query_mut::<(hecs::Entity, &crate::ai::Creature)>().into_iter().find(|(_, c)| c.road.is_some()).map(|(e, _)| e).unwrap();
+        let start = sim.world.get::<&Transform>(coach).unwrap().pos;
+        client.send(ClientMsg::PlayerState { pos: start + DVec3::new(15.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, roll: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
+        pump(&mut sim, &mut server);
+        for _ in 0..(sim.cfg.tick_rate * 5) {
+            sim.step();
+        }
+        let moved = sim.world.get::<&Transform>(coach).unwrap().pos.with_y(0.0).distance(start.with_y(0.0));
+        assert!(moved > 10.0, "the coach moved only {moved:.1} m in 5 s");
     }
 
     #[test]

@@ -542,6 +542,122 @@ def bear(polar=False):
     preview(body, 2.8)
 
 
+# The horse's (and donkey's) pivots, shared with the puppet (beasts.rs, quad_look). The head bone sits at the base of
+# the neck, so turning it lowers the whole neck and head to graze. The donkey is the same rig drawn at 0.78 scale.
+EQUINE = dict(shoulder=(0.2, 1.2, 0.62), hip=(0.2, 1.2, -0.62), thigh=0.6, shin=0.6, neck=(0.0, 1.45, 0.72), jaw_at=(0.0, 0.3, 0.86), tail=(0.0, 1.45, -0.92), tail_seg=0.22, tail_n=3)
+
+
+def equine(donkey=False):
+    """A horse: deep barrel, long legs with hooves, a long arched neck, long head, mane and a long tail. The donkey:
+    stockier, a bigger head, long ears, an upright mane, a thin tail with a tuft, pale muzzle and belly."""
+    L = EQUINE
+    b = Body(resolution=0.028)
+    w = 1.08 if donkey else 1.0
+    # Trunk.
+    b.ellipsoid((0, 1.3, 0.0), (0.29 * w, 0.32, 0.6))
+    b.ellipsoid((0, 1.3, 0.48), (0.27 * w, 0.35, 0.3))  # chest and shoulders
+    b.ellipsoid((0, 1.52, 0.52), (0.13, 0.12, 0.22))  # withers
+    b.ellipsoid((0, 1.38, -0.52), (0.29 * w, 0.3, 0.3))  # rump
+    b.ellipsoid((0, 1.1, 0.0), (0.25 * w, 0.18, 0.5))  # belly
+    # Neck: deep from below, narrow from the side, arching up and forward.
+    neck = [(0, 1.42, 0.62), (0, 1.68, 0.86), (0, 1.92, 1.04), (0, 2.06, 1.14)] if not donkey else [(0, 1.42, 0.62), (0, 1.64, 0.84), (0, 1.84, 1.0), (0, 1.96, 1.1)]
+    b.limb(neck, [0.2, 0.18, 0.155, 0.13])
+    b.ellipsoid((0, 1.62, 0.78), (0.13, 0.24, 0.16))
+    # Head: from the poll down to the muzzle.
+    k = 1.15 if donkey else 1.0
+    top = neck[-1]
+    muzzle = (0, top[1] - 0.3 * k, top[2] + 0.5 * k)
+    b.limb([top, (0, top[1] - 0.12 * k, top[2] + 0.25 * k), muzzle], [0.115 * k, 0.095 * k, 0.088 * k], stiff=2.5)
+    b.ellipsoid((0, top[1] - 0.08 * k, top[2] + 0.1 * k), (0.1 * k, 0.14 * k, 0.15 * k))  # jowls
+    b.ellipsoid((0, muzzle[1] - 0.02, muzzle[2] - 0.02), (0.085 * k, 0.08 * k, 0.09 * k))  # soft muzzle
+    for s in (-1, 1):
+        # Shoulders and haunches.
+        b.ellipsoid((s * 0.17 * w, 1.12, 0.6), (0.09, 0.22, 0.12))
+        b.ellipsoid((s * 0.17 * w, 1.15, -0.6), (0.12, 0.28, 0.2))
+        # Front leg: forearm, knee, cannon, fetlock, pastern.
+        b.limb([(s * 0.19, 1.05, 0.62), (s * 0.19, 0.62, 0.63), (s * 0.19, 0.25, 0.63), (s * 0.19, 0.1, 0.66)], [0.075, 0.05, 0.04, 0.045])
+        # Back leg: gaskin back to the hock, then the cannon down.
+        b.limb([(s * 0.19, 1.0, -0.62), (s * 0.19, 0.68, -0.72), (s * 0.19, 0.5, -0.74), (s * 0.19, 0.25, -0.68), (s * 0.19, 0.1, -0.64)], [0.09, 0.06, 0.05, 0.04, 0.045])
+    if donkey:
+        b.limb([(0, 1.45, -0.86), (0, 1.43, -1.1), (0, 1.41, -1.4)], [0.03, 0.025, 0.02])
+    body = b.mesh(voxel=0.02, tris=18000)
+    if donkey:
+        coat_c, dark, pale = srgb(0x7c7166), srgb(0x3e3630), srgb(0xd8d0c4)
+    else:
+        coat_c, dark, pale = srgb(0x6e4226), srgb(0x1e1612), srgb(0xb08a68)
+
+    def coat(p, n):
+        x, y, z = p
+        c = list(coat_c)
+        shade = 0.85 + 0.15 * max(0.0, n[1])
+        if donkey:
+            # Pale belly, inner legs and muzzle; a dark stripe down the back.
+            if n[1] < -0.65 and y < 1.12:
+                c = [c[i] + (pale[i] - c[i]) * 0.7 for i in range(3)]
+            if z > top[2] + 0.3 and y < top[1] - 0.05:
+                c = list(pale)
+            if abs(x) < 0.05 and n[1] > 0.6 and z < 0.6:
+                c = [ci * 0.45 for ci in c]
+        else:
+            # Black points: lower legs, muzzle.
+            if y < 0.55:
+                c = list(dark)
+            if z > muzzle[2] - 0.12:
+                c = [c[i] + (dark[i] - c[i]) * 0.6 for i in range(3)]
+        v = (0.92 + 0.12 * noise.noise(Vector(p) * 5.0)) * shade
+        return tuple(ci * v for ci in c)
+
+    paint(body, coat)
+    parts = [body]
+    jaw = piece("jaw", sphere(1.0, 12, 8), (0, muzzle[1] - 0.05 * k, muzzle[2] - 0.1 * k), (0.06 * k, 0.035 * k, 0.1 * k), bone="jaw")
+    solid(jaw, pale if donkey else coat_c)
+    parts.append(jaw)
+    hair = dark
+    for s in (-1, 1):
+        eye = piece(f"eye{s}", sphere(1.0), (s * 0.075 * k, top[1] - 0.03, top[2] + 0.12 * k), (0.02, 0.022, 0.026), bone="head", material="SKIN")
+        solid(eye, srgb(0x100c0a))
+        nostril = piece(f"nostril{s}", sphere(1.0), (s * 0.035 * k, muzzle[1] + 0.01, muzzle[2] + 0.06 * k), (0.016, 0.02, 0.012), bone="head", material="SKIN")
+        solid(nostril, srgb(0x0e0a08))
+        ear_len = 0.24 if donkey else 0.13
+        ear = piece(f"ear{s}", cone(0.04 if donkey else 0.03, 0.0, ear_len, 6), (s * 0.05 * k, top[1] + 0.06, top[2] - 0.02), (1.0, 1.0, 0.5), turn=turn_to((s * 0.3, 1.0, -0.15)), bone="head")
+        solid(ear, coat_c if not donkey else srgb(0x5a5048))
+        parts += [eye, nostril, ear]
+        for front, z in (("front", 0.66), ("back", -0.62)):
+            hoof = piece(f"hoof{s}{front}", cone(0.065, 0.052, 0.1, 10), (s * 0.19, 0.0, z), bone=f"leg_{front}_{'n' if s < 0 else 'p'}_1", material="HIDE")
+            solid(hoof, srgb(0x2a2420))
+            parts.append(hoof)
+    # Mane along the crest of the neck (bound to the head bone, so it follows a lowered neck), and the forelock.
+    d = Vector(neck[-1]) - Vector(neck[0])
+    up = Vector((0, d.z, -d.y)).normalized()
+    radii = [0.2, 0.18, 0.155, 0.13]
+    for i in range(12):
+        t = i / 11
+        a = Vector(lerp(neck[0], neck[-1], t))
+        r = radii[min(int(t * 3), 2)] + (radii[min(int(t * 3), 2) + 1] - radii[min(int(t * 3), 2)]) * (t * 3 - min(int(t * 3), 2))
+        at = tuple(a + up * (r * 0.92))
+        m = piece(f"mane{i}", sphere(1.0, 8, 6), at, (0.03, 0.08, 0.06) if donkey else (0.05, 0.075, 0.09), bone="head" if t > 0.3 else "torso")
+        solid(m, hair)
+        parts.append(m)
+    if not donkey:
+        lock = piece("forelock", sphere(1.0, 8, 6), (0, top[1] + 0.02, top[2] + 0.1), (0.05, 0.04, 0.07), bone="head")
+        solid(lock, hair)
+        parts.append(lock)
+    # Tail: straight back in the rest pose (the puppet lets it hang); a long switch for the horse, a tuft for the donkey.
+    t = L["tail"]
+    for i in range(3):
+        a = (0, t[1], t[2] - i * L["tail_seg"] - 0.11)
+        r = (0.075, 0.08, 0.13) if not donkey else ((0.03, 0.03, 0.11) if i < 2 else (0.06, 0.06, 0.12))
+        tail = piece(f"tail{i}", sphere(1.0, 8, 6), a, r, bone=f"tail_{i}")
+        solid(tail, hair)
+        parts.append(tail)
+    spine = [((0, 1.3, -0.85), (0, 1.35, 0.6))]
+    head = [((0, 1.5, 0.72), top), (top, muzzle)]
+    jawseg = [((0, muzzle[1] - 0.05, muzzle[2] - 0.2), (0, muzzle[1] - 0.06, muzzle[2]))]
+    rig, body = skin(parts, quadruped_rig(L), quad_segments(L, spine, head, jawseg), blend=0.08)
+    export(rig, body)
+    preview(body, 3.4)
+
+
 SOURCES = os.environ.get("LUNGJA_SOURCES", os.path.expanduser("~/.local/share/lungja-assets/sources"))
 
 
@@ -1050,6 +1166,8 @@ BUILDERS = {
     "giant_rat": lambda: rat(giant=True),
     "serpent": serpent,
     "pixie": pixie,
+    "horse": lambda: equine(),
+    "donkey": lambda: equine(donkey=True),
 }
 for _breed in DRAGONS:
     BUILDERS[f"dragon_{_breed}"] = (lambda b: lambda: dragon(b))(_breed)

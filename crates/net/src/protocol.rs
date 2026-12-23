@@ -1,7 +1,7 @@
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// The four kinds of quest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +99,8 @@ pub enum ClientMsg {
     PlayerState { pos: DVec3, yaw: f32, pitch: f32, roll: f32, sprint: bool, crouch: bool, view_tick: f64 },
     /// Return to your own shape from an animal form.
     Unshift,
+    /// Get off the horse, donkey or carriage you ride (getting on is `Interact` with it).
+    Dismount,
     /// You landed (or a flying bird hit something) at this speed, m/s: the host decides how much it hurts.
     Fall { speed: f32 },
     Interact { entity: u64 },
@@ -222,6 +224,8 @@ pub struct PlayerStatus {
     pub ward_left: f32,
     /// The animal form you are in (Druidry), if any.
     pub form: Option<Form>,
+    /// What you ride (its entity id and kind), if anything.
+    pub mount: Option<(u64, CreatureKind)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -272,6 +276,32 @@ pub const FLAG_DASH: u16 = 1024;
 pub const FLAG_TALKING: u16 = 2048;
 /// Players: the animal form (Druidry) in two bits, 0 for their own shape; see `form_flags`.
 const FORM_SHIFT: u16 = 12;
+/// Players: what they ride in two bits (see `mount_flags`); they are drawn on it, not on their own.
+const MOUNT_SHIFT: u16 = 14;
+/// Horses, donkeys and carriages: someone rides or drives it (a player, or a coach's coachman).
+pub const FLAG_RIDDEN: u16 = 4096;
+/// Horses and donkeys: head down, grazing.
+pub const FLAG_GRAZE: u16 = 8192;
+
+/// What a player rides, as snapshot state bits.
+pub fn mount_flags(kind: Option<CreatureKind>) -> u16 {
+    (match kind {
+        Some(CreatureKind::Horse) => 1,
+        Some(CreatureKind::Donkey) => 2,
+        Some(CreatureKind::Carriage) => 3,
+        _ => 0,
+    }) << MOUNT_SHIFT
+}
+
+/// What a player rides, from snapshot state.
+pub fn mount_of(state: u16) -> Option<CreatureKind> {
+    match (state >> MOUNT_SHIFT) & 3 {
+        1 => Some(CreatureKind::Horse),
+        2 => Some(CreatureKind::Donkey),
+        3 => Some(CreatureKind::Carriage),
+        _ => None,
+    }
+}
 
 /// The animals a druid can turn into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -353,6 +383,11 @@ pub enum CreatureKind {
     Serpent,
     /// A large bird of prey: what a druid in Bird Form looks like.
     Bird,
+    /// Ridden (see `sim::steeds`).
+    Horse,
+    Donkey,
+    /// A coach drawn by two horses, driven from its box.
+    Carriage,
     /// A person of one of the playable races, fighting as a warrior, mage or assassin.
     Fighter(Race, Class),
     /// A guardian the Seraphine left in their ruins: tall, pale, armored, with a greatsword.
@@ -555,6 +590,9 @@ impl CreatureKind {
             CreatureKind::Dragon(Breed::Golden) => "Golden Dragon",
             CreatureKind::Serpent => "Serpent Worm",
             CreatureKind::Bird => "Bird",
+            CreatureKind::Horse => "Horse",
+            CreatureKind::Donkey => "Donkey",
+            CreatureKind::Carriage => "Carriage",
             CreatureKind::Warden => "Seraph Warden",
             CreatureKind::Fighter(race, class) => match (race, class) {
                 (Race::Human, Class::Warrior) => "Human Warrior",
@@ -580,6 +618,7 @@ impl CreatureKind {
     pub fn scale(self) -> f32 {
         match self {
             CreatureKind::DireWolf => 1.35,
+            CreatureKind::Donkey => 0.78,
             CreatureKind::PolarBear => 1.15,
             CreatureKind::GiantRat => 2.4,
             CreatureKind::Troll(TrollAge::Young) => 1.15,

@@ -55,6 +55,10 @@ pub(crate) fn stats(kind: CreatureKind) -> Stats {
         CreatureKind::Pixie => st(3, 30.0, 0.0, 9.0, 1.4, 0.9, 0.6, 5.5, 10.0, 35, 20.0),
         // Only ever a druid's form; never spawned.
         CreatureKind::Bird => st(2, 40.0, 0.0, 6.0, 1.2, 0.5, 0.6, 6.0, 10.0, 20, 20.0),
+        // Ridden: they never fight; `speed` is how fast they bolt (doubled).
+        CreatureKind::Horse => st(1, 160.0, 4.0, 0.0, 1.0, 1.0, 1.0, 6.0, 60.0, 5, 0.0),
+        CreatureKind::Donkey => st(1, 110.0, 3.0, 0.0, 1.0, 1.0, 1.0, 4.0, 40.0, 5, 0.0),
+        CreatureKind::Carriage => st(1, 400.0, 20.0, 0.0, 1.0, 1.0, 1.0, 4.5, 1.0e6, 5, 0.0),
         CreatureKind::Ghoul => st(4, 75.0, 4.0, 16.0, 2.0, 0.35, 0.6, 6.2, 30.0, 50, 18.0),
         CreatureKind::Troll(TrollAge::Young) => st(5, 160.0, 10.0, 20.0, 2.5, 0.8, 1.0, 4.5, 80.0, 80, 15.0),
         CreatureKind::Troll(TrollAge::Teen) => st(9, 420.0, 18.0, 38.0, 3.9, 1.0, 1.2, 5.0, 180.0, 220, 18.0),
@@ -186,6 +190,8 @@ pub(crate) struct Spawn {
     pub group: Option<Group>,
     /// A soldier fighting on the player's side in a battle: attacks the other army, never players.
     pub ally: bool,
+    /// A coach: the road (index into `WorldMap::roads.routes`) it travels.
+    pub road: Option<u32>,
 }
 
 /// What a creature belongs to. Camps, strongholds and coves are taken over again long after they are cleared
@@ -218,7 +224,7 @@ impl Group {
 
 impl Spawn {
     pub fn new(kind: CreatureKind, pos: DVec3, yaw: f32) -> Self {
-        Self { kind, pos, yaw, dungeon: None, tier: 0, body: false, tame: false, person: None, group: None, ally: false }
+        Self { kind, pos, yaw, dungeon: None, tier: 0, body: false, tame: false, person: None, group: None, ally: false, road: None }
     }
 }
 
@@ -258,6 +264,10 @@ pub(crate) struct Creature {
     /// Armor from a ward laid on it, and the seconds it has left.
     pub ward: f32,
     pub ward_left: f32,
+    /// Horses, donkeys and carriages: the player riding it, the road a coach travels, and whether it is grazing.
+    pub rider: Option<Entity>,
+    pub road: Option<crate::steeds::RoadWalk>,
+    pub grazing: bool,
 }
 
 impl Creature {
@@ -294,6 +304,9 @@ impl Creature {
             shove: DVec3::ZERO,
             ward: 0.0,
             ward_left: 0.0,
+            rider: None,
+            road: spawn.road.map(|route| crate::steeds::RoadWalk { route, next: 1, forward: true, wait: 0.0 }),
+            grazing: false,
         }
     }
 
@@ -392,6 +405,12 @@ impl Creature {
         if self.moving {
             f |= FLAG_MOVING;
         }
+        if self.rider.is_some() || self.road.is_some() {
+            f |= net::FLAG_RIDDEN;
+        }
+        if self.grazing {
+            f |= net::FLAG_GRAZE;
+        }
         f
     }
 
@@ -465,6 +484,10 @@ struct Seen {
 
 /// How noticeable a player is, as a share of a creature's waking distance.
 fn noticeable(f: &crate::combat::Fighter) -> f32 {
+    if f.mount.is_some() {
+        // Hooves and height: nobody misses a rider.
+        return 1.3;
+    }
     f.form.map_or(1.0, |form| crate::forms::shape(form).hide) * noticeable_shape(f)
 }
 
@@ -486,6 +509,9 @@ pub fn weight(kind: CreatureKind) -> f32 {
     match kind {
         CreatureKind::Pixie => 2.0,
         CreatureKind::Bird => crate::flight::MASS,
+        CreatureKind::Horse => 500.0,
+        CreatureKind::Donkey => 220.0,
+        CreatureKind::Carriage => 1600.0,
         CreatureKind::Rat => 6.0,
         CreatureKind::GiantRat => 45.0,
         CreatureKind::Wolf => 45.0,
@@ -817,6 +843,9 @@ impl Sim {
         let mut alerts: Vec<(DVec3, Entity)> = Vec::new();
         let mut sneakers: std::collections::HashSet<Entity> = std::collections::HashSet::new();
         let mut fallen: Vec<(Group, bool)> = Vec::new();
+        let riders: std::collections::HashMap<Entity, (DVec3, f32)> =
+            self.world.query_mut::<(Entity, &Transform, &Fighter)>().into_iter().filter(|(_, _, f)| f.mount.is_some()).map(|(e, t, f)| (e, (t.pos, f.yaw))).collect();
+        let near: Vec<(Entity, DVec3)> = players.iter().map(|p| (p.entity, p.pos)).collect();
         let rng = &mut self.rng;
 
         for (e, t, c) in self.world.query_mut::<(Entity, &mut Transform, &mut Creature)>() {
@@ -849,6 +878,10 @@ impl Sim {
                 if *timer > CORPSE_SECS {
                     despawn.push((e, c.spawn));
                 }
+                continue;
+            }
+            if crate::steeds::is_steed(c.kind) && !c.spawn.tame {
+                crate::steeds::step_steed(c, t, dt, rng, &map, &riders, &near);
                 continue;
             }
             if c.kind == CreatureKind::Dummy {

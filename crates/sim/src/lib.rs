@@ -12,6 +12,7 @@ pub mod moves;
 pub mod physics;
 pub mod flight;
 pub mod forms;
+pub mod steeds;
 pub mod stats;
 mod world;
 

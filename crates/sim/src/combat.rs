@@ -124,6 +124,9 @@ pub(crate) struct Fighter {
     pub ward_left: f32,
     /// The animal form you are in (Druidry), if any.
     pub form: Option<net::Form>,
+    /// What you ride: its entity, kind and network id.
+    pub mount: Option<(Entity, CreatureKind)>,
+    pub mount_id: u64,
 }
 
 /// How much a person of a race (its id, "dwarf") weighs at a height, in kilograms: a man of 1.8 m 80 kg, heavier
@@ -180,6 +183,8 @@ impl Fighter {
             ward: 0.0,
             ward_left: 0.0,
             form: None,
+            mount: None,
+            mount_id: 0,
         }
     }
 
@@ -207,6 +212,10 @@ impl Fighter {
     /// person (gravity here is 28 m/s^2); a wolf lands lighter, a bear harder; a flying bird's crash counts its
     /// whole airspeed.
     pub fn fall_limits(&self) -> (f32, f32) {
+        if self.mount.is_some() {
+            // The horse takes the landing.
+            return (14.5, 31.0);
+        }
         match self.form {
             None => (13.5, 30.0),
             Some(net::Form::Wolf) => (15.0, 32.0),
@@ -248,7 +257,7 @@ impl Fighter {
     /// Snapshot state for others to draw you by: your form, and whether you are striking; a bird also shows
     /// whether it is in the air (`FLAG_DRAW`) and beating its wings (`FLAG_DASH`).
     pub fn flags(&self, pos: DVec3, map: &worldgen::WorldMap) -> u16 {
-        let mut s = net::form_flags(self.form);
+        let mut s = net::form_flags(self.form) | net::mount_flags(self.mount.map(|m| m.1));
         if self.dead.is_some() {
             s |= net::FLAG_DEAD;
         }
@@ -347,10 +356,15 @@ impl Fighter {
             ward: self.ward,
             ward_left: self.ward_left,
             form: self.form,
+            mount: self.mount.map(|(_, kind)| (self.mount_id, kind)),
         }
     }
 
     pub fn press(&mut self, hand: usize, down: bool) {
+        if self.mount.is_some() {
+            // Both hands are on the reins.
+            return;
+        }
         let h = &mut self.hands[hand.min(1)];
         if down && !h.held {
             h.pressed = true;
