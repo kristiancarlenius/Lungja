@@ -244,7 +244,7 @@ impl Sim {
 
     pub(crate) fn reward_item(&self, tier: Tier, id: u32) -> Option<ItemId> {
         let tier = tier.max(Tier::Skilled);
-        let pool: Vec<ItemId> = items::ITEMS.iter().enumerate().filter(|(_, d)| d.tier == tier && (d.skill.is_some() || d.armor().is_some())).map(|(k, _)| k as ItemId).collect();
+        let pool: Vec<ItemId> = items::ITEMS.iter().enumerate().filter(|(_, d)| d.tier == tier && !d.natural() && (d.skill.is_some() || d.armor().is_some())).map(|(k, _)| k as ItemId).collect();
         if pool.is_empty() { None } else { Some(pool[(id as usize * 7 + 3) % pool.len()]) }
     }
 
@@ -1271,7 +1271,7 @@ mod tests {
         }
 
         fn goto(&mut self, pos: DVec3) {
-            self.client.send(ClientMsg::PlayerState { pos, yaw: 0.0, pitch: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
+            self.client.send(ClientMsg::PlayerState { pos, yaw: 0.0, pitch: 0.0, roll: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
             self.pump();
         }
 

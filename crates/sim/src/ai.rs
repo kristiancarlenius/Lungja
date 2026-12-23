@@ -53,6 +53,8 @@ pub(crate) fn stats(kind: CreatureKind) -> Stats {
         CreatureKind::Rat => st(1, 18.0, 0.0, 5.0, 1.1, 0.25, 0.5, 6.0, 6.0, 6, 10.0),
         CreatureKind::GiantRat => st(6, 260.0, 6.0, 24.0, 3.2, 0.5, 0.9, 7.0, 100.0, 140, 16.0),
         CreatureKind::Pixie => st(3, 30.0, 0.0, 9.0, 1.4, 0.9, 0.6, 5.5, 10.0, 35, 20.0),
+        // Only ever a druid's form; never spawned.
+        CreatureKind::Bird => st(2, 40.0, 0.0, 6.0, 1.2, 0.5, 0.6, 6.0, 10.0, 20, 20.0),
         CreatureKind::Ghoul => st(4, 75.0, 4.0, 16.0, 2.0, 0.35, 0.6, 6.2, 30.0, 50, 18.0),
         CreatureKind::Troll(TrollAge::Young) => st(5, 160.0, 10.0, 20.0, 2.5, 0.8, 1.0, 4.5, 80.0, 80, 15.0),
         CreatureKind::Troll(TrollAge::Teen) => st(9, 420.0, 18.0, 38.0, 3.9, 1.0, 1.2, 5.0, 180.0, 220, 18.0),
@@ -463,6 +465,10 @@ struct Seen {
 
 /// How noticeable a player is, as a share of a creature's waking distance.
 fn noticeable(f: &crate::combat::Fighter) -> f32 {
+    f.form.map_or(1.0, |form| crate::forms::shape(form).hide) * noticeable_shape(f)
+}
+
+fn noticeable_shape(f: &crate::combat::Fighter) -> f32 {
     if f.crouch {
         let skill = f.skills.level(crate::items::Skill::Sneak) as f32 / 100.0;
         let still = if f.vel.length() < 0.3 { 0.8 } else { 1.0 };
@@ -479,6 +485,7 @@ fn noticeable(f: &crate::combat::Fighter) -> f32 {
 pub fn weight(kind: CreatureKind) -> f32 {
     match kind {
         CreatureKind::Pixie => 2.0,
+        CreatureKind::Bird => crate::flight::MASS,
         CreatureKind::Rat => 6.0,
         CreatureKind::GiantRat => 45.0,
         CreatureKind::Wolf => 45.0,

@@ -347,6 +347,29 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
     swamps and taiga greyer). Over a test world: sunny 44%, overcast 23%, clear 17%, rain or snow 16%.
   - LUNGJA_WEATHER forces a kind of sky; LUNGJA_GALLERY=sky reviews them.
   - Not done: cloud shadows on the ground.
+- Druidry: animal forms and flight (2026-12-22). Protocol 15.
+  - New skill Druidry (19th) and spells Bear Form, Wolf Form and Bird Form (Common loot). Casting one turns you into
+    the animal (`Fighter::shift`); R, or picking a weapon set, turns you back. Health keeps its share of the
+    maximum. `sim::forms::shape` holds each form's health multiplier, armor, speeds, jump, body height, camera
+    distance, weight, how noticeable it is and its natural weapon.
+  - Bear (health x1.8, +60 armor, slow) and wolf (fast, high jump, quick bites, 0.7 as noticeable) fight with both
+    mouse buttons through the normal melee code: `Fighter::item` returns the hidden items bear_claws / wolf_fangs
+    (`ItemDef::natural`, never looted, carried or equipped).
+  - Everyone sees the animal: the player's snapshot state carries the form in two bits (`net::form_flags`), plus
+    strike, airborne and wing beat; the game draws it with the beast puppets and models (new `CreatureKind::Bird`
+    puppet: folded wings and a hop on the ground, spread or beating in the air). You see yourself from behind on
+    a third-person camera that orbits with the mouse and pulls in front of walls.
+  - Flight (`sim::flight`, unit tested): lift from airspeed squared and angle of attack up to a stall at about 15
+    degrees, induced and stall drag, flapping thrust that fades with speed, gravity; the body weathervanes into the
+    airflow, so it holds a glide by itself, banks into turns, drops its nose in a stall, and controls go soft when
+    slow. Mouse is a spring-centred stick (pitch, roll), A/D rudder, W/S throttle; flapping hard drains stamina like
+    sprinting and an empty bar only lets it glide. The client flies it, sends yaw, pitch and roll (`PlayerState`
+    gained `roll`), lands under 13 m/s and crashes faster (`ClientMsg::Crash`, the host hurts the bird). Chase
+    camera banks partly with the bird (`Camera::roll`). Brass gauges: airspeed, height, climb, wing beat, STALL.
+  - Creatures' melee cannot reach a bird more than 2 m above them; archers and casters can.
+  - LUNGJA_GALLERY=druid (with LUNGJA_ALL_ITEMS=1) reviews it.
+  - Not done: flying through tree crowns (trees are not in the flight's collision), dedicated bear/wolf strike
+    animations beyond the beasts' lunge, a rigged bird model, thermals or wind.
 - Elementalism, Grace and sneaking (2026-12-15). Protocol 14.
   - Schools renamed: Destruction is now Elementalism, Healing is now Grace (placeholder names, open to change). Firebolt is
     now Fireball and Frostbite Ice Cone (same item ids).

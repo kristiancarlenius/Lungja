@@ -133,6 +133,8 @@ pub fn model_in(kind: Model, metal: u32) -> MeshData {
         Model::Heal => return MeshData::icosphere(0.048, rgb(0xfff0a0)).glowing(),
         Model::Illusion => return MeshData::icosphere(0.046, rgb(0xb070ff)).glowing(),
         Model::Wind => return MeshData::icosphere(0.045, rgb(0xdce8f0)).glowing(),
+        Model::Shape => return MeshData::icosphere(0.045, rgb(0xa8d070)).glowing(),
+        Model::Claws => return MeshData::default(),
         Model::Ward => {
             // A small brass shield of light.
             let mut m = MeshData::icosphere(0.04, rgb(0xffd890)).glowing();
@@ -491,6 +493,7 @@ impl Viewmodel {
                         Spell::Ward | Spell::WardOther | Spell::WardCircle => Vec3::new(1.0, 0.85, 0.5),
                         Spell::Wind => Vec3::new(0.8, 0.88, 0.95),
                         Spell::Fear => Vec3::new(0.7, 0.35, 1.0),
+                        Spell::BearForm | Spell::WolfForm | Spell::BirdForm => Vec3::new(0.55, 0.85, 0.35),
                     };
                     let channel = spell.channelled() || spell == Spell::Meteor;
                     let grow = 1.0 + h.pulse * 0.8 + if channel { h.raise * 0.6 } else { 0.0 };

@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use engine::glam::{DVec3, Vec3, Vec4};
+use engine::glam::{DVec3, Quat, Vec2, Vec3, Vec4};
 use engine::render::{MAX_LIGHTS, PointLight};
 use engine::{Engine, Game, KeyCode, MouseButton, egui};
 use net::{ClientMsg, CreatureKind, EntityKind, FLAG_ATTACK, FLAG_DEAD, FLAG_HURT, GameEvent, PlayerStatus, ProjectileKind};
@@ -101,6 +101,18 @@ struct Session {
     crouching: bool,
     /// How far down into the crouch the view is, 0 to 1.
     crouch: f32,
+    /// The animal form the body moves as (Druidry), following the host's word; your own height to return to.
+    shape: Option<net::Form>,
+    own_height: f64,
+    /// Which way an animal's body faces (it turns toward where it runs; the camera orbits it).
+    body_yaw: f32,
+    /// Seconds left of a strike, to show the animal attacking.
+    strike: f32,
+    /// Bird Form in the air: the flight, and the stick the mouse moves (x roll, y pitch; it springs back).
+    flight: Option<sim::flight::Flight>,
+    stick: Vec2,
+    /// Capture runs fly by these instead (pitch, roll, throttle).
+    autopilot: Option<(f32, f32, f32)>,
     effects: crate::effects::Effects,
     dash: Option<(Vec3, f32)>,
     dash_cooldown: f32,
@@ -160,6 +172,11 @@ fn clock(t: f32) -> String {
 
 fn yaw_toward(dir: DVec3) -> f32 {
     dir.x.atan2(-dir.z) as f32
+}
+
+/// An angle brought into -pi..pi.
+fn wrap_angle(a: f32) -> f32 {
+    (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
 impl GameApp {
@@ -382,6 +399,13 @@ impl GameApp {
             sprinting: false,
             crouching: false,
             crouch: 0.0,
+            shape: None,
+            own_height: self.character.height as f64,
+            body_yaw: 0.0,
+            strike: 0.0,
+            flight: None,
+            stick: Vec2::ZERO,
+            autopilot: None,
             effects: crate::effects::Effects::new(&mut eng.renderer),
             dash: None,
             dash_cooldown: 0.0,
@@ -431,6 +455,15 @@ impl Session {
     }
 
     fn movement(&mut self, eng: &mut Engine, fly_speed: &mut f32, dt: f32) {
+        let form = if self.dead() { None } else { self.status().form };
+        if form != self.shape {
+            self.change_shape(eng, form);
+        }
+        self.strike = (self.strike - dt).max(0.0);
+        if self.flight.is_some() {
+            self.fly(eng, dt);
+            return;
+        }
         let input = &eng.input;
         // Typing in the dialog box moves nobody.
         let dead = self.dead() || self.talker.busy();
@@ -459,7 +492,7 @@ impl Session {
         let shift = input.held(KeyCode::ShiftLeft);
         let status = self.status();
         self.sprinting = shift && !self.player.flying && dir != Vec3::ZERO && status.stamina > 1.0 && input.held(KeyCode::KeyW);
-        if !dead && !self.player.flying && eng.mouse_captured() && input.pressed(KeyCode::KeyC) {
+        if !dead && !self.player.flying && self.shape != Some(net::Form::Bird) && eng.mouse_captured() && input.pressed(KeyCode::KeyC) {
             self.crouching = !self.crouching;
         }
         if self.sprinting || self.player.flying || dead || (input.pressed(KeyCode::Space) && self.player.on_ground) {
@@ -470,6 +503,7 @@ impl Session {
         self.dash_cooldown = (self.dash_cooldown - dt).max(0.0);
         if !dead
             && !self.player.flying
+            && self.shape != Some(net::Form::Bird)
             && input.pressed(KeyCode::ControlLeft)
             && self.player.on_ground
             && self.dash_cooldown <= 0.0
@@ -499,19 +533,41 @@ impl Session {
             }
             w
         } else {
-            let back = input.held(KeyCode::KeyS) && !input.held(KeyCode::KeyW);
+            // An animal turns to run where it is going, so it never walks backwards.
+            let back = input.held(KeyCode::KeyS) && !input.held(KeyCode::KeyW) && self.shape.is_none();
+            let (walk, run) = self.shape.map_or((WALK_SPEED, RUN_SPEED), |f| (sim::forms::shape(f).walk, sim::forms::shape(f).run));
             let speed = if self.sprinting {
-                RUN_SPEED
+                run
             } else if self.crouching {
-                WALK_SPEED * 0.5
+                walk * 0.5
             } else if back {
-                WALK_SPEED * 0.7
+                walk * 0.7
             } else {
-                WALK_SPEED
+                walk
             };
             dir.normalize_or_zero() * speed
         };
-        let jump = !dead && input.pressed(KeyCode::Space);
+        let mut jump = !dead && input.pressed(KeyCode::Space);
+        if let Some(form) = self.shape {
+            let held = input.button_held(MouseButton::Left) || input.button_held(MouseButton::Right);
+            if held || self.strike > 0.0 {
+                self.body_yaw = eng.camera.yaw;
+            } else if dir != Vec3::ZERO {
+                let want = yaw_toward(dir.as_dvec3());
+                self.body_yaw += wrap_angle(want - self.body_yaw) * (dt * 10.0).min(1.0);
+            }
+            // A bird takes off with a leap and a few strong beats.
+            let launch = jump || self.autopilot.is_some_and(|a| a.2 > 0.0);
+            if form == net::Form::Bird && launch && !dead {
+                self.flight = Some(sim::flight::Flight::launch(self.player.feet + DVec3::Y * 0.35, eng.camera.yaw));
+                return;
+            }
+            if jump && self.player.on_ground {
+                self.player.vel.y = sim::forms::shape(form).jump;
+                self.player.on_ground = false;
+            }
+            jump = false;
+        }
 
         let push = std::mem::take(&mut self.client.impulse);
         if push != Vec3::ZERO && !self.player.flying {
@@ -546,6 +602,132 @@ impl Session {
         let grounded = self.player.on_ground && !self.player.flying && !self.player.swimming && !dead;
         let eye_y = self.eye.update(self.player.feet.y, grounded, dt);
         eng.camera.pos = self.player.feet.with_y(eye_y) + DVec3::Y * (height - 0.02 + bob) + shake;
+        if let Some(form) = self.shape {
+            self.follow_camera(eng, form, eye_y, dt);
+            eng.camera.pos += shake;
+        }
+    }
+
+    /// Takes on the body of a new form (or your own): its height; a bird in the air lands its momentum on you.
+    fn change_shape(&mut self, eng: &mut Engine, form: Option<net::Form>) {
+        if self.shape.is_none() {
+            self.own_height = self.player.height;
+        }
+        if let Some(f) = self.flight.take() {
+            self.player.feet = f.pos;
+            self.player.vel = f.vel;
+            self.player.on_ground = false;
+        }
+        self.player.height = form.map_or(self.own_height, |f| sim::forms::shape(f).height);
+        self.crouching = false;
+        self.body_yaw = eng.camera.yaw;
+        self.stick = Vec2::ZERO;
+        eng.camera.roll = 0.0;
+        // A swirl of green light as the body changes.
+        self.effects.burst(net::BurstKind::Heal, self.player.feet, 1.3);
+        self.shape = form;
+    }
+
+    /// Behind an animal, orbiting with the mouse; pulled in front of walls, kept above the ground.
+    fn follow_camera(&mut self, eng: &mut Engine, form: net::Form, feet_y: f64, dt: f32) {
+        let s = sim::forms::shape(form);
+        eng.camera.roll *= (-6.0 * dt).exp();
+        let pivot = self.player.feet.with_y(feet_y) + DVec3::Y * (s.height * 0.9 + 0.35);
+        let back = -eng.camera.forward().as_dvec3();
+        let follow = s.follow as f64;
+        let dist = match self.colliders.trace(&self.map, pivot, pivot + back * follow, 0.2) {
+            Some(t) => (follow * t - 0.3).max(0.5),
+            None => follow,
+        };
+        let mut cam = pivot + back * dist;
+        cam.y = cam.y.max(self.colliders.terrain(&self.map, cam) + 0.4);
+        eng.camera.pos = cam;
+    }
+
+    /// The highest of the ground and any water under a point.
+    fn surface(&self, p: DVec3) -> f64 {
+        let ground = self.colliders.terrain(&self.map, p);
+        let water = if self.map.in_bounds(p.x, p.z) { self.map.water_at(p.x, p.z).map_or(f64::MIN, |w| w as f64) } else { f64::MIN };
+        ground.max(water)
+    }
+
+    /// Bird Form in the air: the mouse is the stick (pitch and roll), A and D the rudder, W and S how hard the
+    /// wings beat. Touching down slowly lands; faster, or into a wall, is a crash that hurts. The camera chases.
+    fn fly(&mut self, eng: &mut Engine, dt: f32) {
+        use sim::flight::{LAND_SPEED, Stick};
+        let Some(mut f) = self.flight else { return };
+        let input = &eng.input;
+        let busy = self.talker.busy() || self.dead();
+        let status = self.status();
+        if eng.mouse_captured() && !busy {
+            let k = eng.settings.mouse_sensitivity * 0.05;
+            self.stick.x += input.mouse_delta.x * k;
+            self.stick.y -= input.mouse_delta.y * k;
+        }
+        self.stick = self.stick.clamp(Vec2::splat(-1.0), Vec2::splat(1.0)) * (-3.0 * dt).exp();
+        let mut rudder = 0.0;
+        if !busy {
+            if input.held(KeyCode::KeyA) {
+                rudder -= 1.0;
+            }
+            if input.held(KeyCode::KeyD) {
+                rudder += 1.0;
+            }
+            if input.held(KeyCode::KeyW) {
+                f.throttle = (f.throttle + 0.7 * dt).min(1.0);
+            }
+            if input.held(KeyCode::KeyS) {
+                f.throttle = (f.throttle - 0.7 * dt).max(0.0);
+            }
+        }
+        let mut stick = Stick { pitch: self.stick.y, roll: self.stick.x, yaw: rudder };
+        if let Some((pitch, roll, throttle)) = self.autopilot {
+            stick = Stick { pitch, roll, yaw: 0.0 };
+            f.throttle = throttle;
+        }
+        // Out of stamina the wings can only just keep it gliding.
+        let power = if status.stamina > 1.0 { 1.0 } else { 0.3 };
+        let from = f.pos;
+        f.step(stick, power, dt);
+        // Keep within the world: turn back at its edge.
+        if !self.map.in_bounds(f.pos.x, f.pos.z) {
+            f.pos = from;
+            f.vel = -f.vel * 0.5;
+            f.rot = Quat::from_rotation_y(std::f32::consts::PI) * f.rot;
+        }
+        let hit = self.colliders.trace(&self.map, from, f.pos, 0.25);
+        if hit.is_some() || f.pos.y < self.surface(f.pos) + 0.25 {
+            let at = hit.map_or(f.pos, |t| from.lerp(f.pos, (t - 0.15).max(0.0)));
+            let speed = f.vel.length();
+            if speed > LAND_SPEED || f.vel.y < -7.0 {
+                self.client.send(ClientMsg::Crash { speed });
+                self.shake = 0.5;
+                self.toast("Crashed".into(), egui::Color32::from_rgb(240, 150, 120));
+            }
+            self.flight = None;
+            self.player.feet = DVec3::new(at.x, (at.y - 0.35).max(self.surface(at)), at.z);
+            self.player.vel = Vec3::ZERO;
+            self.body_yaw = f.angles().0;
+            return;
+        }
+        self.flight = Some(f);
+        self.player.feet = f.pos;
+        self.player.vel = f.vel;
+        self.player.on_ground = false;
+
+        // The chase camera: behind and a little above, looking where the bird points and goes, banking with it.
+        let fwd = f.forward();
+        let dir = (fwd * 0.65 + f.vel.normalize_or(fwd) * 0.35).normalize_or(fwd);
+        let (yaw, pitch) = (dir.x.atan2(-dir.z), dir.y.clamp(-0.99, 0.99).asin().clamp(-1.3, 1.3));
+        let k = (dt * 5.0).min(1.0);
+        eng.camera.yaw = (eng.camera.yaw + wrap_angle(yaw - eng.camera.yaw) * k).rem_euclid(std::f32::consts::TAU);
+        eng.camera.pitch += (pitch - eng.camera.pitch) * k;
+        eng.camera.roll += (f.angles().2 * 0.55 - eng.camera.roll) * k;
+        let follow = sim::forms::shape(net::Form::Bird).follow as f64;
+        let mut cam = f.pos - eng.camera.forward().as_dvec3() * follow + DVec3::Y * 0.8;
+        cam.y = cam.y.max(self.surface(cam) + 0.4);
+        self.shake = (self.shake - dt).max(0.0);
+        eng.camera.pos = cam;
     }
 
     /// Escape closes whatever window is open, or else opens the menu.
@@ -661,8 +843,13 @@ impl Session {
             Step::Press(hand) => {
                 let status = self.status();
                 self.client.send(ClientMsg::Hand { hand: hand as u8, down: true });
-                self.view.press(hand, status.stamina, status.mana);
+                if self.shape.is_some() {
+                    self.strike = 0.45;
+                } else {
+                    self.view.press(hand, status.stamina, status.mana);
+                }
             }
+            Step::Turn(by) => eng.camera.yaw += by,
             Step::Release(hand) => {
                 self.client.send(ClientMsg::Hand { hand: hand as u8, down: false });
                 self.view.release(hand);
@@ -678,7 +865,7 @@ impl Session {
                         let front = pos + (rot * Vec3::Z).as_dvec3() * 2.3;
                         let feet = DVec3::new(front.x, self.map.height_at(front.x, front.z) as f64, front.z);
                         self.look_from(eng, feet, yaw_toward(pos - feet), -0.05);
-                        self.client.send(ClientMsg::PlayerState { pos: self.player.feet, yaw: eng.camera.yaw, pitch: 0.0, sprint: false, crouch: false, view_tick: self.client.render_tick() });
+                        self.client.send(ClientMsg::PlayerState { pos: self.player.feet, yaw: eng.camera.yaw, pitch: 0.0, roll: 0.0, sprint: false, crouch: false, view_tick: self.client.render_tick() });
                         self.talker.open(&mut self.client, id);
                     }
                     None => log::warn!("nobody to talk to"),
@@ -707,6 +894,8 @@ impl Session {
                 eng.camera.pitch = pitch;
             }
             Step::Pitch(pitch) => eng.camera.pitch = pitch,
+            Step::Autopilot(a) => self.autopilot = a,
+            Step::Unshift => self.client.send(ClientMsg::Unshift),
             Step::Crouch(on) => self.crouching = on,
             Step::Journal(open) => self.journal.open = open,
             Step::Pause(open) => {
@@ -755,7 +944,11 @@ impl Session {
         for (hand, button) in [(LEFT, MouseButton::Left), (RIGHT, MouseButton::Right)] {
             if input.button_pressed(button) {
                 self.client.send(ClientMsg::Hand { hand: hand as u8, down: true });
-                self.view.press(hand, status.stamina, status.mana);
+                if self.shape.is_some() {
+                    self.strike = 0.45;
+                } else {
+                    self.view.press(hand, status.stamina, status.mana);
+                }
             }
             if input.button_released(button) {
                 self.client.send(ClientMsg::Hand { hand: hand as u8, down: false });
@@ -953,6 +1146,9 @@ impl Session {
             self.show_inventory = !self.show_inventory;
             eng.set_mouse_captured(!self.show_inventory);
         }
+        if eng.input.pressed(KeyCode::KeyR) && !busy && self.shape.is_some() {
+            self.client.send(ClientMsg::Unshift);
+        }
         if eng.input.pressed(KeyCode::F5) && !busy {
             self.client.send(ClientMsg::Save);
         }
@@ -981,7 +1177,15 @@ impl Session {
             self.send_timer = 0.0;
             let cam = &eng.camera;
             let view_tick = self.client.render_tick();
-            self.client.send(ClientMsg::PlayerState { pos: self.player.feet, yaw: cam.yaw, pitch: cam.pitch, sprint: self.sprinting, crouch: self.crouching, view_tick });
+            // An animal faces its body's way (and strikes there); a flying bird sends its whole attitude, and
+            // beating its wings hard tires it like sprinting.
+            let ((yaw, pitch, roll), sprint) = match (self.shape, &self.flight) {
+                (_, Some(f)) => (f.angles(), f.throttle > 0.55),
+                (Some(net::Form::Bird), None) => ((self.body_yaw, 0.0, 0.0), false),
+                (Some(_), None) => ((self.body_yaw, cam.pitch, 0.0), self.sprinting),
+                (None, _) => ((cam.yaw, cam.pitch, 0.0), self.sprinting),
+            };
+            self.client.send(ClientMsg::PlayerState { pos: self.player.feet, yaw, pitch, roll, sprint, crouch: self.crouching, view_tick });
         }
 
         let camera = eng.camera.clone();
@@ -995,6 +1199,21 @@ impl Session {
         let mut dynamic: Vec<PointLight> = Vec::new();
         let me = self.client.player_id();
         self.creatures.begin(dt);
+        if let (Some(form), Some(id)) = (self.shape, me)
+            && !self.dead()
+        {
+            let (pos, rot, mut state) = match &self.flight {
+                Some(f) => (f.pos, f.rot, net::FLAG_DRAW | if f.throttle > 0.55 { net::FLAG_DASH } else { 0 }),
+                None => (self.player.feet, Quat::from_rotation_y(-self.body_yaw), 0),
+            };
+            state |= net::form_flags(Some(form));
+            if self.strike > 0.0 {
+                state |= FLAG_ATTACK;
+            }
+            let e = RenderEntity { id, kind: EntityKind::Player, pos, rot, state, hp: 255, level: 0 };
+            let light = self.light_at(pos);
+            self.creatures.draw_form(&mut eng.renderer, &camera, &e, form, dt, light);
+        }
         for e in &self.entities {
             if Some(e.id) == me {
                 continue;
@@ -1068,7 +1287,7 @@ impl Session {
         // Spells being held: the jet of a Fire Cast from the hand, the ring where a Meteor will fall.
         let status = self.status();
         let mut aim = None;
-        if !self.dead() && !self.player.flying {
+        if !self.dead() && !self.player.flying && self.shape.is_none() {
             match self.view.held_spell() {
                 Some((hand, spell @ (sim::items::Spell::FireCast | sim::items::Spell::HealOther))) if status.mana > 0.0 => {
                     let heal = spell == sim::items::Spell::HealOther;
@@ -1088,7 +1307,7 @@ impl Session {
         self.effects.aim(aim);
         self.effects.update(dt);
         dynamic.extend(self.effects.draw(&mut eng.renderer, &camera, self.time));
-        if !self.dead() && !self.player.flying && self.talker.convo.is_none() {
+        if !self.dead() && !self.player.flying && self.talker.convo.is_none() && self.shape.is_none() {
             dynamic.extend(self.view.draw(&mut eng.renderer, &camera, self.view_bob()));
         }
         if let Some(g) = &self.gallery {
@@ -1103,8 +1322,16 @@ impl Session {
 
     fn hud(&mut self, ctx: &egui::Context, eng: &mut Engine) {
         let status = self.status();
-        hud::crosshair(ctx, self.view.bow_draw(), &self.marker);
+        if self.flight.is_none() {
+            hud::crosshair(ctx, self.view.bow_draw(), &self.marker);
+        }
         hud::hurt(ctx, status.hurt);
+        if let Some(form) = self.shape
+            && !status.dead
+        {
+            let instruments = self.flight.map(|f| hud::Instruments { gauges: f.gauges(), throttle: f.throttle, height: (f.pos.y - self.surface(f.pos)) as f32, tired: status.stamina <= 1.0 });
+            hud::form(ctx, form, instruments.as_ref());
+        }
         if !self.player.flying {
             let art = self.art.get_or_insert_with(|| hud::Art::load(ctx)).clone();
             hud::vitals(ctx, &status, &art, self.time);
@@ -1180,7 +1407,7 @@ impl Session {
                 &p,
                 egui::Pos2::new(r.center().x, r.bottom() - 130.0),
                 egui::Align2::CENTER_BOTTOM,
-                "Click to play   Mouse: left/right hand   Wheel or 1-6: weapon set   Ctrl: dodge   C: crouch   Tab: inventory   J: journal   M: map   F5: save   Esc: menu",
+                "Click to play   Mouse: left/right hand   Wheel or 1-6: weapon set   Ctrl: dodge   C: crouch   R: own shape   Tab: inventory   J: journal   M: map   F5: save   Esc: menu",
                 egui::FontId::proportional(19.0),
                 crate::theme::LIGHT,
             );

@@ -24,7 +24,7 @@ pub fn starting_bag(loadouts: &Loadouts) -> Bag {
 
 /// A pack holding every item there is (the all-items dev option), in whole rows.
 pub fn everything(worn: &Worn) -> Bag {
-    let mut bag: Bag = (0..items::ITEMS.len() as ItemId).filter(|i| !worn.contains(&Some(*i))).map(Some).collect();
+    let mut bag: Bag = (0..items::ITEMS.len() as ItemId).filter(|i| !worn.contains(&Some(*i)) && !items::ITEMS[*i as usize].natural()).map(Some).collect();
     let cols = PACK / 3;
     let len = bag.len().max(PACK).div_ceil(cols) * cols;
     bag.resize(len, None);

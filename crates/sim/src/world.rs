@@ -241,7 +241,7 @@ impl Sim {
                     self.restore_player(c, e);
                     self.send_journal(c);
                 }
-                ClientMsg::PlayerState { pos, yaw, pitch, sprint, crouch, view_tick } => {
+                ClientMsg::PlayerState { pos, yaw, pitch, roll, sprint, crouch, view_tick } => {
                     let tick = self.tick as f64;
                     if let Some(&e) = self.players.get(&c)
                         && let Ok((t, f)) = self.world.query_one_mut::<(&mut Transform, &mut Fighter)>(e)
@@ -251,7 +251,12 @@ impl Sim {
                         f.vel = if vel.length() < 30.0 { f.vel.lerp(vel, 0.5) } else { DVec3::ZERO };
                         f.view_lag = (tick - view_tick).clamp(0.0, 20.0);
                         t.pos = pos;
-                        t.rot = Quat::from_rotation_y(-yaw);
+                        // A bird banks and pitches with its flight; everyone else stays upright.
+                        t.rot = if f.form == Some(net::Form::Bird) {
+                            Quat::from_rotation_y(-yaw) * Quat::from_rotation_x(pitch) * Quat::from_rotation_z(roll)
+                        } else {
+                            Quat::from_rotation_y(-yaw)
+                        };
                         f.yaw = yaw;
                         f.pitch = pitch;
                         f.sprint = sprint;
@@ -266,7 +271,23 @@ impl Sim {
                 }
                 ClientMsg::SelectSlot(slot) => {
                     if let Some(mut f) = self.fighter(c) {
+                        // Taking up your weapons means taking back your own shape.
+                        f.shift(None);
                         f.select(slot as usize);
+                    }
+                }
+                ClientMsg::Unshift => {
+                    if let Some(mut f) = self.fighter(c) {
+                        f.shift(None);
+                    }
+                }
+                ClientMsg::Crash { speed } => {
+                    if let Some(&e) = self.players.get(&c)
+                        && let Ok((t, f)) = self.world.query_one_mut::<(&Transform, &mut Fighter)>(e)
+                        && f.form == Some(net::Form::Bird)
+                    {
+                        let hurt = (speed.min(crate::flight::MAX_SPEED) - crate::flight::LAND_SPEED).max(0.0) * 3.0;
+                        f.take_hit(hurt, t.pos, t.pos, false);
                     }
                 }
                 ClientMsg::Equip { slot, hand, item } => {
@@ -435,7 +456,7 @@ impl Sim {
                     (Some(d), ..) => (d.open as u16, 255, 0),
                     (_, Some(c), ..) => (c.flags(), c.hp(), c.stats().level as u8),
                     (_, _, Some(c), _) => (c.open as u16, 255, 0),
-                    (.., Some(f)) => (0, (f.health / f.max_health() * 255.0) as u8, f.level as u8),
+                    (.., Some(f)) => (f.flags(t.pos, &self.map), (f.health / f.max_health() * 255.0) as u8, f.level as u8),
                     _ => (0, 255, 0),
                 };
                 EntityState { id: id.0, kind: kind.0, pos: t.pos, rot: t.rot, state, hp, level }
@@ -578,7 +599,7 @@ mod tests {
             // Facing the player (west, toward -x), so being behind it does not help.
             let wolf = spawn_wolf(&mut sim, at + DVec3::new(wake * 0.75, 0.0, 0.0), -std::f32::consts::FRAC_PI_2, false);
             for _ in 0..30 {
-                client.send(ClientMsg::PlayerState { pos: at, yaw: 0.0, pitch: 0.0, sprint: false, crouch, view_tick: 0.0 });
+                client.send(ClientMsg::PlayerState { pos: at, yaw: 0.0, pitch: 0.0, roll: 0.0, sprint: false, crouch, view_tick: 0.0 });
                 pump(&mut sim, &mut server);
                 sim.step();
             }
@@ -603,7 +624,7 @@ mod tests {
         let at = open_ground(&sim);
         // The player stands well off, so neither turns to fight.
         let stand = at + DVec3::new(-70.0, 0.0, 0.0);
-        client.send(ClientMsg::PlayerState { pos: DVec3::new(stand.x, sim.map.height_at(stand.x, stand.z) as f64, stand.z), yaw: 0.0, pitch: 0.0, sprint: false, crouch: true, view_tick: 0.0 });
+        client.send(ClientMsg::PlayerState { pos: DVec3::new(stand.x, sim.map.height_at(stand.x, stand.z) as f64, stand.z), yaw: 0.0, pitch: 0.0, roll: 0.0, sprint: false, crouch: true, view_tick: 0.0 });
         pump(&mut sim, &mut server);
         let wolf = spawn_kind(&mut sim, net::CreatureKind::Wolf, at, false);
         let king = spawn_kind(&mut sim, net::CreatureKind::Troll(net::TrollAge::King), at + DVec3::new(0.0, 0.0, 30.0), false);
@@ -660,6 +681,51 @@ mod tests {
     }
 
     #[test]
+    fn druids_change_shape_and_back() {
+        let (mut sim, mut server, mut client, me) = joined();
+        let (health, max, armor) = {
+            let mut f = sim.world.get::<&mut crate::combat::Fighter>(me).unwrap();
+            let active = f.active;
+            f.loadouts[active][crate::items::RIGHT] = crate::items::find("bear_form");
+            f.mana = 100.0;
+            f.health = f.max_health() * 0.5;
+            f.hands[crate::items::RIGHT].pressed = true;
+            f.hands[crate::items::RIGHT].held = true;
+            (f.health, f.max_health(), f.armor())
+        };
+        sim.step();
+        {
+            let f = sim.world.get::<&crate::combat::Fighter>(me).unwrap();
+            assert_eq!(f.form, Some(net::Form::Bear));
+            assert!((f.max_health() - max * crate::forms::shape(net::Form::Bear).health).abs() < 0.01);
+            assert!((f.health / f.max_health() - health / max).abs() < 0.02, "health kept its share");
+            assert!(f.armor() > armor + 50.0);
+            assert!(f.mana < 70.0, "the form cost mana");
+        }
+        // Everyone sees a bear.
+        let id = sim.world.get::<&NetId>(me).unwrap().0;
+        let state = sim.snapshot().entities.iter().find(|e| e.id == id).unwrap().state;
+        assert_eq!(net::form_of(state), Some(net::Form::Bear));
+        // Its paws are the bear's claws: a swing with either hurts a dummy in front of it.
+        let dummy = sim.snapshot().entities.into_iter().find(|e| e.kind == EntityKind::Creature(net::CreatureKind::Dummy)).expect("dummy");
+        client.send(ClientMsg::PlayerState { pos: dummy.pos + DVec3::new(0.0, 0.0, 1.5), yaw: 0.0, pitch: -0.3, roll: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
+        sim.world.get::<&mut crate::combat::Fighter>(me).unwrap().hands = Default::default();
+        client.send(ClientMsg::Hand { hand: 0, down: true });
+        pump(&mut sim, &mut server);
+        for _ in 0..40 {
+            sim.step();
+        }
+        let after = sim.snapshot().entities.into_iter().find(|e| e.id == dummy.id).unwrap();
+        assert!(after.hp < 255, "the bear's claws missed the dummy");
+        // R: your own shape again.
+        client.send(ClientMsg::Unshift);
+        pump(&mut sim, &mut server);
+        let f = sim.world.get::<&crate::combat::Fighter>(me).unwrap();
+        assert_eq!(f.form, None);
+        assert!((f.max_health() - max).abs() < 0.01);
+    }
+
+    #[test]
     fn sword_damages_dummy() {
         let map = Arc::new(worldgen::generate(WorldConfig { seed: 3, size: 2048.0, ..Default::default() }, &|_, _| {}));
         let mut sim = Sim::new(SimConfig::default(), map);
@@ -669,7 +735,7 @@ mod tests {
 
         let dummy = sim.snapshot().entities.into_iter().find(|e| e.kind == EntityKind::Creature(net::CreatureKind::Dummy)).expect("dummy");
         let from = dummy.pos + DVec3::new(0.0, 0.0, 1.5);
-        client.send(ClientMsg::PlayerState { pos: from, yaw: 0.0, pitch: -0.3, sprint: false, crouch: false, view_tick: 0.0 });
+        client.send(ClientMsg::PlayerState { pos: from, yaw: 0.0, pitch: -0.3, roll: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
         client.send(ClientMsg::SelectSlot(0));
         client.send(ClientMsg::Hand { hand: 1, down: true });
         pump(&mut sim, &mut server);
@@ -695,7 +761,7 @@ mod tests {
         let ahead = skel.rot * glam::Vec3::Z;
         let me = skel.pos + ahead.as_dvec3() * 1.6;
         let yaw = (-ahead.x).atan2(ahead.z);
-        client.send(ClientMsg::PlayerState { pos: me, yaw, pitch: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
+        client.send(ClientMsg::PlayerState { pos: me, yaw, pitch: 0.0, roll: 0.0, sprint: false, crouch: false, view_tick: 0.0 });
         pump(&mut sim, &mut server);
         (sim, server, client, skel)
     }

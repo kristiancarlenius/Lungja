@@ -39,10 +39,12 @@ pub enum Skill {
     BlowDarts,
     /// Moving unseen while crouched: how close creatures must be to notice you.
     Sneak,
+    /// Turning into animals, and fighting as one.
+    Druidry,
 }
 
 impl Skill {
-    pub const COUNT: usize = 18;
+    pub const COUNT: usize = 19;
     pub const ALL: [Skill; Skill::COUNT] = [
         Skill::ShortSword,
         Skill::Dagger,
@@ -62,6 +64,7 @@ impl Skill {
         Skill::Illusion,
         Skill::BlowDarts,
         Skill::Sneak,
+        Skill::Druidry,
     ];
 
     pub fn index(self) -> usize {
@@ -88,6 +91,7 @@ impl Skill {
             Skill::Illusion => "Illusion magic",
             Skill::BlowDarts => "Blow darts",
             Skill::Sneak => "Sneak",
+            Skill::Druidry => "Druidry",
         }
     }
 }
@@ -115,11 +119,15 @@ pub enum Model {
     Stone,
     Wind,
     Ward,
+    /// Druidry's forms (the icon shows the animal).
+    Shape,
+    /// An animal's own claws or teeth (never in a pack).
+    Claws,
     Armor,
 }
 
 impl Model {
-    pub const ALL: [Model; 21] = [
+    pub const ALL: [Model; 23] = [
         Model::Sword,
         Model::ShortSword,
         Model::Dagger,
@@ -140,6 +148,8 @@ impl Model {
         Model::Stone,
         Model::Wind,
         Model::Ward,
+        Model::Shape,
+        Model::Claws,
         Model::Armor,
     ];
 }
@@ -173,6 +183,10 @@ pub enum Spell {
     WardOther,
     /// The ward on you and every friend around you.
     WardCircle,
+    /// Druidry: turn into a bear, a wolf or a bird (see `forms`).
+    BearForm,
+    WolfForm,
+    BirdForm,
 }
 
 impl Spell {
@@ -184,6 +198,16 @@ impl Spell {
             Spell::Wind => 3.0,
             Spell::HealCircle | Spell::WardCircle => GRACE_CIRCLE,
             _ => 0.0,
+        }
+    }
+
+    /// The animal a Druidry spell turns you into.
+    pub fn form(self) -> Option<net::Form> {
+        match self {
+            Spell::BearForm => Some(net::Form::Bear),
+            Spell::WolfForm => Some(net::Form::Wolf),
+            Spell::BirdForm => Some(net::Form::Bird),
+            _ => None,
         }
     }
 
@@ -380,6 +404,11 @@ pub enum Requirement {
 }
 
 impl ItemDef {
+    /// An animal's own claws or teeth: used by a form, never found, carried or equipped.
+    pub fn natural(&self) -> bool {
+        self.model == Model::Claws
+    }
+
     /// Damage after tier, for weapons and attack spells (healing per second for heals, seconds for fear).
     pub fn damage(&self) -> f32 {
         let q = self.power;

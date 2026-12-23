@@ -6,6 +6,7 @@ use net::{ClientMsg, ClientTransport, EntityKind, GameEvent, PROTOCOL_VERSION, P
 
 const INTERP_DELAY_TICKS: f64 = 2.0;
 
+#[derive(Clone, Copy)]
 pub struct RenderEntity {
     pub id: u64,
     pub kind: EntityKind,

@@ -122,6 +122,8 @@ pub(crate) struct Fighter {
     /// Armor from a ward, and the seconds it has left.
     pub ward: f32,
     pub ward_left: f32,
+    /// The animal form you are in (Druidry), if any.
+    pub form: Option<net::Form>,
 }
 
 /// How much a person of a race (its id, "dwarf") weighs at a height, in kilograms: a man of 1.8 m 80 kg, heavier
@@ -177,16 +179,65 @@ impl Fighter {
             crouch: false,
             ward: 0.0,
             ward_left: 0.0,
+            form: None,
         }
     }
 
     /// Weight in kilograms, for how far blows throw you.
     pub fn weight(&self) -> f32 {
-        person_weight(&self.race, self.height)
+        match self.form {
+            Some(f) => crate::forms::shape(f).weight,
+            None => person_weight(&self.race, self.height),
+        }
+    }
+
+    /// How tall the body is: your own height, or the animal's.
+    pub fn body_height(&self) -> f64 {
+        match self.form {
+            Some(f) => crate::forms::shape(f).height,
+            None => self.height as f64,
+        }
     }
 
     pub fn max_health(&self) -> f32 {
-        self.attr.health + 12.0 * (self.level - 1) as f32
+        (self.attr.health + 12.0 * (self.level - 1) as f32) * self.form.map_or(1.0, |f| crate::forms::shape(f).health)
+    }
+
+    /// Takes an animal's form, or (None) your own again. Health keeps its share of the maximum; the hands let go.
+    pub fn shift(&mut self, form: Option<net::Form>) {
+        if form == self.form {
+            return;
+        }
+        let share = (self.health / self.max_health()).clamp(0.0, 1.0);
+        self.form = form;
+        self.health = share * self.max_health();
+        self.hands = Default::default();
+    }
+
+    /// Snapshot state for others to draw you by: your form, and whether you are striking; a bird also shows
+    /// whether it is in the air (`FLAG_DRAW`) and beating its wings (`FLAG_DASH`).
+    pub fn flags(&self, pos: DVec3, map: &worldgen::WorldMap) -> u16 {
+        let mut s = net::form_flags(self.form);
+        if self.dead.is_some() {
+            s |= net::FLAG_DEAD;
+        }
+        if self.hands.iter().any(|h| h.melee.busy()) {
+            s |= net::FLAG_ATTACK;
+        }
+        if self.hurt > 0.2 {
+            s |= net::FLAG_HURT;
+        }
+        if self.form == Some(net::Form::Bird) {
+            let ground = if map.in_bounds(pos.x, pos.z) { map.height_at(pos.x, pos.z) as f64 } else { 0.0 };
+            let water = if map.in_bounds(pos.x, pos.z) { map.water_at(pos.x, pos.z).map_or(f64::MIN, |w| w as f64) } else { f64::MIN };
+            if pos.y > ground.max(water) + 0.8 {
+                s |= net::FLAG_DRAW;
+                if self.sprint {
+                    s |= net::FLAG_DASH;
+                }
+            }
+        }
+        s
     }
 
     pub fn max_stamina(&self) -> f32 {
@@ -212,11 +263,15 @@ impl Fighter {
     }
 
     pub fn armor(&self) -> f32 {
-        items::armor_rating(&self.worn) + self.ward
+        items::armor_rating(&self.worn) + self.ward + self.form.map_or(0.0, |f| crate::forms::shape(f).armor)
     }
 
+    /// What a hand holds: from the active weapon set, or in an animal's form its claws or teeth.
     fn item(&self, hand: usize) -> Option<&'static ItemDef> {
-        self.loadouts[self.active][hand].and_then(items::get)
+        match self.form {
+            Some(f) => crate::forms::shape(f).weapon.and_then(items::find).and_then(items::get),
+            None => self.loadouts[self.active][hand].and_then(items::get),
+        }
     }
 
     /// Damage multiplier kept when blocking, if blocking right now.
@@ -260,6 +315,7 @@ impl Fighter {
             seen: false,
             ward: self.ward,
             ward_left: self.ward_left,
+            form: self.form,
         }
     }
 
@@ -340,6 +396,7 @@ impl Fighter {
         if self.health <= 0.0 {
             self.health = 0.0;
             self.dead = Some(0.0);
+            self.form = None;
             out.killed = true;
         }
         out
@@ -511,6 +568,7 @@ impl Sim {
         let mut flames: Vec<(Entity, DVec3, DVec3, f32, Option<Skill>)> = Vec::new();
         let mut meteors: Vec<(Entity, DVec3, DVec3, f32, Option<Skill>, u32)> = Vec::new();
         let mut graces: Vec<GraceCast> = Vec::new();
+        let mut shifts: Vec<(Entity, Option<net::Form>, Option<Skill>)> = Vec::new();
         let mut respawned: Vec<(ClientId, Entity)> = Vec::new();
 
         for (e, t, f) in self.world.query_mut::<(Entity, &Transform, &mut Fighter)>() {
@@ -540,7 +598,7 @@ impl Sim {
             }
             f.health = (f.health + f.attr.health_regen * dt).min(max_h);
 
-            let eye = t.pos + DVec3::Y * (f.height as f64 * crate::physics::EYE_RATIO);
+            let eye = t.pos + DVec3::Y * (f.body_height() * crate::physics::EYE_RATIO);
             let fwd = aim(f.yaw, f.pitch);
             for hand in [LEFT, RIGHT] {
                 let item = f.item(hand);
@@ -613,6 +671,13 @@ impl Sim {
                             }
                         }
                         ItemKind::Spell { spell, mana, cooldown, .. } => match spell {
+                            Spell::BearForm | Spell::WolfForm | Spell::BirdForm => {
+                                if h.pressed && h.cooldown <= 0.0 && f.mana >= mana {
+                                    f.mana -= mana;
+                                    h.cooldown = cooldown;
+                                    shifts.push((e, spell.form(), def.skill));
+                                }
+                            }
                             Spell::HealOther => {
                                 // Poured into whoever is aimed at while held, in pulses.
                                 if h.held && f.mana > 0.0 {
@@ -716,6 +781,12 @@ impl Sim {
         }
         for g in graces {
             self.grace(g);
+        }
+        for (e, form, skill) in shifts {
+            if let Ok(mut f) = self.world.get::<&mut Fighter>(e) {
+                f.shift(form);
+                f.train(skill, SPELL_PRACTICE);
+            }
         }
 
         for (client, e) in respawned {

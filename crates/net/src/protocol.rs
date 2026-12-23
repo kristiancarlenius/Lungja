@@ -1,7 +1,7 @@
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// The four kinds of quest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,7 +95,12 @@ impl Default for Character {
 pub enum ClientMsg {
     Hello { version: u32, name: String, character: Character },
     /// `view_tick` is the server tick the client is currently rendering, used to rewind targets for melee hits.
-    PlayerState { pos: DVec3, yaw: f32, pitch: f32, sprint: bool, crouch: bool, view_tick: f64 },
+    /// `roll` is the bank of a player flying in Bird Form (0 otherwise); its `pitch` is then the body's.
+    PlayerState { pos: DVec3, yaw: f32, pitch: f32, roll: f32, sprint: bool, crouch: bool, view_tick: f64 },
+    /// Return to your own shape from an animal form.
+    Unshift,
+    /// A bird hit the ground or a wall too fast, at this speed (m/s): it hurts.
+    Crash { speed: f32 },
     Interact { entity: u64 },
     /// Mouse button for a hand went down or up. Hand 0 is left, 1 is right.
     Hand { hand: u8, down: bool },
@@ -208,13 +213,15 @@ pub struct PlayerStatus {
     pub stamina_regen: f32,
     pub mana_regen: f32,
     /// Skill levels and progress to the next level, indexed like `sim::items::Skill::ALL`.
-    pub skills: [u8; 18],
-    pub skill_progress: [f32; 18],
+    pub skills: [u8; 19],
+    pub skill_progress: [f32; 19],
     /// Something hostile has noticed you (for the sneaking eye).
     pub seen: bool,
     /// Armor from a ward (already in `armor`), and the seconds it has left.
     pub ward: f32,
     pub ward_left: f32,
+    /// The animal form you are in (Druidry), if any.
+    pub form: Option<Form>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,6 +270,56 @@ pub const FLAG_BURROW: u16 = 512;
 pub const FLAG_DASH: u16 = 1024;
 /// A person in a conversation.
 pub const FLAG_TALKING: u16 = 2048;
+/// Players: the animal form (Druidry) in two bits, 0 for their own shape; see `form_flags`.
+const FORM_SHIFT: u16 = 12;
+
+/// The animals a druid can turn into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Form {
+    Bear,
+    Wolf,
+    /// Flies (see `sim::flight`).
+    Bird,
+}
+
+impl Form {
+    pub fn name(self) -> &'static str {
+        match self {
+            Form::Bear => "Bear",
+            Form::Wolf => "Wolf",
+            Form::Bird => "Bird",
+        }
+    }
+
+    /// The creature it is drawn as.
+    pub fn kind(self) -> CreatureKind {
+        match self {
+            Form::Bear => CreatureKind::Bear,
+            Form::Wolf => CreatureKind::Wolf,
+            Form::Bird => CreatureKind::Bird,
+        }
+    }
+}
+
+/// A player's form as snapshot state bits.
+pub fn form_flags(form: Option<Form>) -> u16 {
+    (match form {
+        None => 0,
+        Some(Form::Bear) => 1,
+        Some(Form::Wolf) => 2,
+        Some(Form::Bird) => 3,
+    }) << FORM_SHIFT
+}
+
+/// A player's form from snapshot state.
+pub fn form_of(state: u16) -> Option<Form> {
+    match (state >> FORM_SHIFT) & 3 {
+        1 => Some(Form::Bear),
+        2 => Some(Form::Wolf),
+        3 => Some(Form::Bird),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EntityKind {
@@ -294,6 +351,8 @@ pub enum CreatureKind {
     Troll(TrollAge),
     Dragon(Breed),
     Serpent,
+    /// A large bird of prey: what a druid in Bird Form looks like.
+    Bird,
     /// A person of one of the playable races, fighting as a warrior, mage or assassin.
     Fighter(Race, Class),
     /// A guardian the Seraphine left in their ruins: tall, pale, armored, with a greatsword.
@@ -495,6 +554,7 @@ impl CreatureKind {
             CreatureKind::Dragon(Breed::Sapphire) => "Sapphire Dragon",
             CreatureKind::Dragon(Breed::Golden) => "Golden Dragon",
             CreatureKind::Serpent => "Serpent Worm",
+            CreatureKind::Bird => "Bird",
             CreatureKind::Warden => "Seraph Warden",
             CreatureKind::Fighter(race, class) => match (race, class) {
                 (Race::Human, Class::Warrior) => "Human Warrior",

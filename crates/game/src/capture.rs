@@ -63,6 +63,13 @@ pub enum Step {
     Pitch(f32),
     /// Crouch, or stand.
     Crouch(bool),
+    /// Fly a bird by these (pitch, roll, throttle) instead of the mouse; None hands back control. On the ground a
+    /// throttle above zero takes off.
+    Autopilot(Option<(f32, f32, f32)>),
+    /// Back to your own shape.
+    Unshift,
+    /// Turn the view by this much (radians), keeping the pitch.
+    Turn(f32),
     /// Continue the newest save, as the main menu's Continue does.
     LoadLatest,
     Journal(bool),
@@ -97,6 +104,8 @@ impl Script {
                 perf_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("weather") {
                 weather_steps()
+            } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("druid") {
+                druid_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("spells") {
                 spell_steps()
             } else if std::env::var("LUNGJA_GALLERY").as_deref() == Ok("country") {
@@ -263,6 +272,30 @@ fn spell_steps() -> Vec<Step> {
     cast(&mut v, "ward");
     v.extend([Press(r), Wait(0.06), Release(r), Wait(0.3), Shot("m_ward"), Wait(1.0), Pitch(-0.05), Wait(0.5), Shot("m_ward_hud")]);
     v.extend([Pitch(-0.05), Crouch(true), Wait(1.0), Shot("m_crouched"), Crouch(false), Quit]);
+    v
+}
+
+/// Druidry on open ground at noon (run with LUNGJA_ALL_ITEMS=1): the bear standing and striking, the wolf from
+/// behind and the side, and the bird on the ground, taking off, climbing, banking, gliding, diving and stalling.
+fn druid_steps() -> Vec<Step> {
+    use crate::gallery::Spot;
+    use Step::*;
+    let (l, r) = (sim::items::LEFT, sim::items::RIGHT);
+    let mut v = vec![NewGame, Wait(0.3), Begin, WaitForWorld, Wait(3.0), Time(0.45), Sky(Some(worldgen::weather::Sky::Sunny)), Spot(Spot::Plains), Wait(3.0)];
+    let shift = |v: &mut Vec<Step>, item: &'static str| v.extend([Unshift, Wait(0.5), Equip { set: 0, hand: r, item: Some(item) }, Select(0), Wait(0.5), Press(r), Wait(0.1), Release(r), Wait(1.5)]);
+    shift(&mut v, "bear_form");
+    v.extend([Pitch(-0.25), Wait(0.3), Shot("d_bear"), Press(l), Wait(0.25), Shot("d_bear_strike"), Release(l), Wait(1.0)]);
+    shift(&mut v, "wolf_form");
+    v.extend([Pitch(-0.2), Wait(0.3), Shot("d_wolf"), Turn(1.4), Wait(0.5), Shot("d_wolf_side"), Turn(-1.4)]);
+    shift(&mut v, "bird_form");
+    // Away from the hillside the spot looks up at, then off.
+    v.extend([Pitch(-0.3), Wait(0.3), Shot("d_bird_ground"), Turn(std::f32::consts::PI), Wait(0.3)]);
+    v.extend([Autopilot(Some((0.0, 0.0, 1.0))), Wait(1.2), Shot("d_bird_takeoff"), Autopilot(Some((0.04, 0.0, 1.0))), Wait(6.0), Shot("d_bird_climb")]);
+    // A turn: roll into a bank of about 40 degrees, pull through it, roll level again.
+    v.extend([Autopilot(Some((0.0, 0.45, 0.8))), Wait(0.5), Autopilot(Some((0.15, 0.0, 0.8))), Wait(1.0), Shot("d_bird_bank"), Wait(1.0), Autopilot(Some((0.0, -0.45, 0.8))), Wait(0.5)]);
+    v.extend([Autopilot(Some((0.0, 0.0, 0.0))), Wait(3.0), Shot("d_bird_glide"), Autopilot(Some((-0.35, 0.0, 0.0))), Wait(1.2), Shot("d_bird_dive"), Autopilot(Some((0.3, 0.0, 0.6))), Wait(2.0)]);
+    v.extend([Autopilot(Some((1.0, 0.0, 0.0))), Wait(2.0), Shot("d_bird_stall"), Autopilot(Some((0.0, 0.0, 0.5))), Wait(4.0), Shot("d_bird_recovered")]);
+    v.extend([Autopilot(None), Quit]);
     v
 }
 

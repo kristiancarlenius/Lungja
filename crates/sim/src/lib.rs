@@ -10,6 +10,8 @@ mod questline;
 pub mod save;
 pub mod moves;
 pub mod physics;
+pub mod flight;
+pub mod forms;
 pub mod stats;
 mod world;
 

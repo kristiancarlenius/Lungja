@@ -536,6 +536,66 @@ pub fn sneak_eye(ctx: &egui::Context, seen: bool) {
     theme::shadowed(&p, c + Vec2::new(0.0, 18.0), Align2::CENTER_TOP, if seen { "Seen" } else { "Hidden" }, theme::heading_font(15.0), if seen { Color32::from_rgb(240, 120, 100) } else { LIGHT });
 }
 
+/// The flight instruments of Bird Form.
+pub struct Instruments {
+    pub gauges: sim::flight::Gauges,
+    pub throttle: f32,
+    /// Meters above the ground or water.
+    pub height: f32,
+    /// Out of stamina: the wings can only glide.
+    pub tired: bool,
+}
+
+/// Which animal you are and how to change back; in the air, brass flight gauges along the bottom: airspeed, height,
+/// climb and the wing beat, and a stall warning.
+pub fn form(ctx: &egui::Context, form: net::Form, air: Option<&Instruments>) {
+    let p = painter(ctx, "form");
+    let r = ctx.content_rect();
+    let k = hud_scale(ctx);
+    let top = Pos2::new(r.center().x, 112.0);
+    theme::shadowed(&p, top, Align2::CENTER_TOP, format!("{} Form", form.name()), theme::heading_font(20.0 * k), LIGHT);
+    let hint = if air.is_some() { "Mouse: pitch and roll   A/D: rudder   W/S: wing beat   R: own shape" } else if form == net::Form::Bird { "Space: take off   R: own shape" } else { "Mouse: claws and teeth   R: own shape" };
+    theme::shadowed(&p, top + Vec2::new(0.0, 24.0 * k), Align2::CENTER_TOP, hint, theme::heading_font(13.0 * k), theme::PARCHMENT);
+    let Some(a) = air else { return };
+    let g = &a.gauges;
+    let radius = 46.0 * k;
+    let base = Pos2::new(r.center().x, r.bottom() - radius - 22.0 * k);
+    // A dial: brass rim, parchment face, ticks over 270 degrees, a needle at `t` (0 to 1), a label and a reading.
+    let dial = |c: Pos2, t: f32, label: &str, reading: String, warn: bool| {
+        p.circle_filled(c + Vec2::new(2.0, 3.0) * k, radius + 5.0 * k, Color32::from_rgba_unmultiplied(0, 0, 0, 90));
+        p.circle_filled(c, radius + 5.0 * k, BRASS_DARK);
+        p.circle_filled(c, radius + 2.0 * k, BRASS);
+        p.circle_filled(c, radius - 2.0 * k, theme::PARCHMENT);
+        let angle = |t: f32| (135.0f32 + 270.0 * t.clamp(0.0, 1.0)).to_radians();
+        let at = |a: f32, d: f32| c + Vec2::new(a.cos(), a.sin()) * d;
+        for i in 0..=10 {
+            let a = angle(i as f32 / 10.0);
+            let long = i % 5 == 0;
+            p.line_segment([at(a, radius - 4.0 * k), at(a, radius - if long { 13.0 } else { 8.0 } * k)], Stroke::new(if long { 2.0 } else { 1.2 } * k, INK));
+        }
+        theme::shadowed(&p, c + Vec2::new(0.0, -radius * 0.38), Align2::CENTER_CENTER, label, theme::heading_font(11.0 * k), INK_FADED);
+        p.text(c + Vec2::new(0.0, radius * 0.45), Align2::CENTER_CENTER, reading, theme::heading_font(14.0 * k), if warn { OXBLOOD } else { INK });
+        let a = angle(t);
+        p.line_segment([at(a + std::f32::consts::PI, 8.0 * k), at(a, radius - 9.0 * k)], Stroke::new(3.0 * k, OXBLOOD));
+        p.circle_filled(c, 5.0 * k, BRASS_DARK);
+    };
+    let gap = radius * 2.0 + 26.0 * k;
+    dial(base - Vec2::new(gap * 1.5, 0.0), g.speed / sim::flight::MAX_SPEED, "Airspeed", format!("{:.0} km/h", g.speed * 3.6), g.stalled);
+    dial(base - Vec2::new(gap * 0.5, 0.0), (a.height / 300.0).sqrt(), "Height", format!("{:.0} m", a.height), a.height < 8.0 && g.climb < -4.0);
+    dial(base + Vec2::new(gap * 0.5, 0.0), 0.5 + g.climb / 30.0, "Climb", format!("{:+.1} m/s", g.climb), false);
+    // The wing beat as a brass lever in a slot.
+    let slot = Rect::from_center_size(base + Vec2::new(gap * 1.25, 0.0), Vec2::new(18.0, radius * 2.0) * Vec2::new(k, 1.0));
+    p.rect_filled(slot.expand(4.0 * k), CornerRadius::same(4), BRASS_DARK);
+    p.rect_filled(slot, CornerRadius::same(3), Color32::from_rgb(30, 20, 12));
+    let fill = Rect::from_min_max(Pos2::new(slot.left(), slot.bottom() - slot.height() * a.throttle), slot.max);
+    p.rect_filled(fill, CornerRadius::same(3), if a.tired { INK_FADED } else { Color32::from_rgb(70, 190, 70) });
+    p.rect_filled(Rect::from_center_size(Pos2::new(slot.center().x, fill.top()), Vec2::new(30.0, 7.0) * k), CornerRadius::same(2), BRASS);
+    theme::shadowed(&p, Pos2::new(slot.center().x, slot.bottom() + 8.0 * k), Align2::CENTER_TOP, if a.tired { "Tired" } else { "Wings" }, theme::heading_font(12.0 * k), LIGHT);
+    if g.stalled {
+        theme::plaque(&p, base + Vec2::new(0.0, -radius - 34.0 * k), "STALL", theme::heading_font(18.0 * k));
+    }
+}
+
 pub fn hurt(ctx: &egui::Context, amount: f32) {
     if amount <= 0.0 {
         return;
@@ -568,6 +628,14 @@ pub fn describe(d: &ItemDef) -> String {
         ItemKind::Bow { .. } => format!("{:.0} dmg at full draw", d.damage()),
         ItemKind::Shooter { reload, .. } => format!("{:.0} dmg  reload {:.1} s", d.damage(), reload),
         ItemKind::Spell { spell: Spell::Heal, .. } => format!("{:.0} health/s", d.damage()),
+        ItemKind::Spell { spell: spell @ (Spell::BearForm | Spell::WolfForm | Spell::BirdForm), .. } => {
+            let form = spell.form().unwrap();
+            let s = sim::forms::shape(form);
+            match form {
+                sim::forms::Form::Bird => "fly; R: change back".to_string(),
+                _ => format!("health x{:.1}, +{:.0} armor; R: change back", s.health, s.armor),
+            }
+        }
         ItemKind::Spell { spell: Spell::Fear, .. } => format!("flee {:.0} s", d.damage()),
         ItemKind::Spell { spell: Spell::FireCast, .. } => format!("{:.0} dmg/s  {:.0} m", d.damage(), items::FIRE_CAST_REACH),
         ItemKind::Spell { spell: Spell::Stones, .. } => format!("{} x {:.0} dmg", items::STONES, d.damage() / items::STONES as f32),

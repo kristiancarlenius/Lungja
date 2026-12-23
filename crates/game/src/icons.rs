@@ -170,6 +170,51 @@ pub fn draw_in(p: &Painter, rect: Rect, def: &ItemDef, alpha: f32, upright: bool
                 p.circle_filled(at(x - r * 0.3, y - r * 0.3), s * r * 0.35, fade(shade(col, 1.35), alpha * 0.8));
             }
         }
+        Model::Shape => {
+            let fur = fade(Color32::from_rgb(196, 150, 92), alpha);
+            let ink = Stroke::new(s * 0.05, fade(Color32::from_rgb(60, 40, 22), alpha));
+            match def.kind {
+                sim::items::ItemKind::Spell { spell: sim::items::Spell::BearForm, .. } => {
+                    // A bear's paw print: a broad pad and five toes.
+                    p.add(Shape::ellipse_filled(at(0.0, 0.25), Vec2::new(s * 0.5, s * 0.36), fur));
+                    for (x, y) in [(-0.56f32, -0.22f32), (-0.3, -0.48), (0.0, -0.56), (0.3, -0.48), (0.56, -0.22)] {
+                        p.circle_filled(at(x, y), s * 0.15, fur);
+                        p.circle_stroke(at(x, y), s * 0.15, ink);
+                    }
+                }
+                sim::items::ItemKind::Spell { spell: sim::items::Spell::WolfForm, .. } => {
+                    // A wolf's head from the front: ears, a long muzzle, eyes.
+                    let grey = fade(Color32::from_rgb(170, 166, 158), alpha);
+                    p.add(Shape::convex_polygon(vec![at(-0.62, -0.25), at(-0.45, -0.85), at(-0.15, -0.4)], grey, ink));
+                    p.add(Shape::convex_polygon(vec![at(0.62, -0.25), at(0.45, -0.85), at(0.15, -0.4)], grey, ink));
+                    p.add(Shape::convex_polygon(vec![at(-0.62, -0.3), at(0.0, -0.5), at(0.62, -0.3), at(0.4, 0.3), at(0.0, 0.8), at(-0.4, 0.3)], grey, ink));
+                    for x in [-0.25f32, 0.25] {
+                        p.circle_filled(at(x, -0.1), s * 0.07, fade(Color32::from_rgb(240, 200, 60), alpha));
+                    }
+                    p.circle_filled(at(0.0, 0.62), s * 0.1, fade(Color32::from_rgb(30, 26, 24), alpha));
+                }
+                _ => {
+                    // A bird with its wings spread wide.
+                    let wing = |side: f32| vec![at(0.0, -0.05), at(side * 0.45, -0.4), at(side * 0.95, -0.3), at(side * 0.6, 0.0), at(side * 0.2, 0.15)];
+                    let brown = fade(Color32::from_rgb(120, 84, 52), alpha);
+                    for side in [-1.0f32, 1.0] {
+                        let pts = wing(side);
+                        let pts = if side < 0.0 { pts.into_iter().rev().collect() } else { pts };
+                        p.add(Shape::convex_polygon(pts, brown, ink));
+                    }
+                    p.add(Shape::ellipse_filled(at(0.0, 0.15), Vec2::new(s * 0.14, s * 0.34), brown));
+                    p.circle_filled(at(0.0, -0.22), s * 0.13, fade(Color32::from_rgb(236, 230, 214), alpha));
+                    p.add(Shape::convex_polygon(vec![at(-0.18, 0.42), at(0.18, 0.42), at(0.0, 0.7)], brown, ink));
+                }
+            }
+        }
+        Model::Claws => {
+            // Three claw marks.
+            for k in 0..3 {
+                let x = -0.4 + k as f32 * 0.4;
+                p.line_segment([at(x - 0.2, -0.6), at(x + 0.2, 0.6)], Stroke::new(s * 0.12, fade(Color32::from_rgb(220, 210, 190), alpha)));
+            }
+        }
         Model::Flame | Model::Frost | Model::Heal | Model::Illusion if spell_icon(p, def, &at, s, alpha) => {}
         Model::Flame | Model::Frost | Model::Heal | Model::Illusion => {
             let col = match def.model {

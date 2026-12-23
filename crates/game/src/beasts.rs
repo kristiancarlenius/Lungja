@@ -1,7 +1,8 @@
 //! Beasts and monsters drawn as puppets: low poly parts built here, posed every frame from how the creature moves
 //! and the state flags the host sends. Wolves, dire wolves, bears, polar bears, rats and giant rats walk on four
 //! legs; trolls and ghouls on two; pixies hover on flapping wings; dragons walk, spread their wings and breathe
-//! fire; serpent worms travel under the ground and burst out of it.
+//! fire; serpent worms travel under the ground and burst out of it. The bird (a druid in Bird Form) hops on the
+//! ground with its wings folded, and in the air glides with them spread or beats them.
 
 use std::collections::HashMap;
 
@@ -411,6 +412,64 @@ fn pixie(r: &mut Renderer) -> Pixie {
     Pixie { body: r.upload_mesh(&body), wing: r.upload_mesh(&wing), arm: r.upload_mesh(&arm), orb: r.upload_mesh(&orb) }
 }
 
+// --- bird ---------------------------------------------------------------------------------------------------------
+
+struct Bird {
+    body: MeshId,
+    head: MeshId,
+    tail: MeshId,
+    legs: MeshId,
+    /// Inner and outer wing, right then left (mirrored).
+    wing_in: [MeshId; 2],
+    wing_out: [MeshId; 2],
+}
+
+/// Inner wing length, shoulder to wrist.
+const WING_IN: f32 = 0.52;
+
+fn bird(r: &mut Renderer) -> Bird {
+    let (brown, dark, pale, cream, gold) = (0x5c3f26, 0x3a2717, 0x8a6a48, 0xe6dcc6, 0xe0b030);
+    let mut body = MeshData::default();
+    put_blob(&mut body, Vec3::ZERO, Vec3::new(0.13, 0.12, 0.3), brown, 11, mat::FUR);
+    put_blob(&mut body, Vec3::new(0.0, -0.04, 0.03), Vec3::new(0.1, 0.09, 0.22), pale, 12, mat::FUR);
+    let mut head = MeshData::default();
+    put_blob(&mut head, Vec3::new(0.0, 0.02, 0.05), Vec3::new(0.085, 0.085, 0.1), cream, 13, mat::FUR);
+    place(&mut head, MeshData::frustum(6, 0.034, 0.004, 0.1, rgb(gold)), mat::WOOD, rx(PI / 2.0), Vec3::new(0.0, 0.0, 0.12));
+    for x in [-0.05f32, 0.05] {
+        eye(&mut head, Vec3::new(x, 0.04, 0.1), 0.012, 0xf0c020);
+    }
+    let mut tail = MeshData::default();
+    put_blob(&mut tail, Vec3::new(0.0, 0.0, -0.15), Vec3::new(0.13, 0.016, 0.17), dark, 14, mat::FUR);
+    put_blob(&mut tail, Vec3::new(0.0, 0.01, -0.2), Vec3::new(0.11, 0.012, 0.13), cream, 15, mat::FUR);
+    let mut legs = MeshData::default();
+    for x in [-0.05f32, 0.05] {
+        limb(&mut legs, Vec3::new(x, 0.0, 0.0), Vec3::new(x, -0.22, 0.02), 0.025, 0.014, 5, rgb(gold), mat::SKIN);
+        for k in [-1.0f32, 0.0, 1.0] {
+            limb(&mut legs, Vec3::new(x, -0.22, 0.02), Vec3::new(x + k * 0.03, -0.24, 0.08), 0.01, 0.005, 4, rgb(0x302820), mat::SKIN);
+        }
+    }
+    // Wings along +x: a broad inner part, and an outer part ending in spread primary feathers.
+    let mut wing_in = MeshData::default();
+    put_blob(&mut wing_in, Vec3::new(WING_IN * 0.5, 0.0, -0.03), Vec3::new(WING_IN * 0.52, 0.024, 0.16), brown, 16, mat::FUR);
+    put_blob(&mut wing_in, Vec3::new(WING_IN * 0.45, 0.012, 0.03), Vec3::new(WING_IN * 0.45, 0.014, 0.07), pale, 17, mat::FUR);
+    let mut wing_out = MeshData::default();
+    put_blob(&mut wing_out, Vec3::new(0.28, 0.0, -0.05), Vec3::new(0.3, 0.02, 0.12), dark, 18, mat::FUR);
+    for k in 0..5 {
+        let a = -0.25 + k as f32 * 0.13;
+        let at = Vec3::new(0.55, 0.0, -0.05) + Vec3::new(a.cos(), 0.0, -a.sin()) * 0.08;
+        put_blob(&mut wing_out, at, Vec3::new(0.11, 0.008, 0.026), dark, 19 + k as u64, mat::FUR);
+    }
+    let pair = |r: &mut Renderer, m: &MeshData| [r.upload_mesh(m), r.upload_mesh(&mirrored(m))];
+    Bird {
+        body: r.upload_mesh(&body),
+        head: r.upload_mesh(&head),
+        tail: r.upload_mesh(&tail),
+        legs: r.upload_mesh(&legs),
+        wing_in: pair(r, &wing_in),
+        wing_out: pair(r, &wing_out),
+    }
+}
+
 // --- dragon -------------------------------------------------------------------------------------------------------
 
 struct DragonBody {
@@ -587,6 +646,7 @@ enum Body {
     Pixie(Pixie),
     Dragon(DragonBody),
     Worm(Worm),
+    Bird(Bird),
 }
 
 #[derive(Default)]
@@ -774,6 +834,7 @@ impl Beasts {
                 | CreatureKind::Troll(_)
                 | CreatureKind::Dragon(_)
                 | CreatureKind::Serpent
+                | CreatureKind::Bird
         )
     }
 
@@ -809,6 +870,7 @@ impl Beasts {
             CreatureKind::Ghoul | CreatureKind::Troll(_) => Body::Biped(biped(r, kind)),
             CreatureKind::Dragon(b) => Body::Dragon(dragon(r, b)),
             CreatureKind::Serpent => Body::Worm(worm(r)),
+            CreatureKind::Bird => Body::Bird(bird(r)),
             _ => Body::Quad(quad(r, kind)),
         };
         let loaded = creature_dir().and_then(|dir| {
@@ -833,6 +895,7 @@ impl Beasts {
                 Body::Pixie(px) => draw_pixie(&mut p, px, &pose, 0.0, 0, 0),
                 Body::Dragon(d) => draw_dragon(&mut p, d, &pose, 0.0, 0),
                 Body::Worm(w) => draw_worm(&mut p, w, &pose, 0.0, 0),
+                Body::Bird(b) => draw_bird(&mut p, b, &pose, 0.0, 0, 0),
             }
             if let Some(rec) = p.rec.take() {
                 let boxes = crate::hitfit::fit(mesh, &model.joints(&rec), &model.names, 1.0);
@@ -898,6 +961,10 @@ impl Beasts {
             Body::Worm(w) => {
                 p.pos += DVec3::Y * BURROW_DEPTH * (s & FLAG_BURROW != 0) as u8 as f64;
                 draw_worm(&mut p, w, pose, time, s);
+            }
+            Body::Bird(b) => {
+                pose.phase += moved / 0.22 * std::f32::consts::TAU;
+                draw_bird(&mut p, b, pose, time, e.id, s);
             }
         }
         if let (Some(m), Some(rec)) = (rig, p.rec.take())
@@ -1030,6 +1097,39 @@ fn draw_pixie(p: &mut Puppet, px: &Pixie, pose: &Pose, time: f32, id: u64, state
         let at = center + tilt * Vec3::new(0.0, 0.05, 0.14);
         let world = p.pos + (p.rot * (at * p.scale)).as_dvec3();
         p.r.draw_lit(p.camera, px.orb, world, p.rot, Vec3::splat(p.scale * glow), Vec4::ONE, p.light);
+    }
+}
+
+/// The bird: `pose.wings` is how far it is in the air (0 standing, wings folded; 1 flying, wings spread). In the
+/// air `FLAG_DASH` beats the wings, otherwise it glides. Standing, it sits up a little and hops as it walks.
+fn draw_bird(p: &mut Puppet, b: &Bird, pose: &Pose, time: f32, id: u64, state: u16) {
+    let air = pose.wings.clamp(0.0, 1.0);
+    let ground = 1.0 - air;
+    let t = time + id as f32 * 0.37;
+    let hop = (pose.phase * 0.5).sin().abs() * 0.05 * pose.stride * ground;
+    let center = Vec3::new(0.0, 0.3 * ground + hop, 0.0);
+    let body_rot = rx(-0.4 * ground);
+    p.part("body".into(), b.body, center, body_rot);
+    let look = (t * 0.9).sin() * 0.5 * ground * (1.0 - pose.stride);
+    p.part("head".into(), b.head, center + body_rot * Vec3::new(0.0, 0.08, 0.28), body_rot * rx(0.4 * ground) * Quat::from_rotation_y(look));
+    p.part("tail".into(), b.tail, center + body_rot * Vec3::new(0.0, 0.02, -0.25), body_rot * rx(-0.25 * ground + 0.05 * (t * 1.7).sin() * air));
+    p.part("legs".into(), b.legs, center + body_rot * Vec3::new(0.0, -0.08, 0.02), body_rot * rx(0.4 * ground + 1.35 * air));
+    // Wings: a beat when flapping, a slow sway gliding; folded flat against the sides on the ground.
+    let beat = if state & FLAG_DASH != 0 { (t * 9.0).sin() } else { 0.06 * (t * 1.3).sin() };
+    let lag = if state & FLAG_DASH != 0 { (t * 9.0 - 0.6).sin() } else { beat };
+    let fold = 1.35 * ground;
+    let fold_out = 3.25 * ground;
+    let stand = 1.2 * ground;
+    let in_flap = (0.12 + beat * 0.75) * air;
+    let out_flap = (0.05 + lag * 0.45) * air;
+    for (k, side) in [(0usize, 1.0f32), (1, -1.0)] {
+        let tag = if side > 0.0 { "p" } else { "n" };
+        let root = center + body_rot * Vec3::new(side * 0.1, 0.05, 0.06);
+        let inner = body_rot * Quat::from_rotation_y(side * fold) * Quat::from_rotation_z(side * in_flap);
+        p.part(format!("wing_{tag}_0"), b.wing_in[k], root, inner * rx(-stand));
+        let wrist = root + inner * Vec3::new(side * WING_IN, 0.0, 0.0);
+        let outer = body_rot * Quat::from_rotation_y(side * (fold + fold_out)) * Quat::from_rotation_z(side * (in_flap + out_flap));
+        p.part(format!("wing_{tag}_1"), b.wing_out[k], wrist, outer * rx(-stand));
     }
 }
 

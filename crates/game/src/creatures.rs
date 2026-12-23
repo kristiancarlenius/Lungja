@@ -462,7 +462,18 @@ impl Creatures {
     }
 
     /// Draws another player as an adventurer.
+    /// A player in an animal's form (another player, or you seen from behind): drawn as that animal. Players face
+    /// along -Z of their rotation, beasts along +Z.
+    pub fn draw_form(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, form: net::Form, dt: f32, light: Option<f32>) {
+        let turned = RenderEntity { rot: e.rot * engine::glam::Quat::from_rotation_y(std::f32::consts::PI), ..*e };
+        self.beasts.draw(r, camera, &turned, form.kind(), dt, light);
+    }
+
     pub fn draw_player(&mut self, r: &mut Renderer, camera: &Camera, e: &RenderEntity, dt: f32, light: Option<f32>) -> bool {
+        if let Some(form) = net::form_of(e.state) {
+            self.draw_form(r, camera, e, form, dt, light);
+            return true;
+        }
         // Snapshots do not carry the player's race yet: a human warrior until they do.
         let person = self.library.person("Human", false, "warrior");
         let model = person.as_deref().unwrap_or("Knight");

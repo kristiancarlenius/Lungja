@@ -15,7 +15,7 @@
 // Tiers: Common, Skilled, Veteran, Expert, Legendary. Weapons and spells need skill 0/20/40/60/80 in their skill,
 //   armor needs character level 1/5/10/18/25.
 // skill: ShortSword, Dagger, LongSword, Greatsword, Axe, TwoHandedAxe, TwoHandedHammer, Mace, Shield, Bow, Crossbow,
-//   Spear, Elementalism, Grace, Conjuration, Illusion, BlowDarts.
+//   Spear, Elementalism, Grace, Conjuration, Illusion, BlowDarts, Druidry.
 // Melee: damage per hit, reach in meters, swing time in seconds, stamina per swing.
 // Bow: damage at full draw, arrow speed in m/s, seconds to full draw.
 // Shooter (crossbow, blowpipe): damage per shot, speed in m/s, seconds to reload, missile Bolt or Dart.
@@ -83,5 +83,12 @@
         (id: "ward", name: "Ward", hands: One, tier: Common, skill: Grace, model: Ward, kind: Spell(spell: Ward, mana: 25.0, cooldown: 1.0, power: 20.0)),
         (id: "ward_other", name: "Ward Other", hands: One, tier: Common, skill: Grace, model: Ward, kind: Spell(spell: WardOther, mana: 28.0, cooldown: 1.0, power: 20.0)),
         (id: "ward_circle", name: "Ward Circle", hands: One, tier: Skilled, skill: Grace, model: Ward, kind: Spell(spell: WardCircle, mana: 50.0, cooldown: 3.0, power: 15.0)),
+        // Druidry: the forms cost mana once; R (or picking a weapon set) changes you back.
+        (id: "bear_form", name: "Bear Form", hands: One, tier: Common, skill: Druidry, model: Shape, kind: Spell(spell: BearForm, mana: 40.0, cooldown: 1.0, power: 0.0)),
+        (id: "wolf_form", name: "Wolf Form", hands: One, tier: Common, skill: Druidry, model: Shape, kind: Spell(spell: WolfForm, mana: 30.0, cooldown: 1.0, power: 0.0)),
+        (id: "bird_form", name: "Bird Form", hands: One, tier: Common, skill: Druidry, model: Shape, kind: Spell(spell: BirdForm, mana: 35.0, cooldown: 1.0, power: 0.0)),
+        // What the animals fight with (never found or carried).
+        (id: "bear_claws", name: "Bear Claws", hands: One, tier: Common, skill: Druidry, model: Claws, kind: Melee(damage: 24.0, reach: 2.7, swing: 0.7, stamina: 10.0)),
+        (id: "wolf_fangs", name: "Wolf Fangs", hands: One, tier: Common, skill: Druidry, model: Claws, kind: Melee(damage: 12.0, reach: 2.3, swing: 0.36, stamina: 5.0)),
     ],
 )
