@@ -99,8 +99,8 @@ pub enum ClientMsg {
     PlayerState { pos: DVec3, yaw: f32, pitch: f32, roll: f32, sprint: bool, crouch: bool, view_tick: f64 },
     /// Return to your own shape from an animal form.
     Unshift,
-    /// A bird hit the ground or a wall too fast, at this speed (m/s): it hurts.
-    Crash { speed: f32 },
+    /// You landed (or a flying bird hit something) at this speed, m/s: the host decides how much it hurts.
+    Fall { speed: f32 },
     Interact { entity: u64 },
     /// Mouse button for a hand went down or up. Hand 0 is left, 1 is right.
     Hand { hand: u8, down: bool },

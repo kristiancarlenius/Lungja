@@ -347,6 +347,13 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
     swamps and taiga greyer). Over a test world: sunny 44%, overcast 23%, clear 17%, rain or snow 16%.
   - LUNGJA_WEATHER forces a kind of sky; LUNGJA_GALLERY=sky reviews them.
   - Not done: cloud shadows on the ground.
+- Fall damage (2026-12-23). The movement controller records the hardest landing (`Controller::impact`, not when
+  landing in water); the client sends it (`ClientMsg::Fall`, which also carries a flying bird's crash speed) and
+  the host applies `Fighter::fall`: nothing up to the safe speed, then a share of maximum health rising with the
+  1.4th power to all of it at the deadly speed; armor does not count. Person 13.5 / 30 m/s (about a 3 m and a 16 m
+  drop with the game's 28 m/s^2 gravity), wolf 15 / 32, bear 12.5 / 28, bird 13 / 36 (its whole airspeed). Not
+  in the first two seconds, nor after teleports. Unit tested (`a_landing_records_how_hard_it_was`,
+  `falls_hurt_by_how_hard_you_land`).
 - Druidry: animal forms and flight (2026-12-22). Protocol 15.
   - New skill Druidry (19th) and spells Bear Form, Wolf Form and Bird Form (Common loot). Casting one turns you into
     the animal (`Fighter::shift`); R, or picking a weapon set, turns you back. Health keeps its share of the
@@ -364,7 +371,7 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
     airflow, so it holds a glide by itself, banks into turns, drops its nose in a stall, and controls go soft when
     slow. Mouse is a spring-centred stick (pitch, roll), A/D rudder, W/S throttle; flapping hard drains stamina like
     sprinting and an empty bar only lets it glide. The client flies it, sends yaw, pitch and roll (`PlayerState`
-    gained `roll`), lands under 13 m/s and crashes faster (`ClientMsg::Crash`, the host hurts the bird). Chase
+    gained `roll`), lands under 13 m/s and crashes faster (`ClientMsg::Fall`, the host hurts the bird). Chase
     camera banks partly with the bird (`Camera::roll`). Brass gauges: airspeed, height, climb, wing beat, STALL.
   - Creatures' melee cannot reach a bird more than 2 m above them; archers and casters can.
   - LUNGJA_GALLERY=druid (with LUNGJA_ALL_ITEMS=1) reviews it.

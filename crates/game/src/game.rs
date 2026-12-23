@@ -588,6 +588,12 @@ impl Session {
             })
             .collect();
         self.player.update(&self.map, &self.colliders, &solid, &MoveInput { wish, jump }, dt);
+        // A hard landing hurts (the host decides how much); not in the first moments, while the world settles.
+        let impact = std::mem::take(&mut self.player.impact);
+        if impact > 12.0 && !self.player.flying && !dead && self.time > 2.0 {
+            self.client.send(ClientMsg::Fall { speed: impact });
+            self.shake = self.shake.max(((impact - 12.0) / 30.0).min(0.4));
+        }
 
         let speed = self.player.horizontal_speed();
         if self.player.on_ground && !self.player.flying && speed > 0.5 {
@@ -700,7 +706,7 @@ impl Session {
             let at = hit.map_or(f.pos, |t| from.lerp(f.pos, (t - 0.15).max(0.0)));
             let speed = f.vel.length();
             if speed > LAND_SPEED || f.vel.y < -7.0 {
-                self.client.send(ClientMsg::Crash { speed });
+                self.client.send(ClientMsg::Fall { speed: speed.max(-f.vel.y) });
                 self.shake = 0.5;
                 self.toast("Crashed".into(), egui::Color32::from_rgb(240, 150, 120));
             }
@@ -826,6 +832,7 @@ impl Session {
     fn look_from(&mut self, eng: &mut Engine, feet: DVec3, yaw: f32, pitch: f32) {
         self.player.feet = feet + DVec3::Y * 0.05;
         self.player.vel = Vec3::ZERO;
+        self.player.impact = 0.0;
         eng.camera.yaw = yaw;
         eng.camera.pitch = pitch;
     }
@@ -1069,6 +1076,7 @@ impl Session {
         if let Some(p) = self.client.teleport.take() {
             self.player.feet = p;
             self.player.vel = Vec3::ZERO;
+            self.player.impact = 0.0;
         }
         self.prev_hp = self.entities.iter().map(|e| (e.id, e.hp)).collect();
         self.entities = self.client.interpolated();

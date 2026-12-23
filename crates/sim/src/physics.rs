@@ -309,6 +309,8 @@ pub struct Controller {
     pub swimming: bool,
     /// Body height in meters: what fits under a beam, and where the eyes are.
     pub height: f64,
+    /// The hardest landing since this was last taken (downward speed, m/s), for fall damage. Water breaks a fall.
+    pub impact: f32,
 }
 
 pub struct MoveInput {
@@ -324,7 +326,7 @@ fn terrain_slope(map: &WorldMap, x: f64, z: f64) -> Vec2 {
 
 impl Controller {
     pub fn new(feet: DVec3) -> Self {
-        Self { feet, vel: Vec3::ZERO, on_ground: false, flying: false, swimming: false, height: HEIGHT }
+        Self { feet, vel: Vec3::ZERO, on_ground: false, flying: false, swimming: false, height: HEIGHT, impact: 0.0 }
     }
 
     pub fn with_height(mut self, height: f64) -> Self {
@@ -457,6 +459,9 @@ impl Controller {
         }
 
         if self.feet.y <= ground {
+            if !self.on_ground && self.vel.y < 0.0 {
+                self.impact = self.impact.max(-self.vel.y);
+            }
             self.feet.y = ground;
             self.vel.y = 0.0;
             self.on_ground = true;
@@ -472,6 +477,30 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_landing_records_how_hard_it_was() {
+        let map = worldgen::generate(worldgen::WorldConfig { seed: 3, size: 2048.0, ..Default::default() }, &|_, _| {});
+        let colliders = Colliders::default();
+        // Dropped from 10 m onto dry ground well away from anything built.
+        let [x, _, z] = map.spawn;
+        let (x, z) = ((x + 300.0) as f64, z as f64);
+        let ground = map.height_at(x, z) as f64;
+        assert!(map.water_at(x, z).is_none());
+        let mut c = Controller::new(DVec3::new(x, ground + 10.0, z));
+        for _ in 0..120 {
+            c.update(&map, &colliders, &[], &MoveInput { wish: Vec3::ZERO, jump: false }, 1.0 / 60.0);
+        }
+        let expected = (2.0 * GRAVITY * 10.0).sqrt();
+        assert!((c.impact - expected).abs() < 1.5, "landed at {:.1} m/s, expected about {expected:.1}", c.impact);
+        // Standing still adds nothing more.
+        let first = std::mem::take(&mut c.impact);
+        assert!(first > 0.0);
+        for _ in 0..30 {
+            c.update(&map, &colliders, &[], &MoveInput { wish: Vec3::ZERO, jump: false }, 1.0 / 60.0);
+        }
+        assert_eq!(c.impact, 0.0);
+    }
 
     #[test]
     fn trees_are_solid() {

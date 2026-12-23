@@ -203,6 +203,37 @@ impl Fighter {
         (self.attr.health + 12.0 * (self.level - 1) as f32) * self.form.map_or(1.0, |f| crate::forms::shape(f).health)
     }
 
+    /// Landing speeds (m/s) that start to hurt and that kill, for your shape: about a 3 m and a 16 m drop for a
+    /// person (gravity here is 28 m/s^2); a wolf lands lighter, a bear harder; a flying bird's crash counts its
+    /// whole airspeed.
+    pub fn fall_limits(&self) -> (f32, f32) {
+        match self.form {
+            None => (13.5, 30.0),
+            Some(net::Form::Wolf) => (15.0, 32.0),
+            Some(net::Form::Bear) => (12.5, 28.0),
+            Some(net::Form::Bird) => (crate::flight::LAND_SPEED, 36.0),
+        }
+    }
+
+    /// Fall damage for landing at `speed`: nothing up to the safe speed, then rising steeply to all your health at
+    /// the deadly one. Armor does not help. Returns the damage.
+    pub fn fall(&mut self, speed: f32) -> f32 {
+        let (safe, deadly) = self.fall_limits();
+        if self.dead.is_some() || speed <= safe {
+            return 0.0;
+        }
+        let share = ((speed - safe) / (deadly - safe)).powf(1.4);
+        let hurt = (share * self.max_health()).min(self.health);
+        self.health -= hurt;
+        self.hurt = 0.4;
+        if self.health <= 0.0 {
+            self.health = 0.0;
+            self.dead = Some(0.0);
+            self.form = None;
+        }
+        hurt
+    }
+
     /// Takes an animal's form, or (None) your own again. Health keeps its share of the maximum; the hands let go.
     pub fn shift(&mut self, form: Option<net::Form>) {
         if form == self.form {

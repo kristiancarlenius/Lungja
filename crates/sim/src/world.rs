@@ -281,13 +281,9 @@ impl Sim {
                         f.shift(None);
                     }
                 }
-                ClientMsg::Crash { speed } => {
-                    if let Some(&e) = self.players.get(&c)
-                        && let Ok((t, f)) = self.world.query_one_mut::<(&Transform, &mut Fighter)>(e)
-                        && f.form == Some(net::Form::Bird)
-                    {
-                        let hurt = (speed.min(crate::flight::MAX_SPEED) - crate::flight::LAND_SPEED).max(0.0) * 3.0;
-                        f.take_hit(hurt, t.pos, t.pos, false);
+                ClientMsg::Fall { speed } => {
+                    if let Some(mut f) = self.fighter(c) {
+                        f.fall(speed.min(100.0));
                     }
                 }
                 ClientMsg::Equip { slot, hand, item } => {
@@ -723,6 +719,34 @@ mod tests {
         let f = sim.world.get::<&crate::combat::Fighter>(me).unwrap();
         assert_eq!(f.form, None);
         assert!((f.max_health() - max).abs() < 0.01);
+    }
+
+    #[test]
+    fn falls_hurt_by_how_hard_you_land() {
+        let (mut sim, mut server, mut client, me) = joined();
+        let health = |sim: &Sim| sim.world.get::<&crate::combat::Fighter>(me).unwrap().health;
+        let max = sim.world.get::<&crate::combat::Fighter>(me).unwrap().max_health();
+        // A jump, or a drop of a couple of meters: nothing.
+        client.send(ClientMsg::Fall { speed: 10.0 });
+        pump(&mut sim, &mut server);
+        assert_eq!(health(&sim), max);
+        // About 8 m: hurts, but not badly.
+        client.send(ClientMsg::Fall { speed: 21.0 });
+        pump(&mut sim, &mut server);
+        let after = health(&sim);
+        assert!(after < max && after > max * 0.5, "an 8 m drop left {after:.0} of {max:.0}");
+        // A wolf lands the same drop better than a person did.
+        sim.world.get::<&mut crate::combat::Fighter>(me).unwrap().health = max;
+        sim.world.get::<&mut crate::combat::Fighter>(me).unwrap().shift(Some(net::Form::Wolf));
+        let wolf_max = sim.world.get::<&crate::combat::Fighter>(me).unwrap().max_health();
+        client.send(ClientMsg::Fall { speed: 21.0 });
+        pump(&mut sim, &mut server);
+        assert!(health(&sim) / wolf_max > after / max);
+        // 16 m and more kills, and armor does not help.
+        sim.world.get::<&mut crate::combat::Fighter>(me).unwrap().shift(None);
+        client.send(ClientMsg::Fall { speed: 31.0 });
+        pump(&mut sim, &mut server);
+        assert!(sim.world.get::<&crate::combat::Fighter>(me).unwrap().dead.is_some());
     }
 
     #[test]

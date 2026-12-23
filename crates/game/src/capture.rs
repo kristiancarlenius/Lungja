@@ -291,10 +291,11 @@ fn druid_steps() -> Vec<Step> {
     // Away from the hillside the spot looks up at, then off.
     v.extend([Pitch(-0.3), Wait(0.3), Shot("d_bird_ground"), Turn(std::f32::consts::PI), Wait(0.3)]);
     v.extend([Autopilot(Some((0.0, 0.0, 1.0))), Wait(1.2), Shot("d_bird_takeoff"), Autopilot(Some((0.04, 0.0, 1.0))), Wait(6.0), Shot("d_bird_climb")]);
+    // At the top of the climb: pull into a stall, then let go and let the nose drop until it flies again.
+    v.extend([Autopilot(Some((1.0, 0.0, 0.0))), Wait(1.6), Shot("d_bird_stall"), Autopilot(Some((0.0, 0.0, 0.6))), Wait(3.0), Shot("d_bird_recovered")]);
     // A turn: roll into a bank of about 40 degrees, pull through it, roll level again.
     v.extend([Autopilot(Some((0.0, 0.45, 0.8))), Wait(0.5), Autopilot(Some((0.15, 0.0, 0.8))), Wait(1.0), Shot("d_bird_bank"), Wait(1.0), Autopilot(Some((0.0, -0.45, 0.8))), Wait(0.5)]);
     v.extend([Autopilot(Some((0.0, 0.0, 0.0))), Wait(3.0), Shot("d_bird_glide"), Autopilot(Some((-0.35, 0.0, 0.0))), Wait(1.2), Shot("d_bird_dive"), Autopilot(Some((0.3, 0.0, 0.6))), Wait(2.0)]);
-    v.extend([Autopilot(Some((1.0, 0.0, 0.0))), Wait(2.0), Shot("d_bird_stall"), Autopilot(Some((0.0, 0.0, 0.5))), Wait(4.0), Shot("d_bird_recovered")]);
     v.extend([Autopilot(None), Quit]);
     v
 }
