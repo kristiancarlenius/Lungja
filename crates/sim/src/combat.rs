@@ -288,6 +288,21 @@ impl Fighter {
         self.attr.magic + 6.0 * (self.level - 1) as f32
     }
 
+    /// Kilograms carried: everything in the pack and everything worn.
+    pub fn load(&self) -> f32 {
+        self.bag.iter().chain(self.worn.iter()).flatten().filter_map(|&i| items::get(i)).map(|d| d.weight).sum()
+    }
+
+    /// How much can be carried: the attribute, and 4 kg more for every level.
+    pub fn capacity(&self) -> f32 {
+        self.attr.carry + 4.0 * (self.level - 1) as f32
+    }
+
+    /// Carrying more than you can: no sprinting (and the client walks you at half speed).
+    pub fn encumbered(&self) -> bool {
+        self.load() > self.capacity()
+    }
+
     /// Whether this character's skills and level allow using the item.
     pub fn can_use(&self, def: &ItemDef) -> bool {
         stats::can_use(def, &self.skills, self.level)
@@ -357,6 +372,8 @@ impl Fighter {
             ward_left: self.ward_left,
             form: self.form,
             mount: self.mount.map(|(_, kind)| (self.mount_id, kind)),
+            load: self.load(),
+            capacity: self.capacity(),
         }
     }
 

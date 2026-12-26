@@ -229,6 +229,7 @@ impl Sim {
                     // Developer shortcut: every item, every skill at 100, level 25.
                     if std::env::var_os("LUNGJA_ALL_ITEMS").is_some() {
                         fighter.bag = crate::pack::everything(&fighter.worn);
+                        fighter.attr.carry = 100_000.0;
                         for s in items::Skill::ALL {
                             fighter.skills.set(s, crate::stats::MAX_SKILL);
                         }
@@ -264,7 +265,7 @@ impl Sim {
                         };
                         f.yaw = yaw;
                         f.pitch = pitch;
-                        f.sprint = sprint;
+                        f.sprint = sprint && (f.mount.is_some() || !f.encumbered());
                         f.crouch = crouch && !sprint;
                     }
                 }
@@ -847,6 +848,47 @@ mod tests {
         client.send(ClientMsg::TakeAll);
         pump(&mut sim, &mut server);
         assert!(sim.world.get::<&crate::ai::Creature>(orc).unwrap().loot.is_empty());
+    }
+
+    #[test]
+    fn everything_weighs_something_and_too_much_slows_you() {
+        // Weapons and armor weigh something, spells nothing; plate outweighs chainmail outweighs cloth.
+        for d in items::ITEMS.iter().filter(|d| !d.natural()) {
+            match d.kind {
+                items::ItemKind::Spell { .. } => assert_eq!(d.weight, 0.0, "{} is a spell", d.name),
+                _ => assert!(d.weight > 0.0, "{} weighs nothing", d.name),
+            }
+        }
+        let w = |id: &str| items::get(items::find(id).unwrap()).unwrap().weight;
+        assert!(w("iron_cuirass") > w("chainmail_hauberk") && w("chainmail_hauberk") > w("cloth_tunic"), "{} {} {}", w("iron_cuirass"), w("chainmail_hauberk"), w("cloth_tunic"));
+        assert!(w("iron_greatsword") > w("iron_sword") && w("iron_sword") > w("iron_dagger"));
+
+        let (mut sim, mut server, mut client, me) = joined();
+        let (load, capacity) = {
+            let f = sim.world.get::<&crate::combat::Fighter>(me).unwrap();
+            (f.load(), f.capacity())
+        };
+        assert!(load > 5.0 && load < capacity * 0.5, "a new character carries {load:.1} of {capacity:.0} kg");
+        // Over the limit: no sprinting, and the client is told.
+        {
+            let mut f = sim.world.get::<&mut crate::combat::Fighter>(me).unwrap();
+            let great = items::find("iron_greatsword").unwrap();
+            while !f.encumbered() {
+                crate::pack::stow(&mut f.bag, great);
+            }
+        }
+        let at = sim.world.get::<&Transform>(me).unwrap().pos;
+        client.send(ClientMsg::PlayerState { pos: at, yaw: 0.0, pitch: 0.0, roll: 0.0, sprint: true, crouch: false, view_tick: 0.0 });
+        pump(&mut sim, &mut server);
+        let f = sim.world.get::<&crate::combat::Fighter>(me).unwrap();
+        assert!(!f.sprint);
+        let s = f.status();
+        assert!(s.load > s.capacity);
+        // Levels raise the limit.
+        let mut lvl = crate::combat::Fighter::new(0);
+        let base = lvl.capacity();
+        lvl.level = 10;
+        assert!(lvl.capacity() > base);
     }
 
     #[test]

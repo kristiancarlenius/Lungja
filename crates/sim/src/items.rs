@@ -294,6 +294,45 @@ pub struct ItemDef {
     /// Multiplies damage, block and armor rating: the material's power, or the tier's for hand-written items.
     #[serde(skip)]
     pub power: f32,
+    /// Kilograms. Left out (0), it follows from the kind of item and, for armor, cloth, chainmail or plate
+    /// (`default_weight`).
+    #[serde(default)]
+    pub weight: f32,
+}
+
+/// What an item weighs if its data does not say: by weapon type, and for armor by the piece and what it is made of.
+/// Spells (and an animal's claws) weigh nothing.
+pub fn default_weight(model: Model, kind: ItemKind, class: Option<MaterialClass>) -> f32 {
+    if let ItemKind::Armor { slot, .. } = kind {
+        let (head, body, hands, legs, feet) = match class {
+            Some(MaterialClass::Cloth) | None => (0.5, 1.5, 0.3, 1.0, 1.0),
+            Some(MaterialClass::Mail) => (2.5, 9.0, 1.5, 5.0, 2.5),
+            Some(MaterialClass::Metal) => (3.5, 14.0, 2.0, 7.0, 4.0),
+        };
+        return match slot {
+            ArmorSlot::Head => head,
+            ArmorSlot::UpperBody => body,
+            ArmorSlot::Gloves => hands,
+            ArmorSlot::Pants => legs,
+            ArmorSlot::Boots => feet,
+        };
+    }
+    match model {
+        Model::Dagger => 1.0,
+        Model::ShortSword => 2.5,
+        Model::Sword => 3.5,
+        Model::Axe => 3.0,
+        Model::Mace => 4.0,
+        Model::Spear => 3.5,
+        Model::BattleAxe => 6.5,
+        Model::Greatsword => 7.0,
+        Model::Warhammer => 8.0,
+        Model::Shield => 5.0,
+        Model::Bow => 1.5,
+        Model::Crossbow => 4.5,
+        Model::Blowpipe => 0.5,
+        _ => 0.0,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -351,6 +390,9 @@ fn build(data: ItemData) -> (Vec<Material>, Vec<ItemDef>) {
     let mut out: Vec<ItemDef> = data.items;
     for item in &mut out {
         item.power = item.tier.power();
+        if item.weight <= 0.0 {
+            item.weight = default_weight(item.model, item.kind, None);
+        }
     }
     for m in &data.materials {
         if m.class == MaterialClass::Metal {
@@ -366,6 +408,7 @@ fn build(data: ItemData) -> (Vec<Material>, Vec<ItemDef>) {
                     color: Some(m.color),
                     material: Some(m.id.clone()),
                     power: m.power,
+                    weight: default_weight(f.model, f.kind, Some(m.class)),
                 });
             }
         }
@@ -386,11 +429,15 @@ fn build(data: ItemData) -> (Vec<Material>, Vec<ItemDef>) {
                 color: Some(m.color),
                 material: Some(m.id.clone()),
                 power: m.power,
+                weight: default_weight(Model::Armor, ItemKind::Armor { slot: a.slot, rating: a.rating }, Some(m.class)),
             });
         }
     }
     for mut item in data.added {
         item.power = item.tier.power();
+        if item.weight <= 0.0 {
+            item.weight = default_weight(item.model, item.kind, None);
+        }
         out.push(item);
     }
     (data.materials, out)

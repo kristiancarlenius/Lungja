@@ -18,12 +18,22 @@ pub struct Attributes {
     pub magic_regen: f32,
     pub stamina: f32,
     pub stamina_regen: f32,
+    /// How much you can carry, in kilograms, before level bonuses. More and you are over-encumbered.
+    #[serde(default = "start_carry")]
+    pub carry: f32,
+}
+
+/// What a new character can carry (saves from before carrying had a limit get this).
+pub const START_CARRY: f32 = 120.0;
+
+fn start_carry() -> f32 {
+    START_CARRY
 }
 
 impl Default for Attributes {
     /// A new character.
     fn default() -> Self {
-        Attributes { health: 100.0, health_regen: 0.5, magic: 100.0, magic_regen: 5.0, stamina: 100.0, stamina_regen: 22.0 }
+        Attributes { health: 100.0, health_regen: 0.5, magic: 100.0, magic_regen: 5.0, stamina: 100.0, stamina_regen: 22.0, carry: START_CARRY }
     }
 }
 

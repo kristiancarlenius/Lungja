@@ -168,8 +168,8 @@ fn doll(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
     p.text(rect.center_bottom() + Vec2::new(0.0, -8.0), Align2::CENTER_BOTTOM, format!("Armor {:.0}   damage taken x{:.2}", s.armor, sim::armor_factor(s.armor)), FontId::monospace(13.0), INK);
 }
 
-/// One line of a list: icon, name in its tier's color with a count, its numbers below, and tags on the right
-/// (the hands and sets it is in, "worn"). Returns the line's response.
+/// One line of a list: icon, name in its tier's color with a count, its numbers below, tags on the right (the
+/// hands and sets it is in, "worn") above its weight. Returns the line's response.
 fn row(ui: &mut Ui, _key: impl std::hash::Hash, d: &ItemDef, count: usize, tags: &str, usable: bool, width: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, ROW), Sense::click());
     let p = ui.painter_at(rect);
@@ -185,9 +185,24 @@ fn row(ui: &mut Ui, _key: impl std::hash::Hash, d: &ItemDef, count: usize, tags:
     p.text(Pos2::new(x, rect.top() + 4.0), Align2::LEFT_TOP, name, theme::heading_font(16.0), if usable { theme::tier_ink(d.tier) } else { OXBLOOD });
     p.text(Pos2::new(x, rect.bottom() - 4.0), Align2::LEFT_BOTTOM, describe(d), FontId::monospace(12.0), INK_FADED);
     if !tags.is_empty() {
-        p.text(Pos2::new(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, tags, theme::heading_font(14.0), VERDIGRIS);
+        p.text(Pos2::new(rect.right() - 6.0, rect.top() + 4.0), Align2::RIGHT_TOP, tags, theme::heading_font(14.0), VERDIGRIS);
+    }
+    if d.weight > 0.0 {
+        p.text(Pos2::new(rect.right() - 6.0, rect.bottom() - 4.0), Align2::RIGHT_BOTTOM, format!("{:.1} kg", d.weight * count as f32), FontId::monospace(12.0), INK_FADED);
     }
     resp
+}
+
+/// How much is carried against how much can be: a line and a thin bar, red when over.
+fn burden(ui: &mut Ui, s: &PlayerStatus, width: f32) {
+    let over = s.load > s.capacity;
+    let color = if over { OXBLOOD } else { INK };
+    ui.label(egui::RichText::new(format!("Carrying {:.1} / {:.0} kg{}", s.load, s.capacity, if over { "   over-encumbered: walking slowly, no sprinting" } else { "" })).font(theme::heading_font(14.0)).color(color));
+    let (r, _) = ui.allocate_exact_size(Vec2::new(width, 5.0), Sense::hover());
+    let p = ui.painter_at(r);
+    p.rect_filled(r, CornerRadius::same(2), Color32::from_rgba_unmultiplied(60, 40, 20, 60));
+    let full = (s.load / s.capacity.max(1.0)).clamp(0.0, 1.0);
+    p.rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width() * full, r.height())), CornerRadius::same(2), if over { OXBLOOD } else { BRONZE });
 }
 
 /// The hands and sets an item is in ("R1 L3"), and the active set first.
@@ -220,6 +235,7 @@ fn pack_list(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
     });
     ui.data_mut(|d| d.insert_temp(tab_id, tab));
     let tab = Tab::ALL[tab];
+    burden(ui, s, LIST_WIDTH);
     // One line per kind of item: (first place in the pack, id, how many), sorted by kind then name.
     let mut lines: Vec<(u16, u16, usize)> = Vec::new();
     for (k, id) in s.bag.iter().enumerate() {
@@ -233,7 +249,7 @@ fn pack_list(ui: &mut Ui, s: &PlayerStatus, out: &mut Option<InventoryAction>) {
     lines.sort_by_key(|l| items::get(l.1).map(|d| (Tab::order(d), d.name.clone())).unwrap_or_default());
     let worn: Vec<(u8, u16)> = s.worn.iter().enumerate().filter_map(|(k, w)| w.map(|i| (k as u8, i))).filter(|(_, i)| items::get(*i).is_some_and(|d| tab.shows(d))).collect();
     let active = s.active;
-    egui::ScrollArea::vertical().id_salt("pack list").max_height(DOLL.y - 30.0).min_scrolled_height(DOLL.y - 30.0).show(ui, |ui| {
+    egui::ScrollArea::vertical().id_salt("pack list").max_height(DOLL.y - 60.0).min_scrolled_height(DOLL.y - 60.0).show(ui, |ui| {
         ui.set_width(LIST_WIDTH);
         for (slot, id) in worn {
             let Some(d) = items::get(id) else { continue };
@@ -374,7 +390,8 @@ pub fn container(ctx: &egui::Context, view: &ContainerView, s: &PlayerStatus) ->
             ui.add_space(16.0);
             ui.vertical(|ui| {
                 theme::section(ui, "Your pack");
-                egui::ScrollArea::vertical().id_salt("loot pack").max_height(height).min_scrolled_height(height).show(ui, |ui| {
+                burden(ui, s, width);
+                egui::ScrollArea::vertical().id_salt("loot pack").max_height(height - 30.0).min_scrolled_height(height - 30.0).show(ui, |ui| {
                     ui.set_width(width);
                     for (k, id) in s.bag.iter().enumerate() {
                         let Some(id) = *id else { continue };

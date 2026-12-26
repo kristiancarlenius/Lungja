@@ -517,7 +517,9 @@ impl Session {
         }
         let shift = input.held(KeyCode::ShiftLeft);
         let status = self.status();
-        self.sprinting = shift && !self.player.flying && dir != Vec3::ZERO && status.stamina > 1.0 && input.held(KeyCode::KeyW);
+        // Carrying more than you can: half speed, no sprinting or dodging.
+        let heavy = status.load > status.capacity && !self.player.flying;
+        self.sprinting = shift && !heavy && !self.player.flying && dir != Vec3::ZERO && status.stamina > 1.0 && input.held(KeyCode::KeyW);
         if !dead && !self.player.flying && self.shape != Some(net::Form::Bird) && eng.mouse_captured() && input.pressed(KeyCode::KeyC) {
             self.crouching = !self.crouching;
         }
@@ -530,6 +532,7 @@ impl Session {
         if !dead
             && !self.player.flying
             && self.shape != Some(net::Form::Bird)
+            && !heavy
             && input.pressed(KeyCode::ControlLeft)
             && self.player.on_ground
             && self.dash_cooldown <= 0.0
@@ -571,7 +574,7 @@ impl Session {
             } else {
                 walk
             };
-            dir.normalize_or_zero() * speed
+            dir.normalize_or_zero() * speed * if heavy { 0.5 } else { 1.0 }
         };
         let mut jump = !dead && input.pressed(KeyCode::Space);
         if let Some(form) = self.shape {

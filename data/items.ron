@@ -21,6 +21,9 @@
 // Shooter (crossbow, blowpipe): damage per shot, speed in m/s, seconds to reload, missile Bolt or Dart.
 // Spell: mana per cast (per second for Heal), cooldown in seconds, power is damage, healing per second, or seconds of fear.
 // Armor: rating adds up over the worn pieces. Damage taken is cut by armor / (armor + 80).
+// weight: kilograms, optional on any item. Left out it follows from the type (dagger 1, sword 3.5, greatsword 7,
+//   warhammer 8, shield 5, bow 1.5, crossbow 4.5 ...) and for armor from the piece and its class (a cloth tunic 1.5,
+//   a chainmail hauberk 9, a cuirass 14); spells weigh nothing (sim::items::default_weight).
 (
     materials: [
         (id: "cloth", name: "Cloth", tier: Common, class: Cloth, power: 0.5, color: 0x9a8a6a),

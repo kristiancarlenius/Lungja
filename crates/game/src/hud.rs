@@ -178,9 +178,14 @@ pub fn vitals(ctx: &egui::Context, s: &PlayerStatus, art: &Art, time: f32) {
         engraved(&p, Pos2::new(tube.center().x, at(0.0, LABEL_Y + 4.5).y), Align2::CENTER_CENTER, label, theme::heading_font(11.0 * k));
     }
     let info = at(0.0, INFO_Y + 5.0).y;
+    let mut above = origin.y - 4.0;
     if s.ward > 0.0 {
         // A ward's armor and how long it holds, just above the panel.
-        theme::shadowed(&p, Pos2::new(at(XP_BAR.0, 0.0).x, origin.y - 4.0), Align2::LEFT_BOTTOM, format!("Ward +{:.0}  {:.0} s", s.ward, s.ward_left.ceil()), theme::heading_font(15.0 * k), Color32::from_rgb(250, 220, 140));
+        theme::shadowed(&p, Pos2::new(at(XP_BAR.0, 0.0).x, above), Align2::LEFT_BOTTOM, format!("Ward +{:.0}  {:.0} s", s.ward, s.ward_left.ceil()), theme::heading_font(15.0 * k), Color32::from_rgb(250, 220, 140));
+        above -= 20.0 * k;
+    }
+    if s.load > s.capacity {
+        theme::shadowed(&p, Pos2::new(at(XP_BAR.0, 0.0).x, above), Align2::LEFT_BOTTOM, format!("Over-encumbered  {:.0} / {:.0} kg", s.load, s.capacity), theme::heading_font(15.0 * k), Color32::from_rgb(240, 120, 100));
     }
     p.text(Pos2::new(at(XP_BAR.0 + 6.0, 0.0).x, info), Align2::LEFT_CENTER, format!("Level {}", s.level), FontId::monospace(11.5 * k), INK);
     p.text(Pos2::new(at(XP_BAR.2 - 6.0, 0.0).x, info), Align2::RIGHT_CENTER, format!("Armor {:.0}", s.armor), FontId::monospace(11.5 * k), INK);
@@ -691,6 +696,10 @@ fn character(ui: &mut egui::Ui, s: &PlayerStatus) {
             ui.label(egui::RichText::new(format!("+{regen:.1}/s")).small().color(INK_FADED));
             ui.end_row();
         }
+        ui.label(egui::RichText::new("Carry").strong().color(INK));
+        ui.label(egui::RichText::new(format!("{:.0}", s.capacity)).font(FontId::monospace(16.0)).color(INK));
+        ui.label(egui::RichText::new(format!("kg, carrying {:.1}", s.load)).small().color(if s.load > s.capacity { OXBLOOD } else { INK_FADED }));
+        ui.end_row();
     });
     ui.separator();
     theme::section(ui, "Skills");

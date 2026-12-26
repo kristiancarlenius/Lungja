@@ -347,6 +347,14 @@ Each milestone is several small builds you can run and test. Dialog is pulled fo
     swamps and taiga greyer). Over a test world: sunny 44%, overcast 23%, clear 17%, rain or snow 16%.
   - LUNGJA_WEATHER forces a kind of sky; LUNGJA_GALLERY=sky reviews them.
   - Not done: cloud shadows on the ground.
+- Weight and carrying (2026-12-23). Every item has a weight in kilograms (`ItemDef::weight`, optional in
+  data/items.ron; otherwise `default_weight` by type, and for armor by piece and cloth, mail or plate; spells
+  weigh nothing). A new attribute, carry (`Attributes::carry`, 120 kg, older saves get the same), plus 4 kg a
+  level is how much a character can carry (`Fighter::capacity`); the pack and worn armor count (`Fighter::load`).
+  Over it, the host refuses sprinting and the client walks at half speed with no dodge (not when riding). The
+  status carries load and capacity: the inventory and loot windows show "Carrying x / y kg" with a bar and each
+  item's weight, the character page Carry, and the HUD "Over-encumbered" above the vitals. LUNGJA_ALL_ITEMS lifts
+  the limit. Unit tested (`everything_weighs_something_and_too_much_slows_you`).
 - Looting and a list inventory (2026-12-23). Protocol 17.
   - The pack is a list with no limit (two of an item are two entries); the grid is gone. Saved packs keep their
     format (a list of optional ids) and lose their gaps on load (`pack::tidy`). `pack::remove` takes an item out

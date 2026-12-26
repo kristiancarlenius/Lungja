@@ -242,6 +242,9 @@ pub struct PlayerStatus {
     pub form: Option<Form>,
     /// What you ride (its entity id and kind), if anything.
     pub mount: Option<(u64, CreatureKind)>,
+    /// Kilograms carried (pack and worn) and how much you can carry; more and you are over-encumbered.
+    pub load: f32,
+    pub capacity: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
